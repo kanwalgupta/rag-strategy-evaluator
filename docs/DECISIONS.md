@@ -25,8 +25,8 @@
 - 2026-10-11 — The 10 unanswerable labels mean "unanswerable per SQuAD v2" — SQuAD checked only the question's own paragraph, not the other 19 articles. Not used until the answer stage (week 6); verify each against the whole corpus before then. Example hard row: sq-042 asks how much *steam* Watt's engine used; the same paragraph says "half as much *coal*" — a plausible wrong answer.
 - 2026-10-11 — Repo contents: only what Marina asked for plus this log (README, script, data, grading rules, data notes, DECISIONS.md). Working notes stay local.
 
-## Open questions for Marina
-- (Oct 7, comment 7) Recall at a fixed token budget + k ∈ {1,3,5,10} as a variable — does that match what she had in mind? No reply yet.
-- (Oct 7, comment 14) Rubric: faithful yes/no + correct/partial/wrong, coarse not 1–5 — sound right? No reply yet.
-- (Oct 7, follow-up on 15) Which exact models to test — Kanwal to propose; ongoing.
-- Week-1 PR question (Kanwal picks one): SQuAD favours BM25 because questions reuse passage words — would she start elsewhere (Natural Questions / BEIR subset)? Or: document-level vs span-level hit as the primary number?
+## Open questions for Marina (ordered by when the answer is needed)
+1. **Week 1 — the PR question (Kanwal picks one, asks in PR #1).** (a) Dataset: SQuAD questions reuse the passage's words, so keyword search looks strong — would she start elsewhere (Natural Questions / BEIR subset)? Or (b) hit rule: document-level vs span-level hit as the primary number?
+2. **Week 2 — which exact models.** (Her Oct 7 follow-up on comment 15: "start thinking about which exact models you want to test.") Week 2 needs the first local embedding model for the semantic retriever; generator and judge models matter in week 6. Kanwal to propose; ongoing.
+3. **Week 2–3 — fair comparison across chunk sizes.** (Oct 7, comment 7.) Our answer: same text budget for every strategy + k ∈ {1,3,5,10} as a variable. Asked "does that match what you had in mind?" — no reply yet. The scorer (week 2) implements both; it matters most in week 3 when chunk sizes differ.
+4. **Week 6 — answer-grading rubric.** (Oct 7, comment 14.) Faithful yes/no + correct/partial/wrong, coarse not 1–5. Asked "sound right?" — no reply yet. Only needed when answers are generated and judged.
