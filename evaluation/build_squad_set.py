@@ -30,12 +30,21 @@ unanswerable = [r for r in rows if not r["answers"]["text"]]
 random.shuffle(answerable); random.shuffle(unanswerable)
 picked = answerable[:40] + unanswerable[:10]
 
+# SQuAD marks these unanswerable, but their own paragraph answers them (checked by hand, 2026-10-11).
+RELABEL = {"Prices remained stable until what?": "the oil shock"}   # "Until the oil shock, the price had also remained fairly stable"
+
 with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n") as f:
     for i, r in enumerate(picked, 1):
         doc = f"{r['title'].replace(' ', '_')}.txt"
         if r["answers"]["text"]:
             ans = r["answers"]["text"][0]
             start = para_offset[(r["title"], r["context"])] + r["answers"]["answer_start"][0]
+            gold = [{"doc": doc, "start": start, "end": start + len(ans)}]
+            qtype, ref = "lookup", ans
+        elif r["question"] in RELABEL:
+            ans = RELABEL[r["question"]]
+            assert r["context"].count(ans) == 1                   # the answer text appears exactly once in its paragraph
+            start = para_offset[(r["title"], r["context"])] + r["context"].index(ans)
             gold = [{"doc": doc, "start": start, "end": start + len(ans)}]
             qtype, ref = "lookup", ans
         else:

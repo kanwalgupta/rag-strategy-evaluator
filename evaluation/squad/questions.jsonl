@@ -42,7 +42,7 @@
 {"id": "sq-042", "question": "Compared to Smeaton's improvements on Newcomen's engine, how much steam did Watt's engine use?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
 {"id": "sq-043", "question": "What complex features flower-shaped buildings?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
 {"id": "sq-044", "question": "How many wars did the Romans have along the Rhine?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
-{"id": "sq-045", "question": "Prices remained stable until what?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
+{"id": "sq-045", "question": "Prices remained stable until what?", "type": "lookup", "source": "squad_v2", "gold": [{"doc": "1973_oil_crisis.txt", "start": 2579, "end": 2592}], "reference_answer": "the oil shock"}
 {"id": "sq-046", "question": "Why not a worldwide network as opposed to simply a UK only network?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
 {"id": "sq-047", "question": "When was Sir Charles Lyell born?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
 {"id": "sq-048", "question": "What are taken from the laboratory into the field?", "type": "unanswerable", "source": "squad_v2", "gold": [], "reference_answer": "NOT IN CORPUS"}
