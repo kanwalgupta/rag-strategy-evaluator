@@ -16,7 +16,7 @@ Week 1 — the test set and the grading rules. No retrieval code yet.
 |---|---|
 | `evaluation/GRADING_RULES.md` | How search results are graded: what counts as a hit, the metrics, edge cases, and how questions are labeled. Starts with a one-page summary. |
 | `evaluation/DATA_NOTES.md` | What's in the test set, how it was checked, hard cases, label fixes, what's missing. |
-| `evaluation/squad/docs/` | The corpus: 20 Wikipedia articles from SQuAD v2, one file per article. |
+| `evaluation/squad/docs/` | The corpus: 32 Wikipedia articles from SQuAD v2, one file per article — 20 the questions come from, plus 12 close-topic distractor articles. |
 | `evaluation/squad/questions*.jsonl` | The test set: 87 questions, each with the file and character positions of its answer. |
 | `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
@@ -27,7 +27,7 @@ Week 1 — the test set and the grading rules. No retrieval code yet.
 Uses a local virtual environment with the `datasets` package.
 
 ```
-python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (needs internet or a cached copy)
+python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)
 python evaluation/check_questions.py     # check all questions; prints counts and "All rows pass."
 ```
 

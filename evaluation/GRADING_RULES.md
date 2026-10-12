@@ -4,7 +4,7 @@
 
 **What is graded.** Only the search step of RAG: did the search bring back the text that contains the answer, and how high up in its list? Grading the written answer comes in week 6.
 
-**The test set.** 87 questions in three files in `evaluation/squad/`, over 20 Wikipedia articles (`evaluation/squad/docs/`):
+**The test set.** 87 questions in three files in `evaluation/squad/`, over a corpus of 32 Wikipedia articles in `evaluation/squad/docs/`: the 20 the questions come from, plus 12 close-topic distractor articles (for example Seven Years' War next to French and Indian War, San Diego next to Southern California). The distractors have no questions of their own; they give the search similar-looking text to get wrong.
 
 | File | Rows | What they are |
 |---|---|---|
@@ -179,7 +179,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
     Write the trap passage (first two outcomes) or the reasoning (third outcome) in the `note`.
     Examples:
     - Answer elsewhere — ec-009 "What happened at the Rhine in the World War, but not World War I?" The World War I passage (Rhineland occupied after Versailles) is the trap; the answer is the World War II passage (Arnhem, Remagen). Also ec-015, where the Scottish Parliament's other meeting places are in a different passage from the excluded General Assembly Hall.
-    - Answer nowhere — ec-010 "Apart from Japan, how did other Asian countries deal with the oil embargo?" No other Asian country is in any file, so it is unanswerable; the Japan passage is the trap.
+    - Answer nowhere — ec-010 "Apart from Japan, how did other Asian countries deal with the oil embargo?" No file says how any other Asian country dealt with the embargo, so it is unanswerable; the Japan passage is the trap.
     - Claim about the excluded thing — ec-016 "Does the Rhine go through Switzerland, Germany and France but not the Netherlands?" The file says it "eventually empties into the North Sea in the Netherlands", so that passage is the gold and the answer is no. Same pattern: ec-017 (Rollo's men included Anglo-Danes from the English Danelaw) and ec-018 (Huguenots settled at the Cape of Good Hope).
     - Inside one sentence — ec-014: the same sentence names the excluded country (the Netherlands) and the answer (the UK and France). Finding it is easy; the test is whether the written answer uses the right part.
 
@@ -219,7 +219,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
 
 **Borrowed labels** (for example from SQuAD): keep their answer text as given — a few SQuAD answers end with punctuation, and rule 3 applies only to labels I write. But when a borrowed label looks wrong after checking, fix it and write down why (as done for sq-045), rather than keep it or quietly drop it.
 
-Known limit: SQuAD marks one place per answer, and I have not searched the 40 answerable SQuAD rows for other copies (edge case 8). So a search that finds a different copy of a SQuAD answer can be graded as a miss. Safeguard: whenever a SQuAD question is graded "not found" but its answer text appears in a returned chunk, I check that case by hand; a real copy gets added as a span with `gold_mode: "any"`.
+Known limit: SQuAD marks one place per answer, and I have not searched the 40 answerable SQuAD rows for other copies inside the 20 question articles (edge case 8); the 12 distractor articles were checked and have none. So a search that finds a different copy of a SQuAD answer can be graded as a miss. Safeguard: whenever a SQuAD question is graded "not found" but its answer text appears in a returned chunk, I check that case by hand; a real copy gets added as a span with `gold_mode: "any"`.
 
 Example rows:
 

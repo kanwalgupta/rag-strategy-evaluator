@@ -1,5 +1,7 @@
-# Build the week-1 test set from SQuAD v2: one file per article, 40 answerable + 10 unanswerable questions.
+# Build the week-1 test set from SQuAD v2: one file per article, 40 answerable + 10 unanswerable questions,
+# plus close-topic distractor articles (see DISTRACTORS at the end).
 import json, random, os
+from urllib.parse import unquote
 from datasets import load_dataset
 
 random.seed(42)
@@ -62,4 +64,20 @@ with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n
             out["note"] = "SQuAD marks this unanswerable, but its own paragraph says 'Until the oil shock, the price had also remained fairly stable'. Relabeled 2026-10-11."
         f.write(json.dumps(out) + "\n")
 
-print(f"{len(article_text)} article files, {len(picked)} questions")
+# Distractor articles: close topics from SQuAD's train split (same 2016 Wikipedia text, same cleaning), so the search
+# has similar-looking text to get wrong. They only add files; no question is drawn from them.
+DISTRACTORS = ["Seven_Years%27_War", "Protestantism", "Northwestern_University", "San_Diego", "Santa_Monica,_California",
+               "Florida", "Alps", "Geological_history_of_Earth", "British_Empire", "European_Central_Bank",
+               "Electric_motor", "Internet_service_provider"]
+train = load_dataset("rajpurkar/squad_v2", split="train")
+distractor_text = {}
+for r in train:
+    t, c = r["title"], r["context"]
+    if t in DISTRACTORS and c + "\n\n" not in distractor_text.get(t, ""):
+        distractor_text[t] = distractor_text.get(t, "") + c + "\n\n"
+assert set(distractor_text) == set(DISTRACTORS)
+for t, text in distractor_text.items():
+    with open(f"evaluation/squad/docs/{unquote(t)}.txt", "w", encoding="utf-8", newline="\n") as f:   # %27 -> '
+        f.write(text)
+
+print(f"{len(article_text)} article files + {len(distractor_text)} distractor files, {len(picked)} questions")
