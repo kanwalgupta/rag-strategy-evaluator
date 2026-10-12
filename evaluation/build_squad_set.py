@@ -22,7 +22,7 @@ for r in rows:
     para_offset[(t, c)] = len(article_text[t])          # where this paragraph starts in the article file
     article_text[t] += c + "\n\n"
 for t, text in article_text.items():
-    with open(f"evaluation/squad/docs/{t.replace(' ', '_')}.txt", "w", encoding="utf-8") as f:
+    with open(f"evaluation/squad/docs/{t.replace(' ', '_')}.txt", "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 answerable = [r for r in rows if r["answers"]["text"]]
@@ -30,7 +30,7 @@ unanswerable = [r for r in rows if not r["answers"]["text"]]
 random.shuffle(answerable); random.shuffle(unanswerable)
 picked = answerable[:40] + unanswerable[:10]
 
-with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8") as f:
+with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n") as f:
     for i, r in enumerate(picked, 1):
         doc = f"{r['title'].replace(' ', '_')}.txt"
         if r["answers"]["text"]:
