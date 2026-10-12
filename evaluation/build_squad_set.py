@@ -3,7 +3,7 @@ import json, random, os
 from datasets import load_dataset
 
 random.seed(42)
-ds = load_dataset("squad_v2", split="validation")
+ds = load_dataset("rajpurkar/squad_v2", split="validation")
 
 titles = sorted(set(ds["title"]))
 random.shuffle(titles)
