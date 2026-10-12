@@ -1,0 +1,87 @@
+# Check every test-set row against the rules in GRADING_RULES.md (sections 1 and 8). Exits with an error if any row breaks a rule.
+import json, os, string, sys
+from collections import Counter
+
+DOCS = "evaluation/squad/docs"
+FILES = {"evaluation/squad/questions.jsonl": "sq-",
+         "evaluation/squad/questions_handwritten.jsonl": "hw-",
+         "evaluation/squad/questions_edgecases.jsonl": "ec-"}
+FIELDS = {"id", "question", "type", "source", "gold", "gold_mode", "reference_answer", "tags", "note"}
+TYPES = {"lookup", "unanswerable"}
+SOURCES = {"squad_v2", "hand-written", "llm-written"}
+TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology"}
+
+# Read files without line-ending translation, so a stray "\r" is caught instead of hidden.
+texts = {}
+for name in os.listdir(DOCS):
+    texts[name] = open(f"{DOCS}/{name}", encoding="utf-8", newline="").read()
+
+def bad_ending(s):
+    # Rule 8.3: no leading/trailing spaces or punctuation, except a closing bracket/quote whose opening one is inside the text.
+    if s != s.strip():
+        return True
+    pairs = {")": "(", "]": "[", '"': '"', "'": "'", "”": "“", "’": "‘"}
+    if s[-1] in pairs:
+        return pairs[s[-1]] not in s[:-1]
+    return s[-1] in string.punctuation
+
+problems, rows = [], []
+for path, prefix in FILES.items():
+    for line_no, line in enumerate(open(path, encoding="utf-8"), 1):
+        r = json.loads(line)
+        rows.append(r)
+        where = f"{path}:{line_no} {r.get('id')}"
+        def bad(msg):
+            problems.append(f"{where}: {msg}")
+
+        if set(r) - FIELDS:
+            bad(f"unknown fields {sorted(set(r) - FIELDS)}")
+        if not r["id"].startswith(prefix):
+            bad(f"id should start with {prefix}")
+        if r["type"] not in TYPES or r["source"] not in SOURCES:
+            bad("type or source not allowed")
+        if not set(r.get("tags", [])) <= TAGS:
+            bad(f"unknown tags {r.get('tags')}")
+        if not ((r["type"] == "unanswerable") == (r["gold"] == []) == (r["reference_answer"] == "NOT IN CORPUS")):
+            bad("type, gold and reference_answer disagree about unanswerable")
+
+        gold = r["gold"]
+        if ("gold_mode" in r) != (len(gold) > 1) or r.get("gold_mode", "any") not in ("any", "all"):
+            bad("gold_mode must be 'any' or 'all', and only on rows with more than one span")
+        spans = sorted((g["doc"], g["start"], g["end"]) for g in gold)
+        for a, b in zip(spans, spans[1:]):
+            if a[0] == b[0] and b[1] < a[2]:
+                bad("gold spans overlap")
+
+        for g in gold:
+            text = texts.get(g["doc"])
+            if text is None:
+                bad(f"unknown doc {g['doc']}")
+                continue
+            if "\r" in text:
+                bad(f"{g['doc']} contains \\r")
+            if not (0 <= g["start"] < g["end"] <= len(text)):
+                bad(f"span {g['start']}-{g['end']} out of bounds")
+                continue
+            expected = g["text"] if len(gold) > 1 else r["reference_answer"]
+            if len(gold) > 1 and "text" not in g:
+                bad("multi-span row: every span needs its own text")
+            if text[g["start"]:g["end"]] != expected:
+                bad(f"text[{g['start']}:{g['end']}] = {text[g['start']:g['end']]!r}, expected {expected!r}")
+            if r["source"] != "squad_v2" and bad_ending(expected):   # SQuAD's own answer text is kept as given
+                bad(f"marked text has leading/trailing space or punctuation: {expected!r}")
+        if len(gold) > 1 and r["reference_answer"] != gold[0].get("text"):
+            bad("reference_answer must equal the first span's text")
+
+ids = Counter(r["id"] for r in rows)
+problems += [f"duplicate id {i}" for i, n in ids.items() if n > 1]
+
+print(f"{len(texts)} article files, {len(rows)} rows, {sum(len(r['gold']) for r in rows)} gold spans")
+for (source, qtype), n in sorted(Counter((r["source"], r["type"]) for r in rows).items()):
+    print(f"  {source:13} {qtype:13} {n}")
+print("  tags:", dict(sorted(Counter(t for r in rows for t in r.get("tags", [])).items())))
+if problems:
+    print(f"\n{len(problems)} problem(s):")
+    print("\n".join("  " + p for p in problems))
+    sys.exit(1)
+print("All rows pass.")
