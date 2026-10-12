@@ -4,7 +4,7 @@ What I looked at in the week-1 test set: what's in it, how it was checked, what'
 
 ## What's in the set
 
-**Corpus.** 32 Wikipedia articles in `evaluation/squad/docs/`, one file per article with its paragraphs joined, 989,162 characters in total (about 250,000 tokens, roughly 490 chunks of 500 tokens). Built by `evaluation/build_squad_set.py` from `rajpurkar/squad_v2` with a fixed random seed, so a re-run gives the same files.
+**Corpus.** 32 Wikipedia articles in `evaluation/squad/docs/`, one file per article with its paragraphs joined, 989,162 characters in total — about 490 chunks if cut at 500 tokens (an estimate at ~4 characters per token; the tokenizer is chosen in week 2). Built by `evaluation/build_squad_set.py` from `rajpurkar/squad_v2` with a fixed random seed, so a re-run gives the same files.
 - **20 question articles** from the SQuAD v2 validation set — all questions come from these. 566,563 characters.
 - **12 distractor articles** from the SQuAD v2 train split, picked because their topic is close to a question article: Seven Years' War (French and Indian War is part of it), Protestantism (Huguenot), Northwestern University (University of Chicago), San Diego and Santa Monica (Southern California, Fresno), Florida (Jacksonville), Alps (Rhine), Geological history of Earth (Geology), British Empire (Imperialism), European Central Bank (EU law), Electric motor (Steam engine), Internet service provider (Packet switching). They have no questions; they give the search similar text to get wrong. Same 2016 Wikipedia text and cleaning as the rest. Adding them changed nothing in the existing files or questions (checked byte for byte).
 
@@ -17,21 +17,21 @@ What I looked at in the week-1 test set: what's in it, how it was checked, what'
 | Edge-case examples, LLM-written (`ec-`) | `questions_edgecases.jsonl` | 14 | 4 | 18 |
 | **Total** | | **65** | **22** | **87** |
 
-- **How the hand-written questions were made.** I wrote 22 questions from short paraphrased summaries of the articles, without reading the article text, the way a real user would ask. Sorted with the labeling rules, they became 19 rows; questions that were opinion or needed outside knowledge were left out (for example "Are the Normans more aggressive than the Vikings?").
+- **How the hand-written questions were made.** I wrote 22 questions from short topic summaries of the articles — written by an LLM that read each article and was told to describe what it covers, not the answers or its wording — without reading the article text myself, the way a real user would ask. Sorted with the labeling rules, they became 19 rows; questions that were opinion or needed outside knowledge were left out (for example "Are the Normans more aggressive than the Vikings?").
 - **How the edge-case questions were made.** Written by an LLM after reading the passages, as worked examples of hard question kinds. Because they were written while looking at the text, they are never mixed into the SQuAD-vs-hand-written comparison.
 - **Tags** (question kinds, from GRADING_RULES.md edge cases 11–15): exclusion 7, partly-answerable 4, false-premise 4, chronology 3, conflicting 2.
 - **Rows with several marked places:** 10 (4 `any`, 6 `all`). All others have one.
-- **Answer length:** SQuAD answers are short — median 12 characters, 35 of 40 at 30 characters or less (for example "Normandy", "the oil shock"). Hand-written answers are longer — median 69 characters — because my questions ask "why" and "what" more often, and the answer is a phrase or a sentence.
+- **Answer length:** SQuAD answers are short — median 12 characters, 35 of 40 at 30 characters or less (for example "Normandy", "the oil shock"). Hand-written answers are longer — median 98 characters per question (69 over all 15 marked places) — because my questions ask "why" and "what" more often, and the answer is a phrase or a sentence.
 - **Coverage of the articles:** 18 of the 20 question articles have at least one answerable question; Prime_number.txt (damaged text, see below) and University_of_Chicago.txt have none. The rest are uneven — Ctenophora.txt has 7, two articles have 1.
 
 **License.** SQuAD v2 and the Wikipedia text are under CC BY-SA 4.0 (Rajpurkar et al., 2018).
 
 ## How it was checked
 
-- `evaluation/check_questions.py` checks every row against the rules in GRADING_RULES.md: the text at each marked position matches the stored answer exactly, positions are inside the file, fields and tags are valid, ids are unique, files have plain `\n` line endings. All 87 rows pass. It was also tested on a deliberately broken row, and caught it.
-- Every row was checked, not a sample: 78 marked answer places in total.
+- `evaluation/check_questions.py` checks every row against the rules in GRADING_RULES.md: the text at each marked position matches the stored answer exactly, positions are inside the file, fields and tags are valid, ids are unique, files have plain `\n` line endings. It covers all 78 marked answer places in the 65 answerable rows — every one, not a sample — and all pass. (As a one-off manual test, I broke one position on purpose; it caught it.)
+- Whether the unanswerable rows are really unanswerable can't be checked by a script: that was a keyword search plus LLM helpers reading every hit, then checked by me.
 - The 10 SQuAD unanswerable questions were checked against all 20 question articles, not only the paragraph SQuAD wrote them from (SQuAD only promises the answer isn't in that one paragraph).
-- After adding the 12 distractor articles, every question was re-checked against them: all 22 unanswerable questions are still unanswered, no partly answerable question gained its missing part, and none of the 65 answers has another copy in the new files.
+- After adding the 12 distractor articles, every question was re-checked against them (an exact-text script plus three LLM helpers reading every plausible hit, then checked by me): all 22 unanswerable questions are still unanswered, no partly answerable question gained its missing part, and none of the 65 answers has another copy in the new files.
 
 ## Bug found while checking
 
@@ -46,7 +46,7 @@ The first version of the script wrote each line break on Windows as two characte
 
 ## What looks hard
 
-- **Most of SQuAD's unanswerable questions are one-word-swap traps.** 7 of the 9 original ones swap one word next to a real fact; the other two ask for something the text never gives (a reason, a birth date). sq-042 asks how much *steam* Watt's engine used; the paragraph says "half as much *coal*". sq-049 asks for one of the most *common* occupations; the text says construction is one of the most *dangerous*. A system that doesn't notice the swap answers confidently and wrongly.
+- **Most of SQuAD's unanswerable questions are one-word-swap traps.** Of the 9 that SQuAD marked unanswerable and still are (sq-045 turned out answerable), 7 swap one word next to a real fact; the other two ask for something the text never gives (a reason, a birth date). sq-042 asks how much *steam* Watt's engine used; the paragraph says "half as much *coal*". sq-049 asks for one of the most *common* occupations; the text says construction is one of the most *dangerous*. A system that doesn't notice the swap answers confidently and wrongly.
 - **My unanswerable questions are realistic.** Questions about things that simply aren't covered: "Did the restaurant Normans diner come from Normans or Normandy?", "Why don't Canadian families prefer private schools?".
 - **Trap passages.** hw-009 "Is Fresno known for many crimes like lootings?" — the only crime passage is about one neighborhood, not the city, and says nothing about looting. The search will likely return it, and an LLM may wrongly answer "yes".
 - **Exclusion questions.** "Apart from Japan, how did other Asian countries deal with the oil embargo?" — the Japan passage matches most of the words, but no file says how any other Asian country dealt with the embargo.
@@ -57,16 +57,16 @@ The first version of the script wrote each line break on Windows as two characte
 
 ## A first look at word overlap
 
-A simple count: what share of each question's words (longer than 3 letters) also appear in the paragraph that holds its answer.
-- SQuAD questions: 64% on average (40 questions).
-- My hand-written questions: 43% on average (11 questions).
+A simple count, done by `evaluation/word_overlap.py`: what share of each question's words (letters only, longer than 3 letters) also appear as whole words in the paragraph that holds its answer.
+- SQuAD questions: 60% on average (40 questions).
+- My hand-written questions: 37% on average (11 questions).
 
 So SQuAD questions repeat the passage's wording much more than mine do. That's the effect that makes keyword search look strong on SQuAD. This is a rough first read — a plain word count on 11 hand-written questions — not a measurement. The real test comes in week 2: do search methods score lower on the hand-written questions?
 
 ## What's missing
 
 - **Question variety in the main set.** SQuAD has only short lookups and unanswerables. The harder kinds (exclusion, conflicting facts, chronology, false premise, partly answerable) have 2–7 worked examples each — enough to make the rules exact, not enough to measure. Plan: CRAG's labeled question types (weeks 3–4), HotpotQA for multi-passage questions (week 4); candidate extra sets per kind are listed in DECISIONS.md.
-- **Size.** 65 answerable questions: a difference of less than about 10–15 percentage points between two search methods can be chance.
+- **Size.** SQuAD has 40 answerable questions (65 across all three files). At a 70% score, 40 questions give roughly ±14 points of uncertainty (±11 for 65), so a difference under about 15 points between two search methods can be chance.
 - **Real-user questions at scale.** Only 11 answerable hand-written questions. More come with the FastAPI docs corpus in week 3, where I write my own questions.
 - **Other copies of SQuAD answers.** SQuAD marks one place per answer; I haven't searched its 40 answerable rows for other copies inside the 20 question articles (the 12 distractor articles were checked: no copies). Safeguard in week 2: any SQuAD question graded "not found" whose answer text appears in a returned chunk gets checked by hand.
 - **Corpus size.** About 490 chunks at 500 tokens after adding the distractors — at the low end of the 500–2,000 chunks per corpus planned in the scoping doc. The week-3 corpora should be bigger.

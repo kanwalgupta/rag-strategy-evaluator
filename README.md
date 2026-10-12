@@ -20,15 +20,17 @@ Week 1 — the test set and the grading rules. No retrieval code yet.
 | `evaluation/squad/questions*.jsonl` | The test set: 87 questions, each with the file and character positions of its answer. |
 | `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
+| `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph (rough leakage check). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
 
 ## Run
 
-Uses a local virtual environment with the `datasets` package.
+`check_questions.py` and `word_overlap.py` need only standard Python. `build_squad_set.py` needs the `datasets` package (`pip install datasets`).
 
 ```
 python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)
 python evaluation/check_questions.py     # check all questions; prints counts and "All rows pass."
+python evaluation/word_overlap.py        # question-vs-passage word overlap, SQuAD vs hand-written
 ```
 
 SQuAD v2 and the Wikipedia text are licensed CC BY-SA 4.0.

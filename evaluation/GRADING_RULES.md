@@ -31,7 +31,7 @@ Every row stores where its answer is: file name + start and end character positi
 
 Also reported, not used for ranking: "touched the answer at all", "right file found", cost and speed.
 
-**What these numbers can't tell me.** With 40–65 answerable questions, a difference of less than about 10–15 percentage points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly needs larger labeled datasets (planned for weeks 3–4).
+**What these numbers can't tell me.** SQuAD has 40 answerable questions; at a 70% score that's roughly ±14 points of uncertainty, so a difference under about 15 points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly needs larger labeled datasets (planned for weeks 3–4).
 
 The rest of this file gives every rule in full detail, for writing the grader code and for labeling new questions.
 
@@ -105,7 +105,7 @@ A row can have more than one gold span. The row's `gold_mode` says what that mea
 - `"any"` (the default when not written): the answer is in more than one place, and any one is enough. The question is **found** when at least one of its spans is hit.
 - `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. For these rows I also report the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only — because "found 2 of 3" is different from "found 0 of 3".
 
-Today hw-006 and hw-007 use `"any"`, and the conflicting-facts and chronology examples (ec-007, ec-008, ec-011, ec-012, ec-013) use `"all"`. More `"all"` rows are expected with multi-hop questions (HotpotQA, around week 4).
+Today four rows use `"any"` (hw-006, hw-007, ec-009, ec-018) and six use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013, ec-015). More `"all"` rows are expected with multi-hop questions (HotpotQA, around week 4).
 
 ## 6. The numbers I measure
 
