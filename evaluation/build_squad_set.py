@@ -32,11 +32,15 @@ picked = answerable[:40] + unanswerable[:10]
 
 # SQuAD marks these unanswerable, but their own paragraph answers them (checked by hand, 2026-10-11).
 RELABEL = {"Prices remained stable until what?": "the oil shock"}   # "Until the oil shock, the price had also remained fairly stable"
+# SQuAD gives these an answer, but the text doesn't say what the question asks (checked by hand, 2026-10-11).
+NOT_ANSWERED = {"Who was the world's second largest oil producer?"}  # text says Iran was the second-largest oil *exporter*
 
 with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n") as f:
     for i, r in enumerate(picked, 1):
         doc = f"{r['title'].replace(' ', '_')}.txt"
-        if r["answers"]["text"]:
+        if r["question"] in NOT_ANSWERED:
+            gold, qtype, ref = [], "unanswerable", "NOT IN CORPUS"
+        elif r["answers"]["text"]:
             ans = r["answers"]["text"][0]
             start = para_offset[(r["title"], r["context"])] + r["answers"]["answer_start"][0]
             gold = [{"doc": doc, "start": start, "end": start + len(ans)}]
@@ -49,7 +53,13 @@ with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n
             qtype, ref = "lookup", ans
         else:
             gold, qtype, ref = [], "unanswerable", "NOT IN CORPUS"
-        f.write(json.dumps({"id": f"sq-{i:03d}", "question": r["question"], "type": qtype,
-                            "source": "squad_v2", "gold": gold, "reference_answer": ref}) + "\n")
+        out = {"id": f"sq-{i:03d}", "question": r["question"], "type": qtype,
+               "source": "squad_v2", "gold": gold, "reference_answer": ref}
+        if r["question"] in NOT_ANSWERED:
+            out["tags"] = ["false-premise"]
+            out["note"] = "SQuAD answer was 'Iran', but the file says Iran was the second-largest oil exporter, not producer. Relabeled 2026-10-11."
+        if r["question"] in RELABEL:
+            out["note"] = "SQuAD marks this unanswerable, but its own paragraph says 'Until the oil shock, the price had also remained fairly stable'. Relabeled 2026-10-11."
+        f.write(json.dumps(out) + "\n")
 
 print(f"{len(article_text)} article files, {len(picked)} questions")
