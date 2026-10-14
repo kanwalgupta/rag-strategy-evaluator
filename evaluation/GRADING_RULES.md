@@ -66,7 +66,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"`. Gold spans in the same row don't overlap each other.
 - On a row with more than one span, every span has a `text` field equal to `file_text[start:end]`, and `reference_answer` equals the first span's `text`. On a one-span row, `file_text[start:end]` equals `reference_answer`.
 
-**Checks on the search output.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. Only the first 10 chunks of a list are checked (section 3). An invalid chunk doesn't stop the run: that question counts as a failed search (section 2), and the number of such failures is reported per method.
+**Checks on the search output.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. Only the first 50 chunks of a list are checked (section 3). An invalid chunk doesn't stop the run: that question counts as a failed search (section 2), and the number of such failures is reported per method.
 
 ## 2. Which questions are scored, and how results are counted
 
@@ -78,7 +78,9 @@ The test I hold it to: someone else should be able to label questions and grade 
 ## 3. The ranked list
 
 - The grader uses the **order of the list only**. Rank 1 is the first chunk. Any scores the search attaches are ignored.
-- Every list is cut to its **first 10 chunks** before grading. A shorter list is allowed. Nothing past rank 10 is ever used, including by the text budget.
+- Each search returns a ranked list of up to **50 chunks**; anything past rank 50 is ignored. A shorter list is allowed.
+- "Found in the top k" and MRR use only the **first 10** chunks.
+- The text budget reads further down the list, up to rank 50, until the budget is used. Why: with small chunks, 10 chunks hold too little text to fill the budget (fifty 50-token chunks fill 2,000 tokens; ten of them hold only 500), and small-chunk methods would be unfairly limited — the very unfairness the budget is meant to remove. (Changed 2026-10-13 after Marina's review: "What if the chunks are really small?")
 - When a search method gives two chunks the same score, the method itself must put them in a fixed order (for example by file name, then start position), so the same run always gives the same list.
 
 ## 4. When is a gold span hit (coverage)
@@ -111,7 +113,7 @@ Today four rows use `"any"` (hw-006, hw-007, ec-009, ec-018) and six use `"all"`
 
 1. **Found in the top k**, for k = 1, 3, 5 and 10. A question counts as found at k if it is found (section 5) using only the chunks ranked 1 to k. Reported as four columns: the share of the n questions found at each k.
 
-2. **Found within a fixed amount of text** (the text budget). Go down the list from rank 1, adding up each chunk's length in tokens, until the budget is used up (default 2,000 tokens) or the 10 chunks run out. A question counts as found if it is found using only the text inside the budget.
+2. **Found within a fixed amount of text** (the text budget). Go down the list from rank 1, adding up each chunk's length in tokens, until the budget is used up (default 2,000 tokens) or the list (at most 50 chunks) runs out. A question counts as found if it is found using only the text inside the budget.
    - Each chunk's tokens are counted on its own text, `file_text[start:end]`, by itself. Nothing else counts toward the budget (no separators, no prompt).
    - If a chunk crosses the limit, only its first whole tokens that still fit are kept, and the chunk is cut at the character where the last kept token ends. That position must come from the tokenizer's own character offsets (an exact prefix of the chunk's text), not from turning tokens back into text, because some tokenizers change spaces or split a character across tokens. The code checks that the kept text is an exact prefix of the chunk.
    - Text that is repeated (overlapping chunks) counts every time it is sent (edge case 9).

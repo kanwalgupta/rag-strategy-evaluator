@@ -16,6 +16,12 @@ texts = {}
 for name in os.listdir(DOCS):
     texts[name] = open(f"{DOCS}/{name}", encoding="utf-8", newline="").read()
 
+problems, rows = [], []
+# Every corpus file must use plain "\n" line endings, including files no answer points to (the search reads them all).
+for name, text in texts.items():
+    if "\r" in text:
+        problems.append(f"{DOCS}/{name}: contains \\r")
+
 def bad_ending(s):
     # Rule 8.3: no leading/trailing spaces or punctuation, except a closing bracket/quote whose opening one is inside the text.
     if s != s.strip():
@@ -25,7 +31,6 @@ def bad_ending(s):
         return pairs[s[-1]] not in s[:-1]
     return s[-1] in string.punctuation
 
-problems, rows = [], []
 for path, prefix in FILES.items():
     for line_no, line in enumerate(open(path, encoding="utf-8"), 1):
         r = json.loads(line)
@@ -58,8 +63,6 @@ for path, prefix in FILES.items():
             if text is None:
                 bad(f"unknown doc {g['doc']}")
                 continue
-            if "\r" in text:
-                bad(f"{g['doc']} contains \\r")
             if not (0 <= g["start"] < g["end"] <= len(text)):
                 bad(f"span {g['start']}-{g['end']} out of bounds")
                 continue

@@ -2,21 +2,33 @@
 
 Source of truth for project decisions; the Google scoping doc (Section 11) mirrors it. Read the two short sections first; the dated log below has the full history and the reasons.
 
-## Where things stand (2026-10-12)
+## Where things stand (2026-10-13)
 
 - **Test set: 87 rows; corpus of 32 SQuAD v2 articles (20 question articles + 12 close-topic distractors; ~490 chunks if cut at 500 tokens, an estimate)** — 50 from SQuAD (40 answerable, 10 unanswerable; 2 SQuAD labels corrected), 19 hand-written by Kanwal (11 / 8), 18 worked edge-case examples written by an LLM (14 / 4). All 78 answer positions are checked by `evaluation/check_questions.py`; all pass.
 - **Grading rules: `evaluation/GRADING_RULES.md`** — the spec for the week-2 grader and the labeling instructions. A hit = at least half of the marked answer covered; three numbers (found in top 1/3/5/10, found within a 2,000-token budget, MRR); unanswerable rows not scored for search; 16 edge cases with real examples.
 - **Data notes: `evaluation/DATA_NOTES.md`** — the split, hard cases, label fixes, what's missing. The random-order base rate is measured in week 2 with the grader.
 - **What the week-1 data is for:** proving the grader measures correctly and getting first numbers. Not for picking a winning strategy (too small, too easy for keyword search). Per-kind measurement needs larger labeled sets in weeks 3–4.
-- **Still open:** tokenizer for the text budget (week 2); one agreed question-type list (before week 3); which extra dataset, if any, for hard question kinds (week 3–4).
+- **PR #1 approved by Marina (2026-10-12)** with comments; her answers and the decisions taken from them are below and in the log.
+- **Still open:** generator + embedding models and the tokenizer (week 2, together); `expected_answer` field; holdout split; one agreed question-type list (before week 3).
 
-## Open questions for Marina (ordered by when the answer is needed)
+## Marina's answers (PR #1 review, 2026-10-12)
 
-1. **Week 1 — the PR question (Kanwal picks one).** (a) Dataset: SQuAD questions reuse the passage's words, so keyword search looks strong — would she start elsewhere (Natural Questions / a BEIR subset)? Or (b) document-level vs span-level hit as the primary number. Current lean: ask (a), and state (b) as a decision in the PR — it is already decided (span-level primary, document-level also reported), and on SQuAD's short answers the two barely differ.
-2. **Week 2 — which exact models.** Her Oct 7 follow-up on comment 15: "start thinking about which exact models you want to test." Week 2 needs the first local embedding model; generator and judge models matter in week 6. Kanwal to propose.
-3. **Week 2–3 — fair comparison across chunk sizes** (Oct 7, comment 7). Our answer: same text budget for every strategy + k ∈ {1, 3, 5, 10} as a variable. Asked "does that match what you had in mind?" — no reply yet.
-4. **Week 3–4 — which dataset for hard question kinds.** CRAG (planned; broad; document-level labels) vs adding one targeted set (QUEST for exclusion, WikiContradict for conflicting facts, MuSiQue for multi-step). Ask once week-2 numbers exist.
-5. **Week 6 — answer-grading rubric** (Oct 7, comment 14). Faithful yes/no + correct / partial / wrong, coarse not 1–5. Asked "sound right?" — no reply yet.
+1. **Keep SQuAD?** — "Keep it for now! … The FastAPI corpus will be better in the future anyway." → SQuAD stays for week 2.
+2. **Same text budget + k = 1/3/5/10** — "Yep." → confirmed.
+3. **Extra datasets for hard question kinds** — "I prefer your planned FastAPI dataset … careful about scope creep … focus on the core functionality before adding a bunch more questions." → FastAPI is the week-3 focus; CRAG and the targeted sets (QUEST, WikiContradict, MuSiQue) are parked.
+4. **Answer rubric** — "Makes sense", plus add Cohen's Kappa or recall on the unfaithful labels (80% agreement alone can be passed by a judge that calls everything faithful). → to discuss, week-6 change.
+
+## Still to discuss from her review (full text: local docs/MARINA_PR1_REVIEW.md)
+
+- `expected_answer` field — `reference_answer` currently holds the evidence text, not the answer (e.g. ec-011: evidence "By the end of the embargo in March 1974", answer "Yes"); for conflicting rows the expected answer states both versions.
+- Tokenizer = the generator's (her suggestion) — decide with the model choice.
+- Holdout set: set aside ~30% of hand-written questions for tuning (only ~3 of 11 answerable now; do it properly on FastAPI).
+- A second labeler from the cohort labels ~10 questions from the guide, to measure agreement.
+- Base rate: "random is too easy … maybe BM25." BM25 is already the baseline to beat; random kept only as a check that the hit rule isn't too loose?
+
+## Open questions for Marina
+
+- Week 2 — which exact models (her Oct 7 follow-up). Now tied to her truncation comment: Kanwal proposes generator + embedding models together.
 
 ## Decision log
 
@@ -56,6 +68,12 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 - 2026-10-12 — 12 close-topic distractor articles added from SQuAD's train split (Kanwal's idea: make the search actually slip so the grader's edge cases get exercised): Seven Years' War, Protestantism, Northwestern University, San Diego, Santa Monica, Florida, Alps, Geological history of Earth, British Empire, European Central Bank, Electric motor, Internet service provider. SQuAD has no more paragraphs for the 20 question articles (all 688 are already in; none are in the train split), and appending today's Wikipedia text would add unmarked copies and answer "no answer" questions — so whole close-topic articles instead. Done in build_squad_set.py (DISTRACTORS), after the questions are drawn: questions.jsonl and all 20 original files byte-identical. Re-check against the new files (an exact-text script plus three LLM helpers reading every plausible hit, findings verified by Claude): 0 new copies for the 65 answers, all 22 unanswerable still unanswered, no partly-answerable row gained its missing part. Corpus 989,162 characters, about 490 chunks if cut at 500 tokens (estimate).
 
 - 2026-10-12 — Word-overlap figure corrected to 60% (SQuAD) vs 37% (hand-written), counted as whole words by the committed `evaluation/word_overlap.py`. An earlier quick count matched word fragments ("fossil" inside "fossils") and gave 64% vs 43%; the gap is the same, the method now matches its description and can be rerun. Uncertainty stated as roughly ±14 points for SQuAD's 40 answerable questions (95% range at a 70% score).
+
+- 2026-10-13 — From Marina's PR #1 review, discussed with Kanwal: **a chunk must fit what the embedding model can read.** Embedding models silently ignore text past their input limit (check model cards: all-MiniLM-L6-v2 ~256 tokens, bge-small-en-v1.5 ~512, OpenAI text-embedding-3-small ~8,000). A 500-token chunk in a 256-token model is only half read, so answers in the unread half become unfindable and big chunks look worse for the wrong reason — a corrupted comparison, with no error shown. Rule: every (model, chunk size) combination tested must fit; combinations that don't are left out. Week-2 code checks each chunk's length with the embedding model's own tokenizer and stops if one is too long.
+- 2026-10-13 — From Marina's review ("What if the chunks are really small?"): the 10-chunk cap broke the text budget for small chunks (50-token chunks need 40 to fill 2,000 tokens; the cap allowed 500 tokens). Rule changed in GRADING_RULES.md: top 1/3/5/10 still use the first 10; the budget measurement reads down a list of up to 50 chunks. Kanwal's own observation in discussion: the smaller the chunk, the larger k needs to be — which is what the budget does.
+- 2026-10-13 — Run count is small: k is not a separate run (top 1/3/5/10 are read from the same list), so runs = search method × model × chunk size (e.g. ~8 runs), each giving every column at once.
+
+- 2026-10-13 — check_questions.py now checks every corpus file for ``, not only files an answer points to (Marina's review: the 12 distractors and 2 answer-less articles were skipped). Tested by adding a `` to Alps.txt (no questions): caught.
 
 ### Hard question kinds (tags)
 - 2026-10-11 — Five kinds added at Kanwal's request, each as an edge case in GRADING_RULES.md with worked examples in `questions_edgecases.jsonl` (`source: "llm-written"`, optional `tags` and `note`): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; they split results by kind. The edge-case rows are written after reading the passages, so they are never mixed into the SQuAD-vs-hand-written comparison. With 2–7 examples per kind they are examples, not measurements.
