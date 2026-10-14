@@ -8,8 +8,8 @@
 
 | File | Rows | What they are |
 |---|---|---|
-| `questions.jsonl` (ids `sq-`) | 50 — 40 answerable, 10 unanswerable | Taken from SQuAD v2, a public dataset that already has labels. Two SQuAD labels were corrected after checking (sq-028, sq-045). |
-| `questions_handwritten.jsonl` (`hw-`) | 19 — 11 answerable, 8 unanswerable | My own questions, written from short summaries of the articles without reading the article text, the way a real user would ask. |
+| `questions.jsonl` (ids `sq-`) | 50 — 40 answerable, 10 unanswerable | Taken from SQuAD v2, a public dataset that already has labels. Five SQuAD labels were corrected after checking (sq-024, sq-028, sq-030, sq-039, sq-045) and seven widened or given a second valid answer; every fix lives in `build_squad_set.py`. |
+| `questions_handwritten.jsonl` (`hw-`) | 19 — 12 answerable, 7 unanswerable | My own questions, written from short summaries of the articles without reading the article text, the way a real user would ask. |
 | `questions_edgecases.jsonl` (`ec-`) | 18 — 14 answerable, 4 unanswerable | Worked examples of hard question kinds, written by an LLM after reading the passages; every answer position checked against the files by script. Kept apart from the other two groups in every comparison. |
 
 Every row stores where its answer is: file name + start and end character position. `python evaluation/check_questions.py` checks every row against this file and stops with an error if one is wrong.
@@ -59,7 +59,8 @@ The test I hold it to: someone else should be able to label questions and grade 
 - The grader never reads or matches words. It only compares positions. This makes it simple, fast, and the same every time.
 
 **Checks on the test set when loading.** The test set is my own data, so if any of these fail the grader stops with an error, rather than guessing:
-- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `gold`, `gold_mode`, `reference_answer`, and the optional `tags` and `note`. Anything else is an error.
+- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags` and `note`. Anything else is an error.
+- Every row has a non-empty `expected_answer`.
 - `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`.
 - A row is `type: "unanswerable"` exactly when `gold` is empty, and exactly when `reference_answer` is `"NOT IN CORPUS"`.
 - Every gold `doc` is a file in the corpus, and every gold span has `0 <= start < end <= length of the file`.
@@ -107,7 +108,7 @@ A row can have more than one gold span. The row's `gold_mode` says what that mea
 - `"any"` (the default when not written): the answer is in more than one place, and any one is enough. The question is **found** when at least one of its spans is hit.
 - `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. For these rows I also report the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only — because "found 2 of 3" is different from "found 0 of 3".
 
-Today four rows use `"any"` (hw-006, hw-007, ec-009, ec-018) and six use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013, ec-015). More `"all"` rows are expected with multi-hop questions (HotpotQA, around week 4).
+Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, hw-006, hw-007, hw-011, hw-018, hw-019, ec-003, ec-009, ec-016, ec-018) and five use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013). Known limit: a row can't say "for each needed passage, any one of its copies" (any inside all); for those rows only one copy per needed passage is marked, and the others are listed in the note. More `"all"` rows are expected with multi-hop questions (HotpotQA, around week 4).
 
 ## 6. The numbers I measure
 
@@ -166,12 +167,12 @@ The next five are kinds of questions, not kinds of search results. They matter m
 **What tags are for.** A row can carry a `tags` list naming its kind (for example `["exclusion"]`). Tags don't change how a question is graded — the grader works exactly the same with or without them. They exist so results can be split by kind. One overall score hides where a method fails: "vector search: 70% found" could mean it handles plain lookups well and fails every exclusion question. Split by tag, that shows up, and it tells me which kind of question a method or a fix should target. In week 6, tags also tell the answer grader what a good reply looks like (for example: for `false-premise`, a good reply corrects the question). Tags are optional: a plain lookup has none.
 
 11. **Partly answerable** (tag `partly-answerable`). The files answer one part of the question and not the other. Mark the part that is answered as gold, and write in the `note` what is missing. For search grading it works like any `lookup` row. The ideal written answer gives the supported part and says clearly what the documents don't cover — it doesn't fill the gap from the LLM's own memory.
-    Example: ec-001 "Who designed the Scottish Parliament building and how much did it cost to build?" — the designer (Enric Miralles) is in the file; the cost is in no file. Also hw-001 (Japan is covered; India and "positive or negative" are not).
+    Example: ec-001 "Who designed the Scottish Parliament building and how much did it cost to build?" — the designer (Enric Miralles) is in the file; the cost is in no file. Also hw-001 (Japan is covered; other Asian countries and "positive or negative" are not).
 
 12. **False premise** (tag `false-premise`). The question assumes something the files contradict. There is no right text to find for what was asked, so it is labeled `unanswerable` (`gold: []`). The contradicting passage goes in the `note`, for the answer step. The ideal written answer corrects the premise.
     Example: ec-004 "When does the Rhine flow into the Mediterranean sea?" — Rhine.txt says it "empties into the North Sea". Also sq-028, where SQuAD asks about the second largest oil "producer" and the file only says "exporter".
 
-13. **Conflicting facts** (tag `conflicting`). The files say two different things about the same fact. Mark every version with `gold_mode: "all"`: an answer built on only one version would be one-sided, so finding only one isn't enough. The ideal written answer reports both and, if the files explain the difference, says which one holds.
+13. **Conflicting facts** (tag `conflicting`). The files say two different things about the same fact. Mark every version with `gold_mode: "all"`: an answer built on only one version would be one-sided, so finding only one isn't enough. The ideal written answer reports both and, if the files explain the difference, says which one holds — and the row's `expected_answer` says exactly that, so the judge rewards it.
     Example: ec-007 "How many metro areas does Southern California have?" — the file says seven in one place and eight in another. ec-008 (the Rhine's length): about 1,230 km, a 1,320 km typo that spread, and 1,232 km confirmed.
 
 14. **Exclusion** (tag `exclusion`). The question rules something out — a year, a country, a person, a place: "in the war, but not World War I", "apart from Japan", "other than the General Assembly Hall". The passage about the excluded thing shares most of the question's words, so the search is likely to bring it back first. Whether that passage is a trap or the answer depends on what the question does with the excluded thing. Three outcomes:
@@ -212,7 +213,14 @@ The next five are kinds of questions, not kinds of search results. They matter m
    - `tags` — optional list, for the question kinds in edge cases 11–15.
    - `gold` — list of `{doc, start, end}`; empty for unanswerable. When a row has more than one span, each span also stores its own `text` (exactly `file_text[start:end]`), because different copies are worded differently.
    - `gold_mode` — written only when the row has more than one span.
-   - `reference_answer` — the text of the first span, exactly as it appears in the file; `"NOT IN CORPUS"` for unanswerable.
+   - `reference_answer` — the **evidence**: the text of the first span, exactly as it appears in the file; `"NOT IN CORPUS"` for unanswerable. Used to check the positions, not to grade written answers.
+   - `expected_answer` — **what a correct written answer says**, in plain words. This is what the answer judge compares against in week 6. Often it isn't the same as the evidence text: for "Is Normandy a country or city?" the evidence is "a region in France", the expected answer is "Neither. Normandy is a region in France." Rules by kind:
+     - plain lookup: the answer (for SQuAD rows, SQuAD's own answer);
+     - unanswerable: "The documents don't say." — or more specific when it helps, for example naming the trap passage the documents do contain;
+     - partly answerable: the answered part, then what the documents don't cover;
+     - false premise: correct the premise ("It doesn't. The documents say the Rhine empties into the North Sea.");
+     - conflicting facts: state every version ("The documents disagree: one passage says seven, another says eight."), so the judge rewards an answer that reports the conflict and penalises one that picks a side;
+     - exclusion with a claim about the excluded thing: yes/no plus the fact ("No. Rollo's men included Anglo-Danes from the English Danelaw.").
    - `note` — optional, plain text: why a label was changed or is unusual.
 
 6. **Check every row with a script** (`evaluation/check_questions.py` does all of the following, plus the loading checks in section 1). Read each file with `open(path, encoding="utf-8", newline="")` (no line-ending translation) and confirm it contains no `\r` character. Then confirm `text[start:end]` equals the span's `text` if it has one, otherwise the `reference_answer`. They must match exactly.
@@ -226,8 +234,8 @@ Known limit: SQuAD marks one place per answer, and I have not searched the 40 an
 Example rows:
 
 ```json
-{"id": "hw-013", "question": "Is Normandy a country or city?", "type": "lookup", "source": "hand-written", "gold": [{"doc": "Normans.txt", "start": 147, "end": 165}], "reference_answer": "a region in France"}
-{"id": "hw-012", "question": "Did the restaurant Normans diner come from Normans or Normandy?", "type": "unanswerable", "source": "hand-written", "gold": [], "reference_answer": "NOT IN CORPUS"}
+{"id": "hw-013", "question": "Is Normandy a country or city?", "type": "lookup", "source": "hand-written", "gold": [{"doc": "Normans.txt", "start": 147, "end": 165}], "reference_answer": "a region in France", "expected_answer": "Neither. Normandy is a region in France."}
+{"id": "hw-012", "question": "Did the restaurant Normans diner come from Normans or Normandy?", "type": "unanswerable", "source": "hand-written", "gold": [], "reference_answer": "NOT IN CORPUS", "expected_answer": "The documents don't mention a Normans diner."}
 ```
 
 ## 9. Still open

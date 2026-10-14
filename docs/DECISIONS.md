@@ -4,12 +4,12 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 ## Where things stand (2026-10-13)
 
-- **Test set: 87 rows; corpus of 32 SQuAD v2 articles (20 question articles + 12 close-topic distractors; ~490 chunks if cut at 500 tokens, an estimate)** — 50 from SQuAD (40 answerable, 10 unanswerable; 2 SQuAD labels corrected), 19 hand-written by Kanwal (11 / 8), 18 worked edge-case examples written by an LLM (14 / 4). All 78 answer positions are checked by `evaluation/check_questions.py`; all pass.
+- **Test set: 87 rows; corpus of 32 SQuAD v2 articles (20 question articles + 12 close-topic distractors; ~490 chunks if cut at 500 tokens, an estimate)** — 50 from SQuAD (40 answerable, 10 unanswerable; 5 SQuAD labels corrected, 7 widened), 19 hand-written by Kanwal (12 / 7), 18 worked edge-case examples written by an LLM (14 / 4). Every row has an `expected_answer`. All 114 answer positions are checked by `evaluation/check_questions.py`; all pass.
 - **Grading rules: `evaluation/GRADING_RULES.md`** — the spec for the week-2 grader and the labeling instructions. A hit = at least half of the marked answer covered; three numbers (found in top 1/3/5/10, found within a 2,000-token budget, MRR); unanswerable rows not scored for search; 16 edge cases with real examples.
 - **Data notes: `evaluation/DATA_NOTES.md`** — the split, hard cases, label fixes, what's missing. The random-order base rate is measured in week 2 with the grader.
 - **What the week-1 data is for:** proving the grader measures correctly and getting first numbers. Not for picking a winning strategy (too small, too easy for keyword search). Per-kind measurement needs larger labeled sets in weeks 3–4.
 - **PR #1 approved by Marina (2026-10-12)** with comments; her answers and the decisions taken from them are below and in the log.
-- **Still open:** generator + embedding models and the tokenizer (week 2, together); `expected_answer` field; holdout split; one agreed question-type list (before week 3).
+- **Still open:** generator + embedding models and the tokenizer (week 2, together); holdout split; one agreed question-type list (before week 3).
 
 ## Marina's answers (PR #1 review, 2026-10-12)
 
@@ -20,9 +20,8 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 ## Still to discuss from her review (full text: local docs/MARINA_PR1_REVIEW.md)
 
-- `expected_answer` field — `reference_answer` currently holds the evidence text, not the answer (e.g. ec-011: evidence "By the end of the embargo in March 1974", answer "Yes"); for conflicting rows the expected answer states both versions.
 - Tokenizer = the generator's (her suggestion) — decide with the model choice.
-- Holdout set: set aside ~30% of hand-written questions for tuning (only ~3 of 11 answerable now; do it properly on FastAPI).
+- Holdout set: set aside ~30% of hand-written questions for tuning (only ~3–4 of 12 answerable now; do it properly on FastAPI).
 - A second labeler from the cohort labels ~10 questions from the guide, to measure agreement.
 - Base rate: "random is too easy … maybe BM25." BM25 is already the baseline to beat; random kept only as a check that the hit rule isn't too loose?
 
@@ -74,6 +73,12 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 - 2026-10-13 — Run count is small: k is not a separate run (top 1/3/5/10 are read from the same list), so runs = search method × model × chunk size (e.g. ~8 runs), each giving every column at once.
 
 - 2026-10-13 — check_questions.py now checks every corpus file for `\r`, not only files an answer points to (Marina's review: the 12 distractors and 2 answer-less articles were skipped). Tested by adding a `\r` to Alps.txt (no questions): caught.
+
+- 2026-10-13 — `expected_answer` added to every row (Marina's review, comments 8 and 9). `reference_answer` stays as the evidence text at the first gold span; `expected_answer` is what a correct written answer says, in plain words, and is what the week-6 judge compares against (by meaning). They often differ: ec-011 evidence "By the end of the embargo in March 1974", expected "Yes…". SQuAD rows: SQuAD's answer, or "The documents don't say." for unanswerable (sq-028 corrects the premise). Conflicting rows state every version, so the judge rewards reporting the conflict. Open questions list every correct answer the documents give ("any of these"). Drafted by Claude, reviewed by Kanwal; check_questions.py requires the field.
+- 2026-10-13 — Kanwal's review of the drafted answers, then an independent double pass, found real labeling gaps, all fixed: open questions with only one of several correct answers marked (hw-007 roles, hw-011, hw-018, hw-019, ec-009); copies not marked (ec-018: "South Africa" in 7 more passages); wrong details (ec-018 first arrival 1652, not 1671; hw-006 overclaimed a China fossil find); too-strict answers (ec-003 accepts 2010 or 2014 population; ec-015 Edinburgh offices optional); hw-008 relabeled partly answerable (EU customs union manages imports from non-member states); hw-001 kept in Kanwal's wording but widened — "Asian countries" includes the West Asian producers (Saudi Arabia, Kuwait) as well as Japan; ec-010 reworded to "East Asian". Principle (Kanwal's question): the answer key records what is true according to the documents, never what we expect the search to manage. Answer places 78 → 100; hand-written now 12 answerable / 7 not; word overlap now 60% vs 39% (12 hand-written questions). Format limit noted: no "any inside all".
+
+- 2026-10-13 — Full principle pass over all 87 rows (three independent reviewers, every quote re-verified before applying): the answer key records what is true according to the documents, never what the search is expected to find. SQuAD: three more wrong labels (sq-024 "more than 28 days", sq-030 "in the Migration period", sq-039 the Shah's "ten times more" was a demand, the real rise was $3→$12); four open questions given their second valid answer (sq-007, sq-012, sq-013, sq-035); three thin spans widened (sq-006, sq-008, sq-032); five unanswerable rows now name the trap passage (sq-042 and sq-048 tagged false-premise). The RELABEL/NOT_ANSWERED patches in build_squad_set.py were replaced by one `FIXES` table. Hand-written / edge-case: hw-001 sequence corrected (Nov 22 statement came before the December cut) and Syria and Iran added; hw-007, hw-011, hw-018, hw-019, ec-016, ec-018 got missing places; hw-008 narrowed to imports; ec-003/ec-008 notes fixed; ec-017 outside knowledge removed. Answer places 100 → 114; 20 multi-span rows (15 any, 5 all); word overlap 59% vs 39%.
+- 2026-10-13 — **Stopping rule for labeling (Kanwal's call: foundation, not a rabbit hole — but stop here).** Clear factual errors are fixed; optional extras are not pursued. From now on, label errors are fixed when the week-2 grader surfaces them (the "not found but answer text present" hand-check) and through the second labeler Marina suggested. Focus moves to the grader.
 
 ### Hard question kinds (tags)
 - 2026-10-11 — Five kinds added at Kanwal's request, each as an edge case in GRADING_RULES.md with worked examples in `questions_edgecases.jsonl` (`source: "llm-written"`, optional `tags` and `note`): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; they split results by kind. The edge-case rows are written after reading the passages, so they are never mixed into the SQuAD-vs-hand-written comparison. With 2–7 examples per kind they are examples, not measurements.

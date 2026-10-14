@@ -6,7 +6,7 @@ DOCS = "evaluation/squad/docs"
 FILES = {"evaluation/squad/questions.jsonl": "sq-",
          "evaluation/squad/questions_handwritten.jsonl": "hw-",
          "evaluation/squad/questions_edgecases.jsonl": "ec-"}
-FIELDS = {"id", "question", "type", "source", "gold", "gold_mode", "reference_answer", "tags", "note"}
+FIELDS = {"id", "question", "type", "source", "gold", "gold_mode", "reference_answer", "expected_answer", "tags", "note"}
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written"}
 TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology"}
@@ -41,6 +41,9 @@ for path, prefix in FILES.items():
 
         if set(r) - FIELDS:
             bad(f"unknown fields {sorted(set(r) - FIELDS)}")
+        # expected_answer = what a correct written reply says (judged in week 6); reference_answer = the marked evidence text
+        if not isinstance(r.get("expected_answer"), str) or not r["expected_answer"].strip():
+            bad("expected_answer is missing or empty")
         if not r["id"].startswith(prefix):
             bad(f"id should start with {prefix}")
         if r["type"] not in TYPES or r["source"] not in SOURCES:
