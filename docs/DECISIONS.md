@@ -2,13 +2,13 @@
 
 Source of truth for project decisions; the Google scoping doc (Section 11) mirrors it. Read the two short sections first; the dated log below has the full history and the reasons.
 
-## Where things stand (2026-10-13)
+## Where things stand (2026-10-15)
 
-- **Test set: 87 rows; corpus of 32 SQuAD v2 articles (20 question articles + 12 close-topic distractors; ~490 chunks if cut at 500 tokens, an estimate)** — 50 from SQuAD (40 answerable, 10 unanswerable; 5 SQuAD labels corrected, 7 widened), 19 hand-written by Kanwal (12 / 7), 18 worked edge-case examples written by an LLM (14 / 4). Every row has an `expected_answer`. All 114 answer positions are checked by `evaluation/check_questions.py`; all pass.
+- **Test set: 87 rows; corpus of 32 SQuAD v2 articles (20 question articles + 12 close-topic distractors; ~490 chunks if cut at 500 tokens, an estimate)** — 50 from SQuAD (40 answerable, 10 unanswerable; 5 SQuAD labels corrected, 7 widened), 19 hand-written by Kanwal (12 / 7), 18 worked edge-case examples written by an LLM (14 / 4). Every row has an `expected_answer` and a `split` (dev 61 rows / holdout 26, 30% of each group, seeded; tuning on dev only, holdout scored once a week). All 114 answer positions are checked by `evaluation/check_questions.py`; all pass.
 - **Grading rules: `evaluation/GRADING_RULES.md`** — the spec for the week-2 grader and the labeling instructions. A hit = at least half of the marked answer covered; three numbers (found in top 1/3/5/10, found within a 2,000-token budget, MRR); unanswerable rows not scored for search; 16 edge cases with real examples.
 - **Data notes: `evaluation/DATA_NOTES.md`** — the split, hard cases, label fixes, what's missing. The random-order base rate is measured in week 2 with the grader.
 - **What the week-1 data is for:** proving the grader measures correctly and getting first numbers. Not for picking a winning strategy (too small, too easy for keyword search). Per-kind measurement needs larger labeled sets in weeks 3–4.
-- **PR #1 approved by Marina (2026-10-12)** with comments; her answers and the decisions taken from them are below and in the log.
+- **PR #1 approved by Marina (2026-10-12)** with comments; her answers and the decisions taken from them are below and in the log. Done from her review: chunk-must-fit-the-model rule, budget list to 50, `expected_answer`, `` check on every file, dev/holdout split. Labeling is closed (stopping rule, 2026-10-13).
 - **Still open:** generator + embedding models and the tokenizer (week 2, together); one agreed question-type list (before week 3).
 
 ## Marina's answers (PR #1 review, 2026-10-12)
