@@ -9,7 +9,7 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 - **Data notes: `evaluation/DATA_NOTES.md`** — the split, hard cases, label fixes, what's missing. The random-order base rate is measured in week 2 with the grader.
 - **What the week-1 data is for:** proving the grader measures correctly and getting first numbers. Not for picking a winning strategy (too small, too easy for keyword search). Per-kind measurement needs larger labeled sets in weeks 3–4.
 - **PR #1 approved by Marina (2026-10-12)** with comments; her answers and the decisions taken from them are below and in the log.
-- **Still open:** generator + embedding models and the tokenizer (week 2, together); holdout split; one agreed question-type list (before week 3).
+- **Still open:** generator + embedding models and the tokenizer (week 2, together); one agreed question-type list (before week 3).
 
 ## Marina's answers (PR #1 review, 2026-10-12)
 
@@ -21,7 +21,6 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 ## Still to discuss from her review (full text: local docs/MARINA_PR1_REVIEW.md)
 
 - Tokenizer = the generator's (her suggestion) — decide with the model choice.
-- Holdout set: set aside ~30% of hand-written questions for tuning (only ~3–4 of 12 answerable now; do it properly on FastAPI).
 - A second labeler from the cohort labels ~10 questions from the guide, to measure agreement.
 - Base rate: "random is too easy … maybe BM25." BM25 is already the baseline to beat; random kept only as a check that the hit rule isn't too loose?
 
@@ -79,6 +78,8 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 - 2026-10-13 — Full principle pass over all 87 rows (three independent reviewers, every quote re-verified before applying): the answer key records what is true according to the documents, never what the search is expected to find. SQuAD: three more wrong labels (sq-024 "more than 28 days", sq-030 "in the Migration period", sq-039 the Shah's "ten times more" was a demand, the real rise was $3→$12); four open questions given their second valid answer (sq-007, sq-012, sq-013, sq-035); three thin spans widened (sq-006, sq-008, sq-032); five unanswerable rows now name the trap passage (sq-042 and sq-048 tagged false-premise). The RELABEL/NOT_ANSWERED patches in build_squad_set.py were replaced by one `FIXES` table. Hand-written / edge-case: hw-001 sequence corrected (Nov 22 statement came before the December cut) and Syria and Iran added; hw-007, hw-011, hw-018, hw-019, ec-016, ec-018 got missing places; hw-008 narrowed to imports; ec-003/ec-008 notes fixed; ec-017 outside knowledge removed. Answer places 100 → 114; 20 multi-span rows (15 any, 5 all); word overlap 59% vs 39%.
 - 2026-10-13 — **Stopping rule for labeling (Kanwal's call: foundation, not a rabbit hole — but stop here).** Clear factual errors are fixed; optional extras are not pursued. From now on, label errors are fixed when the week-2 grader surfaces them (the "not found but answer text present" hand-check) and through the second labeler Marina suggested. Focus moves to the grader.
+
+- 2026-10-15 — Dev/holdout split added (Marina's review, comment 11). Kanwal chose to hold out 30% of **every** source × type group, not only the hand-written rows: same habit, a less tiny holdout (26 rows, 20 answerable), and it already covers SQuAD. Assigned by `assign_splits` in build_squad_set.py (seeded shuffle of sorted ids per group, seed 42; the hand-written and edge-case files got the same rule once). Rule in GRADING_RULES §2: tune on dev only; score holdout once a week for the PR; every table names its split. Why: choosing settings on the same questions you report inflates the result — each pick keeps a little luck. check_questions.py requires the field.
 
 ### Hard question kinds (tags)
 - 2026-10-11 — Five kinds added at Kanwal's request, each as an edge case in GRADING_RULES.md with worked examples in `questions_edgecases.jsonl` (`source: "llm-written"`, optional `tags` and `note`): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; they split results by kind. The edge-case rows are written after reading the passages, so they are never mixed into the SQuAD-vs-hand-written comparison. With 2–7 examples per kind they are examples, not measurements.

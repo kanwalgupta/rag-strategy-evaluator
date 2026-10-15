@@ -14,6 +14,8 @@
 
 Every row stores where its answer is: file name + start and end character position. `python evaluation/check_questions.py` checks every row against this file and stops with an error if one is wrong.
 
+**Dev and holdout.** Every row is marked `dev` (61 rows: 46 answerable) or `holdout` (26 rows: 20 answerable). Settings are chosen by looking at dev only. The holdout is scored once a week, for the PR, and is never used to pick a setting — it is the exam paper the student hasn't seen, so a gain that shows up on it is real. With 20 answerable holdout rows this is a habit more than a measurement; it becomes a measurement on the larger week-3 set.
+
 **Kinds of rows.**
 
 | Kind | What it means | How the search step is graded |
@@ -59,7 +61,8 @@ The test I hold it to: someone else should be able to label questions and grade 
 - The grader never reads or matches words. It only compares positions. This makes it simple, fast, and the same every time.
 
 **Checks on the test set when loading.** The test set is my own data, so if any of these fail the grader stops with an error, rather than guessing:
-- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags` and `note`. Anything else is an error.
+- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags` and `note`. Anything else is an error.
+- `split` is `dev` or `holdout` on every row.
 - Every row has a non-empty `expected_answer`.
 - `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`.
 - A row is `type: "unanswerable"` exactly when `gold` is empty, and exactly when `reference_answer` is `"NOT IN CORPUS"`.
@@ -74,6 +77,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - Rows with gold spans are **answerable** and are scored. Rows with `gold: []` are **unanswerable**: the search always returns something, but there is no right text to compare it to. They are not scored for search, are counted and reported separately, and get graded in week 6, where the right reply is "not in the documents".
 - **n** = the number of answerable rows. Every average is taken over all n rows and n is always reported next to it.
 - If a search returns an empty list, returns an invalid chunk (section 1), errors, or takes longer than the time limit for a question, that question stays in n and counts as **not found** (and MRR 0). The time limit is one fixed number per run, the same for every method, set in the config and reported with the results (default 30 seconds). The number of failures is reported.
+- **Dev vs holdout.** All tuning (choosing chunk size, overlap, k, rerankers, how keyword and vector scores are mixed, prompts) is done by looking at **dev** rows only. **Holdout** rows are scored once per week for the PR and are never used to choose a setting; a result table always says which split it is for, and shows n per split. The split is assigned by `assign_splits` in `build_squad_set.py`: within each source × type group, a seeded shuffle (seed 42) of the sorted ids puts the first 30% (rounded, at least one) in the holdout, so it is reproducible and can't be hand-picked.
 - Results are also reported split by source (`squad_v2`, `hand-written`, `llm-written`) and by tag, so a difference between groups is visible. The `llm-written` rows are worked examples of hard cases, written after reading the passages, so they are never mixed into the comparison between SQuAD questions and my hand-written ones.
 
 ## 3. The ranked list
@@ -210,6 +214,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
    - `question` — exactly as asked, character for character (some SQuAD questions end with a space; that's kept). For a split question (group B), the reworded version; obvious spelling mistakes in hand-written questions may be corrected.
    - `type` — `lookup` or `unanswerable` this week.
    - `source` — `squad_v2`, `hand-written` or `llm-written`.
+   - `split` — `dev` or `holdout` (section 2); assigned by the seeded rule, never by hand.
    - `tags` — optional list, for the question kinds in edge cases 11–15.
    - `gold` — list of `{doc, start, end}`; empty for unanswerable. When a row has more than one span, each span also stores its own `text` (exactly `file_text[start:end]`), because different copies are worded differently.
    - `gold_mode` — written only when the row has more than one span.

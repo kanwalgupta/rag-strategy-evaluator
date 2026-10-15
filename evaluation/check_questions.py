@@ -6,7 +6,7 @@ DOCS = "evaluation/squad/docs"
 FILES = {"evaluation/squad/questions.jsonl": "sq-",
          "evaluation/squad/questions_handwritten.jsonl": "hw-",
          "evaluation/squad/questions_edgecases.jsonl": "ec-"}
-FIELDS = {"id", "question", "type", "source", "gold", "gold_mode", "reference_answer", "expected_answer", "tags", "note"}
+FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "reference_answer", "expected_answer", "tags", "note"}
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written"}
 TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology"}
@@ -48,6 +48,8 @@ for path, prefix in FILES.items():
             bad(f"id should start with {prefix}")
         if r["type"] not in TYPES or r["source"] not in SOURCES:
             bad("type or source not allowed")
+        if r.get("split") not in ("dev", "holdout"):   # tuning uses dev only; holdout is reported once per week
+            bad("split must be 'dev' or 'holdout'")
         if not set(r.get("tags", [])) <= TAGS:
             bad(f"unknown tags {r.get('tags')}")
         if not ((r["type"] == "unanswerable") == (r["gold"] == []) == (r["reference_answer"] == "NOT IN CORPUS")):
@@ -86,6 +88,9 @@ print(f"{len(texts)} article files, {len(rows)} rows, {sum(len(r['gold']) for r 
 for (source, qtype), n in sorted(Counter((r["source"], r["type"]) for r in rows).items()):
     print(f"  {source:13} {qtype:13} {n}")
 print("  tags:", dict(sorted(Counter(t for r in rows for t in r.get("tags", [])).items())))
+split_counts = Counter((r["split"], r["type"]) for r in rows)
+print(f"  split: dev {split_counts[('dev', 'lookup')]} answerable + {split_counts[('dev', 'unanswerable')]} unanswerable | "
+      f"holdout {split_counts[('holdout', 'lookup')]} answerable + {split_counts[('holdout', 'unanswerable')]} unanswerable")
 if problems:
     print(f"\n{len(problems)} problem(s):")
     print("\n".join("  " + p for p in problems))

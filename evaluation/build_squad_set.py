@@ -105,6 +105,29 @@ def locate(item, article, doc):
         i = article.index(txt, i + 1)
     return {"doc": doc, "start": i, "end": i + len(txt), "text": txt}
 
+
+def assign_splits(rows, holdout_share=0.3, seed=42):
+    """rows = [(id, group)]. In each group, a seeded shuffle of the sorted ids puts the first 30% (rounded, at least 1)
+    into the holdout. Same ids in -> same split out, so the holdout can't drift or be hand-picked."""
+    by_group = {}
+    for rid, grp in rows:
+        by_group.setdefault(grp, []).append(rid)
+    split = {}
+    for grp, ids in sorted(by_group.items()):
+        ids = sorted(ids)
+        random.Random(seed).shuffle(ids)
+        k = max(1, round(holdout_share * len(ids))) if len(ids) > 1 else 0
+        for j, rid in enumerate(ids):
+            split[rid] = "holdout" if j < k else "dev"
+    return split
+
+# Dev/holdout split: tuning happens on dev; holdout is reported once per week and never used to choose settings.
+def has_answer(r):
+    fix = FIXES.get(r["question"], {})
+    base = (fix["gold"] != []) if "gold" in fix else bool(r["answers"]["text"])
+    return base or bool(fix.get("extra_gold"))
+splits = assign_splits([(f"sq-{i:03d}", ("squad_v2", "lookup" if has_answer(r) else "unanswerable")) for i, r in enumerate(picked, 1)])
+
 with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n") as f:
     for i, r in enumerate(picked, 1):
         title, doc, article = r["title"], f"{r['title'].replace(' ', '_')}.txt", article_text[r["title"]]
@@ -120,7 +143,7 @@ with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n
         gold += [locate(t, article, doc) for t in fix.get("extra_gold", [])]
         ref = gold[0]["text"] if gold else "NOT IN CORPUS"
         out = {"id": f"sq-{i:03d}", "question": r["question"], "type": "lookup" if gold else "unanswerable",
-               "source": "squad_v2", "gold": gold}
+               "source": "squad_v2", "split": splits[f"sq-{i:03d}"], "gold": gold}
         if len(gold) > 1:
             out["gold_mode"] = "any"
         else:
