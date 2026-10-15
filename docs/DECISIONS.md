@@ -21,7 +21,6 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 ## Still to discuss from her review (full text: local docs/MARINA_PR1_REVIEW.md)
 
-- Tokenizer = the generator's (her suggestion) — decide with the model choice.
 - A second labeler from the cohort labels ~10 questions from the guide, to measure agreement.
 
 ## Open questions for Marina
@@ -82,6 +81,8 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 - 2026-10-14 — Dev/holdout split added (Marina's review, comment 11). Kanwal chose to hold out 30% of **every** source × type group, not only the hand-written rows: same habit, a less tiny holdout (26 rows, 20 answerable), and it already covers SQuAD. Assigned by `assign_splits` in build_squad_set.py (seeded shuffle of sorted ids per group, seed 42; the hand-written and edge-case files got the same rule once). Rule in GRADING_RULES §2: tune on dev only; score holdout once a week for the PR; every table names its split. Why: choosing settings on the same questions you report inflates the result — each pick keeps a little luck. check_questions.py requires the field.
 
 - 2026-10-14 — Baseline = BM25, not random (Marina's review, comment 13; her Oct 8 slide: "a baseline to beat — a simple keyword rule"). Random order scores ~2% at 500-token chunks, so "better than random" is true of every method and says nothing; the useful line is "+/− points vs BM25". Random stays only as a ruler check (if it scores high, the hit rule is too loose) and is no longer called "the base rate". Also noted for Kanwal: methods are not a ladder climbed until one is good enough — all planned methods run on the same questions and go in one table; the rough ladder (BM25 → vector → hybrid → reranker → multi-step) is one of cost and complexity, and which rung wins depends on the documents and questions, which is what the tool measures.
+
+- 2026-10-14 — Text-budget tokenizer = the generator's (Marina's review, comment 7). The 2,000-token budget means "what the answering model reads", and models count the same text differently (10–20% apart is common), so counting with another model's tokenizer would hand the generator more or less than 2,000 of its own tokens. If the generator's tokenizer isn't public, use a named stand-in, the same for every method. Two counters, two jobs: the embedding model's tokenizer checks that a chunk fits that model; the generator's measures the budget. Also recorded for Kanwal: the budget is fixed by the reader (cost, prompt limit, accuracy drop with long inputs), not by corpus size — a bigger corpus makes the search harder, which shows in the score; 2,000 is a common default (top 2–5 chunks of 500–1,000 tokens), not a law, hence the smaller/larger budget runs.
 
 ### Hard question kinds (tags)
 - 2026-10-11 — Five kinds added at Kanwal's request, each as an edge case in GRADING_RULES.md with worked examples in `questions_edgecases.jsonl` (`source: "llm-written"`, optional `tags` and `note`): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; they split results by kind. The edge-case rows are written after reading the passages, so they are never mixed into the SQuAD-vs-hand-written comparison. With 2–7 examples per kind they are examples, not measurements.

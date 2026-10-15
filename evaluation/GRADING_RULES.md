@@ -122,7 +122,8 @@ Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, 
    - Each chunk's tokens are counted on its own text, `file_text[start:end]`, by itself. Nothing else counts toward the budget (no separators, no prompt).
    - If a chunk crosses the limit, only its first whole tokens that still fit are kept, and the chunk is cut at the character where the last kept token ends. That position must come from the tokenizer's own character offsets (an exact prefix of the chunk's text), not from turning tokens back into text, because some tokenizers change spaces or split a character across tokens. The code checks that the kept text is an exact prefix of the chunk.
    - Text that is repeated (overlapping chunks) counts every time it is sent (edge case 9).
-   - Tokens are counted with one fixed tokenizer, chosen in week 2, named in the results, and the same for every method.
+   - Tokens are counted with the **generator's** tokenizer (the model that reads the chunks and writes the answer), because the budget means "how much the generator reads" and different models count the same text differently. If the generator's exact tokenizer isn't public, a named stand-in is used. One counter, named in the results, the same for every method. (This is a different counter from the embedding model's, which is used only to check that a chunk fits that model.)
+   - The budget is a property of the reader, not of the corpus: a bigger corpus makes the search's job harder, which shows in the score, while the budget stays fixed. 2,000 tokens is a common default (the top 2–5 chunks of 500–1,000 tokens that real systems send), far larger than any answer here; it lives in the config per question type, and runs at a smaller and a larger budget show whether the ranking of methods depends on it.
 
    Why: five big chunks hold much more text than five small ones, so "top 5" is not a fair comparison between chunk sizes. The budget gives every method the same amount of reading. I report the default budget and also check one smaller and one larger budget, to see whether the ranking of methods changes.
 
@@ -246,6 +247,6 @@ Example rows:
 
 ## 9. Still open
 
-- **Tokenizer** for the text budget — chosen in week 2, before the first results.
+- **Tokenizer** for the text budget — the generator's (or a named stand-in); fixed when the generator model is chosen in week 2, before the first results.
 - **MRR for `"all"` rows** — defined above as the rank at which the last needed span gets hit. Re-check this when the first real multi-hop dataset arrives (HotpotQA, week 4).
 - **Answer grading** (step 2) — week 6. Marina: "judge rubric comes later". Draft: faithful yes/no (does the answer only say what the chunks say), and correct / partial / wrong against the reference answer.
