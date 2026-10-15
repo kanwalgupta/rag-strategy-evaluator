@@ -132,6 +132,7 @@ Also reported, but not used to rank methods:
 - **Touched the answer at all**: same as found at k and at the budget, same gold_mode logic, but a span counts when at least one of its characters is covered.
 - **Right file found**: at k = 1, 3, 5, 10. For an `"any"` row, at least one chunk comes from any gold file. For an `"all"` row, every gold file appears. This is the "document-level" score many published benchmarks use.
 - **Cost and speed** per method, measured over every question searched (all rows, including unanswerable ones, since they are searched too): money per question, and search time as the median and the 99th percentile (computed with `numpy.percentile`, default linear method). With under 100 questions the 99th percentile is close to the single slowest search, and I say so.
+- **Baseline and ruler check.** Every method is reported as the difference from **BM25** (plain keyword search), the simplest method that reads the question. A **random-order** run (10 chunks picked blind, ignoring the question) is also graded, only as a check that the hit rule isn't too loose: it should score around 2% at 500-token chunks; if it scores high, the rule is too generous. Random is not a baseline, because everything beats it.
 
 ## 7. Edge cases
 

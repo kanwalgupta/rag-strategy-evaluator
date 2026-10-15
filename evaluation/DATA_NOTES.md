@@ -78,13 +78,15 @@ So SQuAD questions repeat the passage's wording much more than mine do. That's t
 - **Other copies of SQuAD answers.** SQuAD marks one place per answer; I haven't searched its 40 answerable rows for other copies inside the 20 question articles (the 12 distractor articles were checked: no copies). Safeguard in week 2: any SQuAD question graded "not found" whose answer text appears in a returned chunk gets checked by hand.
 - **Corpus size.** About 490 chunks at 500 tokens after adding the distractors — at the low end of the 500–2,000 chunks per corpus planned in the scoping doc. The week-3 corpora should be bigger.
 
-## Base rate
+## Baseline
 
-The random-order base rate (shuffle the chunks, then grade with the same rules) is measured in week 2 with the grader. A rough guess for orientation only: with about 490 chunks of 500 tokens and short answers, a random top 5 should find the answer only around 1% of the time.
+The line every method has to beat is **BM25**, plain keyword search: it reads the question and picks the chunks that contain its words (rare words count more). It is free, instant and has no AI in it, so it is the simplest method that actually works. Week 2 measures it first, and every other method is reported as the difference from it.
+
+A **random-order** run (10 chunks picked blind, ignoring the question) is also graded, but only as a check that the hit rule isn't too loose: with about 490 chunks of 500 tokens it should find the answer in a random top 10 only around 2% of the time. If it scores high, the rule is too generous. It is not a baseline — everything beats it, so "better than random" says nothing (Marina's review, comment 13).
 
 ## Do the scoping-doc targets still make sense?
 
-- **No recall target is set yet** (the scoping doc says TBD). That's on purpose: Marina's advice is to find the base rate before setting a target. It gets set after the week-2 numbers.
+- **No recall target is set yet** (the scoping doc says TBD). That's on purpose: Marina's advice is to find the baseline before setting a target. It gets set after the week-2 BM25 numbers.
 - **"100–150 questions"**: 87 now (66 answerable). Fine for week 1; more come in week 3.
 - **"500–2,000 chunks per corpus"**: about 490 with the distractor articles — just at the low end (see above).
 - **One line in the scoping doc needs updating:** it says the hand-written questions are written "after reading the documents". In week 1 they were written from summaries without reading the text, so they give a cleaner word-overlap comparison.

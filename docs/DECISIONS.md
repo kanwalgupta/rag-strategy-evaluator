@@ -6,7 +6,7 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 - **Test set: 87 rows; corpus of 32 SQuAD v2 articles (20 question articles + 12 close-topic distractors; ~490 chunks if cut at 500 tokens, an estimate)** — 50 from SQuAD (40 answerable, 10 unanswerable; 5 SQuAD labels corrected, 7 widened), 19 hand-written by Kanwal (12 / 7), 18 worked edge-case examples written by an LLM (14 / 4). Every row has an `expected_answer` and a `split` (dev 61 rows / holdout 26, 30% of each group, seeded; tuning on dev only, holdout scored once a week). All 114 answer positions are checked by `evaluation/check_questions.py`; all pass.
 - **Grading rules: `evaluation/GRADING_RULES.md`** — the spec for the week-2 grader and the labeling instructions. A hit = at least half of the marked answer covered; three numbers (found in top 1/3/5/10, found within a 2,000-token budget, MRR); unanswerable rows not scored for search; 16 edge cases with real examples.
-- **Data notes: `evaluation/DATA_NOTES.md`** — the split, hard cases, label fixes, what's missing. The random-order base rate is measured in week 2 with the grader.
+- **Data notes: `evaluation/DATA_NOTES.md`** — the split, hard cases, label fixes, what's missing. BM25 is the baseline every method is compared against (measured first in week 2); random order is run only as a check that the hit rule isn't too loose.
 - **What the week-1 data is for:** proving the grader measures correctly and getting first numbers. Not for picking a winning strategy (too small, too easy for keyword search). Per-kind measurement needs larger labeled sets in weeks 3–4.
 - **PR #1 approved by Marina (2026-10-12)** with comments; her answers and the decisions taken from them are below and in the log. Done from her review: chunk-must-fit-the-model rule, budget list to 50, `expected_answer`, `
 ` check on every file, dev/holdout split. Labeling is closed (stopping rule, 2026-10-13).
@@ -23,7 +23,6 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 - Tokenizer = the generator's (her suggestion) — decide with the model choice.
 - A second labeler from the cohort labels ~10 questions from the guide, to measure agreement.
-- Base rate: "random is too easy … maybe BM25." BM25 is already the baseline to beat; random kept only as a check that the hit rule isn't too loose?
 
 ## Open questions for Marina
 
@@ -81,6 +80,8 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 - 2026-10-13 — **Stopping rule for labeling (Kanwal's call: foundation, not a rabbit hole — but stop here).** Clear factual errors are fixed; optional extras are not pursued. From now on, label errors are fixed when the week-2 grader surfaces them (the "not found but answer text present" hand-check) and through the second labeler Marina suggested. Focus moves to the grader.
 
 - 2026-10-14 — Dev/holdout split added (Marina's review, comment 11). Kanwal chose to hold out 30% of **every** source × type group, not only the hand-written rows: same habit, a less tiny holdout (26 rows, 20 answerable), and it already covers SQuAD. Assigned by `assign_splits` in build_squad_set.py (seeded shuffle of sorted ids per group, seed 42; the hand-written and edge-case files got the same rule once). Rule in GRADING_RULES §2: tune on dev only; score holdout once a week for the PR; every table names its split. Why: choosing settings on the same questions you report inflates the result — each pick keeps a little luck. check_questions.py requires the field.
+
+- 2026-10-14 — Baseline = BM25, not random (Marina's review, comment 13; her Oct 8 slide: "a baseline to beat — a simple keyword rule"). Random order scores ~2% at 500-token chunks, so "better than random" is true of every method and says nothing; the useful line is "+/− points vs BM25". Random stays only as a ruler check (if it scores high, the hit rule is too loose) and is no longer called "the base rate". Also noted for Kanwal: methods are not a ladder climbed until one is good enough — all planned methods run on the same questions and go in one table; the rough ladder (BM25 → vector → hybrid → reranker → multi-step) is one of cost and complexity, and which rung wins depends on the documents and questions, which is what the tool measures.
 
 ### Hard question kinds (tags)
 - 2026-10-11 — Five kinds added at Kanwal's request, each as an edge case in GRADING_RULES.md with worked examples in `questions_edgecases.jsonl` (`source: "llm-written"`, optional `tags` and `note`): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; they split results by kind. The edge-case rows are written after reading the passages, so they are never mixed into the SQuAD-vs-hand-written comparison. With 2–7 examples per kind they are examples, not measurements.
