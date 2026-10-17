@@ -1,0 +1,85 @@
+# Unit tests for the grader. Each case comes from a worked example in GRADING_RULES.md.
+# Run from the repo root:  .\.venv\Scripts\python.exe -m pytest -q
+from evaluation.grader import covered_characters, is_fully_covered, is_hit
+
+GOLD = {"doc": "Normans.txt", "start": 147, "end": 165}      # "a region in France", 18 characters (section 4)
+
+
+def chunk(start, end, doc="Normans.txt"):
+    return {"doc": doc, "start": start, "end": end}
+
+
+# --- section 4 worked example -------------------------------------------------------------------
+def test_chunk_contains_whole_answer():
+    assert covered_characters(GOLD, [chunk(0, 2000)]) == 18
+    assert is_hit(GOLD, [chunk(0, 2000)])
+
+
+def test_exactly_half_counts_as_hit():
+    assert covered_characters(GOLD, [chunk(156, 2156)]) == 9       # 156..165 = 9 of 18
+    assert is_hit(GOLD, [chunk(156, 2156)])                        # 2 x 9 = 18 >= 18
+
+
+def test_less_than_half_is_not_a_hit():
+    assert covered_characters(GOLD, [chunk(160, 2160)]) == 5       # 160..165 = 5 of 18
+    assert not is_hit(GOLD, [chunk(160, 2160)])
+
+
+# --- only chunks from the same file count -------------------------------------------------------
+def test_chunk_from_another_file_covers_nothing():
+    assert covered_characters(GOLD, [chunk(0, 2000, doc="Rhine.txt")]) == 0
+    assert not is_hit(GOLD, [chunk(0, 2000, doc="Rhine.txt")])
+
+
+def test_no_chunks_covers_nothing():
+    assert covered_characters(GOLD, []) == 0
+    assert not is_hit(GOLD, [])
+
+
+# --- edge case 1: answer cut between two chunks -------------------------------------------------
+def test_split_answer_is_combined():
+    gold = {"doc": "x.txt", "start": 1000, "end": 1100}            # 100 characters
+    a, b = chunk(900, 1040, "x.txt"), chunk(1040, 1200, "x.txt")   # 40 + 60
+    assert covered_characters(gold, [a]) == 40
+    assert not is_hit(gold, [a])                                   # 40% alone: miss
+    assert covered_characters(gold, [a, b]) == 100
+    assert is_hit(gold, [a, b])                                    # together: hit
+
+
+# --- edge case 9: overlapping chunks, shared characters counted once ------------------------------
+def test_overlap_is_counted_once():
+    gold = {"doc": "x.txt", "start": 1000, "end": 1100}
+    a, b = chunk(1000, 1060, "x.txt"), chunk(1040, 1100, "x.txt")  # overlap 1040..1060
+    assert covered_characters(gold, [a, b]) == 100                 # not 120
+
+
+def test_same_chunk_twice_is_counted_once():
+    gold = {"doc": "x.txt", "start": 1000, "end": 1100}
+    a = chunk(1000, 1030, "x.txt")
+    assert covered_characters(gold, [a, a]) == 30
+
+
+# --- fully covered: the strict column next to the half rule (Kanwal's "in France" example) -------
+def test_whole_answer_is_fully_covered():
+    assert is_fully_covered(GOLD, [chunk(0, 2000)])
+
+
+def test_half_is_a_hit_but_not_fully_covered():
+    # the chunk holds "in France" (156..165), not "a region" -- a hit under the half rule, but it can't answer
+    # "Is Normandy a country or city?", because the word "region" is in the half it doesn't hold
+    assert is_hit(GOLD, [chunk(156, 2156)])
+    assert not is_fully_covered(GOLD, [chunk(156, 2156)])
+
+
+def test_split_chunks_together_are_fully_covered():
+    gold = {"doc": "x.txt", "start": 1000, "end": 1100}
+    a, b = chunk(900, 1040, "x.txt"), chunk(1040, 1200, "x.txt")
+    assert not is_fully_covered(gold, [a])
+    assert is_fully_covered(gold, [a, b])
+
+
+def test_chunk_from_another_file_is_not_fully_covered():
+    assert not is_fully_covered(GOLD, [chunk(0, 2000, doc="Rhine.txt")])
+
+
+# --- Kanwal's own cases: add 2-3 here from the real data (e.g. hw-016's 480-character answer) ----
