@@ -10,7 +10,14 @@ def covered_characters(gold, chunks):
     - A character covered by two chunks is counted once.
     Returns a whole number between 0 and gold["end"] - gold["start"].
     """
-    raise NotImplementedError("Kanwal writes this")
+    covered = set()                                   # character positions of the answer that some chunk holds
+    for c in chunks:
+        if c["doc"] != gold["doc"]:                   # a chunk from another file covers nothing
+            continue
+        start = max(c["start"], gold["start"])        # overlap begins at the later of the two starts
+        end = min(c["end"], gold["end"])              # ...and stops at the earlier of the two ends
+        covered.update(range(start, end))             # empty if they don't overlap; a set keeps each position once
+    return len(covered)
 
 
 def is_hit(gold, chunks):

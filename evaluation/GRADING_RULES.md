@@ -33,7 +33,7 @@ Every row stores where its answer is: file name + start and end character positi
 
 Also reported, not used for ranking: "touched the answer at all", "right file found", cost and speed.
 
-**What these numbers can't tell me.** SQuAD has 40 answerable questions; at a 70% score that's roughly ±14 points of uncertainty, so a difference under about 15 points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly needs larger labeled datasets (planned for weeks 3–4).
+**What these numbers can't tell me.** SQuAD has 40 answerable questions; at a 70% score that's roughly ±14 points of uncertainty, so a difference under about 15 points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly would need about 30 questions per kind, which this cohort's plan doesn't include (Marina's revised timeline keeps the focus on the FastAPI corpus); per-kind results stay a "where does it fail" view.
 
 The rest of this file gives every rule in full detail, for writing the grader code and for labeling new questions.
 
@@ -114,7 +114,7 @@ A row can have more than one gold span. The row's `gold_mode` says what that mea
 - `"any"` (the default when not written): the answer is in more than one place, and any one is enough. The question is **found** when at least one of its spans is hit.
 - `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. For these rows I also report the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only — because "found 2 of 3" is different from "found 0 of 3".
 
-Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, hw-006, hw-007, hw-011, hw-018, hw-019, ec-003, ec-009, ec-016, ec-018) and five use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013). Known limit: a row can't say "for each needed passage, any one of its copies" (any inside all); for those rows only one copy per needed passage is marked, and the others are listed in the note. More `"all"` rows are expected with multi-hop questions (HotpotQA, around week 4).
+Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, hw-006, hw-007, hw-011, hw-018, hw-019, ec-003, ec-009, ec-016, ec-018) and five use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013). Known limit: a row can't say "for each needed passage, any one of its copies" (any inside all); for those rows only one copy per needed passage is marked, and the others are listed in the note. More `"all"` rows may come with the FastAPI questions (week 3), where some answers need two sections of the docs.
 
 ## 6. The numbers I measure
 
@@ -250,6 +250,7 @@ Example rows:
 
 ## 9. Still open
 
-- **Tokenizer** for the text budget — the generator's (or a named stand-in); fixed when the generator model is chosen in week 2, before the first results.
-- **MRR for `"all"` rows** — defined above as the rank at which the last needed span gets hit. Re-check this when the first real multi-hop dataset arrives (HotpotQA, week 4).
+- **Text budget column** — defined in section 6, not built in the Oct 20 MVP. It matters once chunk sizes differ (Oct 27): until then every method uses 500-token chunks, so found-in-top-k and MRR are fair comparisons on their own.
+- **Tokenizer** for the text budget — the generator's (or a named stand-in); fixed when the generator model is chosen, before the budget column is built.
+- **MRR for `"all"` rows** — defined above as 1 / the rank at which the last needed span gets hit ("how far down must the reader go before it has every piece"). Alternatives considered: the sum of each piece's 1/rank rewards needing more pieces and can exceed 1; the product makes every multi-piece question score low whatever the method; the average of each piece's 1/rank is a reasonable partial-credit option. Re-check if multi-passage questions become a real share of a corpus (HotpotQA was dropped in Marina's revised timeline; the FastAPI questions are the next chance). Changing it means editing one function and re-running the one command — results are always regenerated, never edited by hand.
 - **Answer grading** (step 2) — week 6. Marina: "judge rubric comes later". Draft: faithful yes/no (does the answer only say what the chunks say), and correct / partial / wrong against `expected_answer`. The judge is trusted only after it is checked against my own hand labels, and plain agreement is not enough: if 90% of answers are faithful, a judge that calls everything faithful agrees with me 90% of the time and catches none of the bad ones. So alongside the agreement rate I report **recall on unfaithful** (of the answers I marked unfaithful, how many did the judge also flag?) and **Cohen's kappa** (agreement after removing what luck alone would give). The 80% bar applies to agreement; a low recall on unfaithful fails the judge even if agreement is high. (Marina's review, comment 4.) The ~60 answers I hand-label are chosen so that the rows most likely to produce unfaithful answers (unanswerable, partly answerable, false premise, exclusion traps) are over-represented; otherwise almost every answer is faithful and there is nothing to measure recall on.
