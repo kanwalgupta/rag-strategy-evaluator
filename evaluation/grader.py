@@ -21,6 +21,17 @@ def is_hit(gold, chunks):
     raise NotImplementedError("Kanwal writes this")
 
 
+def is_found(row, chunks):
+    """Was the QUESTION found? Combines its gold spans using the row's gold_mode (GRADING_RULES section 5).
+
+    row = one test-set row (dict with "gold" and, when it has several spans, "gold_mode").
+    - "any" (the default): found when at least one span is a hit -- several copies, one is enough (e.g. ec-018).
+    - "all": found only when every span is a hit -- the answer needs passages from different places (e.g. ec-011).
+    A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.
+    """
+    raise NotImplementedError("Kanwal writes this")
+
+
 def is_fully_covered(gold, chunks):
     """True only when every character of the gold span is covered. Reported next to is_hit, not used to rank.
 

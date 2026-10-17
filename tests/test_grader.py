@@ -1,6 +1,6 @@
 # Unit tests for the grader. Each case comes from a worked example in GRADING_RULES.md.
 # Run from the repo root:  .\.venv\Scripts\python.exe -m pytest -q
-from evaluation.grader import covered_characters, is_fully_covered, is_hit
+from evaluation.grader import covered_characters, is_found, is_fully_covered, is_hit
 
 GOLD = {"doc": "Normans.txt", "start": 147, "end": 165}      # "a region in France", 18 characters (section 4)
 
@@ -80,6 +80,36 @@ def test_split_chunks_together_are_fully_covered():
 
 def test_chunk_from_another_file_is_not_fully_covered():
     assert not is_fully_covered(GOLD, [chunk(0, 2000, doc="Rhine.txt")])
+
+
+# --- section 5: combining a question's spans (gold_mode) -----------------------------------------
+# Two passages far apart in one file, like ec-011 (embargo end date near the start, gas-station report ~8,500 later)
+P1 = {"doc": "oil.txt", "start": 213, "end": 252}
+P2 = {"doc": "oil.txt", "start": 8718, "end": 8848}
+
+
+def test_all_mode_needs_every_passage():
+    row = {"gold": [P1, P2], "gold_mode": "all"}
+    assert not is_found(row, [chunk(0, 2000, "oil.txt")])                                  # only passage 1
+    assert not is_found(row, [chunk(8000, 10000, "oil.txt")])                              # only passage 2
+    assert is_found(row, [chunk(0, 2000, "oil.txt"), chunk(8000, 10000, "oil.txt")])       # both
+
+
+def test_any_mode_needs_one_copy():
+    row = {"gold": [P1, P2], "gold_mode": "any"}
+    assert is_found(row, [chunk(0, 2000, "oil.txt")])
+    assert is_found(row, [chunk(8000, 10000, "oil.txt")])
+    assert not is_found(row, [chunk(3000, 5000, "oil.txt")])                               # neither
+
+
+def test_single_span_row_has_no_gold_mode():
+    row = {"gold": [GOLD]}                                                                  # one span, field absent
+    assert is_found(row, [chunk(0, 2000)])
+    assert not is_found(row, [chunk(160, 2160)])
+
+
+def test_unanswerable_row_is_never_found():
+    assert not is_found({"gold": []}, [chunk(0, 2000)])
 
 
 # --- Kanwal's own cases: add 2-3 here from the real data (e.g. hw-016's 480-character answer) ----
