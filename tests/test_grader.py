@@ -238,3 +238,11 @@ def test_real_normans_file_has_the_answer_at_147():
     text = open(path, encoding="utf-8", newline="").read()       # newline="": keep \r if present, don't hide it
     assert "\r" not in text
     assert text[147:165] == "a region in France"
+
+# R4 (Kanwal: option a): a chunk whose end is not after its start (e.g. 6000..5000, one loop step too many
+# in OUR chunker) is a bug, not a quiet 0. The grader stops with an error so the bug shows on the first run.
+def test_r4_broken_chunk_is_an_error():
+    with pytest.raises(ValueError):
+        covered_characters(BOX, [chunk(6000, 5000, "x.txt")])        # end before start
+    with pytest.raises(ValueError):
+        covered_characters(BOX, [chunk(1000, 1000, "x.txt")])        # no letters at all

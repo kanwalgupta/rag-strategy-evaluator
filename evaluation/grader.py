@@ -16,7 +16,9 @@ def covered_characters(gold, chunks):
         raise ValueError(f"answer key has no letters: {gold}")
     covered = set()                                  # character positions of the answer that some chunk holds
     for c in chunks:
-        if c["doc"] != gold["doc"]:                   # a chunk from another file covers nothing
+        if c["end"] <= c["start"]:                    # a chunk with no letters means a chunker bug: fail loudly
+            raise ValueError(f"chunk has no letters (end <= start): {c}")
+        if c["doc"] != gold["doc"]:                  # a chunk from another file covers nothing
             continue
         start = max(c["start"], gold["start"])        # overlap begins at the later of the two starts
         end = min(c["end"], gold["end"])              # ...and stops at the earlier of the two ends

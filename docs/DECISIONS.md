@@ -105,6 +105,8 @@ Source of truth for project decisions; the Google scoping doc (Section 11) mirro
 
 - 2026-10-18 — gold_mode ignores capitals (Kanwal, test review): "All" means "all", "ANY" means "any"; any other word (e.g. "every") is still an error, in both check_questions.py and the grader, so a typo never silently falls back to the more generous "any". Same review: the grader stops with an error on an empty answer key (end <= start) instead of scoring it as a hit (2 x 0 >= 0); a test now checks the real Normans.txt still has "a region in France" at 147..165 (catches the old line-ending bug).
 
+- 2026-10-18 — The grader stops with an error on a chunk with no letters (end <= start) instead of counting it as covering 0 (Kanwal, test review). Chunk positions come from our own chunker (BM25 and bge only score chunks, they do not cut them), so such a chunk means a bug in our code, and it should show on the first run, not hide as a slightly lower score.
+
 ### Hard question kinds (tags)
 - 2026-10-11 — Five kinds added at Kanwal's request, each as an edge case in GRADING_RULES.md with worked examples in `questions_edgecases.jsonl` (`source: "llm-written"`, optional `tags` and `note`): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; they split results by kind. The edge-case rows are written after reading the passages, so they are never mixed into the SQuAD-vs-hand-written comparison. With 2–7 examples per kind they are examples, not measurements.
 - 2026-10-11 — "Partly answerable" is our own label, not a standard benchmark term. The behaviour it tests (answer what's supported, say what's missing, don't guess) matches how CRAG (Meta, 2024) scores answers: accurate / missing / incorrect.
