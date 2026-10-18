@@ -25,7 +25,8 @@ def is_hit(gold, chunks):
 
     Whole numbers only, no rounding: hit when 2 x covered_characters >= length of the span.
     """
-    raise NotImplementedError("Kanwal writes this")
+    length = gold["end"] - gold["start"]
+    return 2 * covered_characters(gold, chunks) >= length
 
 
 def is_found(row, chunks):
