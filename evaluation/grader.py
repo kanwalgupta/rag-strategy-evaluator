@@ -9,8 +9,12 @@ def covered_characters(gold, chunks):
     - Only chunks from the same file as the gold span count.
     - A character covered by two chunks is counted once.
     Returns a whole number between 0 and gold["end"] - gold["start"].
+    An empty or backwards answer key (end <= start) is an error, not a hit: 2 x 0 >= 0 would otherwise
+    count it as found even when search returned nothing.
     """
-    covered = set()                                   # character positions of the answer that some chunk holds
+    if gold["end"] <= gold["start"]:
+        raise ValueError(f"answer key has no letters: {gold}")
+    covered = set()                                  # character positions of the answer that some chunk holds
     for c in chunks:
         if c["doc"] != gold["doc"]:                   # a chunk from another file covers nothing
             continue

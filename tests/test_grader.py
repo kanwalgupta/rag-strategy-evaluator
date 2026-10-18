@@ -1,5 +1,7 @@
 # Unit tests for the grader. Each case comes from a worked example in GRADING_RULES.md.
 # Run from the repo root:  .\.venv\Scripts\python.exe -m pytest -q
+import pytest
+
 from evaluation.grader import covered_characters, is_found, is_fully_covered, is_hit
 
 GOLD = {"doc": "Normans.txt", "start": 147, "end": 165}      # "a region in France", 18 characters (section 4)
@@ -186,3 +188,11 @@ def test_f4_two_chunks_with_a_one_letter_gap_are_not_fully_covered():
 
 
 # --- Kanwal's own cases: add more here from the real data ----------------------------------------
+# R1: an empty answer key (start 147, end 147) has 0 letters. Without a check, "2 x 0 >= 0" says HIT
+# even when search returned nothing. The grader must stop with an error instead.
+def test_r1_empty_answer_key_is_an_error_not_a_hit():
+    empty = {"doc": "Normans.txt", "start": 147, "end": 147}
+    with pytest.raises(ValueError):
+        is_hit(empty, [])
+    with pytest.raises(ValueError):
+        is_fully_covered(empty, [])
