@@ -196,3 +196,12 @@ def test_r1_empty_answer_key_is_an_error_not_a_hit():
         is_hit(empty, [])
     with pytest.raises(ValueError):
         is_fully_covered(empty, [])
+
+# R2: a chunk with the right positions but the WRONG file, next to a chunk from the right file.
+# Rhine 147..165 holds 0 letters of the answer; Normans 160..2160 holds 5 (160..164). 5 of 18: miss.
+# Catches a grader that checks the file name only once instead of for every chunk.
+def test_r2_wrong_file_chunk_next_to_right_file_chunk():
+    a = chunk(147, 165, doc="Rhine.txt")
+    b = chunk(160, 2160)                                                  # Normans.txt
+    assert covered_characters(GOLD, [a, b]) == 5                          # not 18
+    assert not is_hit(GOLD, [a, b])                                       # 2 x 5 = 10 < 18
