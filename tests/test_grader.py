@@ -137,4 +137,32 @@ def test_b5_chunk_reaches_one_character_in():
     assert covered_characters(BOX, [chunk(900, 1001, "x.txt")]) == 1       # only box 1000
 
 
-# --- Kanwal's own cases: add more here from the real data (e.g. hw-016's 480-character answer) ----
+# --- Kanwal's is_hit cases: odd lengths, tiny answers, long answers -----------------------------
+# H2 is the trap: half of 17 is 8.5, so 8 letters is LESS than half. A grader using integer division
+# (covered >= 17 // 2, i.e. >= 8) would wrongly call it a hit; "2 x covered >= length" does not.
+def odd(n_covered, length):
+    gold = {"doc": "x.txt", "start": 0, "end": length}
+    return gold, [chunk(0, n_covered, "x.txt")]
+
+
+def test_h1_odd_length_9_of_17_is_a_hit():
+    assert is_hit(*odd(9, 17))            # 18 >= 17
+
+
+def test_h2_odd_length_8_of_17_is_a_miss():
+    assert not is_hit(*odd(8, 17))        # 16 < 17 -- 8 is below 8.5
+
+
+def test_h3_one_letter_answer_fully_held_is_a_hit():
+    assert is_hit(*odd(1, 1))             # e.g. the answer "7"
+
+
+def test_h4_long_answer_exactly_half_is_a_hit():
+    assert is_hit(*odd(240, 480))         # hw-016-sized answer, 480 >= 480
+
+
+def test_h5_long_answer_one_short_of_half_is_a_miss():
+    assert not is_hit(*odd(239, 480))     # 478 < 480
+
+
+# --- Kanwal's own cases: add more here from the real data ----------------------------------------
