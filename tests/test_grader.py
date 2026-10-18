@@ -165,4 +165,24 @@ def test_h5_long_answer_one_short_of_half_is_a_miss():
     assert not is_hit(*odd(239, 480))     # 478 < 480
 
 
+# --- Kanwal's is_fully_covered cases (answer = boxes 1000..1099, i.e. start 1000, end 1100) ------
+# F1 is the instructive one: letters OUTSIDE the answer are ignored, so a chunk that spills over on
+# both sides still fully covers it. "Fully covered" means nothing of the answer is missing, not
+# that nothing extra is included.
+def test_f1_chunk_spilling_over_both_sides_is_fully_covered():
+    assert is_fully_covered(BOX, [chunk(999, 1101, "x.txt")])                     # boxes 999..1100
+
+
+def test_f2_chunk_one_letter_short_is_not_fully_covered():
+    assert not is_fully_covered(BOX, [chunk(1000, 1099, "x.txt")])                # boxes 1000..1098
+
+
+def test_f3_two_chunks_meeting_exactly_are_fully_covered():
+    assert is_fully_covered(BOX, [chunk(1000, 1050, "x.txt"), chunk(1050, 1100, "x.txt")])
+
+
+def test_f4_two_chunks_with_a_one_letter_gap_are_not_fully_covered():
+    assert not is_fully_covered(BOX, [chunk(1000, 1050, "x.txt"), chunk(1051, 1100, "x.txt")])  # box 1050 missing
+
+
 # --- Kanwal's own cases: add more here from the real data ----------------------------------------

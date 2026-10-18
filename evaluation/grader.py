@@ -46,4 +46,5 @@ def is_fully_covered(gold, chunks):
     Shows how often a "hit" holds only part of the answer: if half-covered and fully-covered counts are far apart,
     many hits are partial and some may miss the key words (e.g. holding "in France" of "a region in France").
     """
-    raise NotImplementedError("Kanwal writes this")
+    length = gold["end"] - gold["start"]
+    return covered_characters(gold, chunks) == length
