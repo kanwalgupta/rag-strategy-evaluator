@@ -205,3 +205,13 @@ def test_r2_wrong_file_chunk_next_to_right_file_chunk():
     b = chunk(160, 2160)                                                  # Normans.txt
     assert covered_characters(GOLD, [a, b]) == 5                          # not 18
     assert not is_hit(GOLD, [a, b])                                       # 2 x 5 = 10 < 18
+
+# R3: "all" mode with the two needed pieces in TWO different files ("How many years older is Tom than Rex?").
+# No current question is like this (checked 2026-10-18: all 20 multi-span rows keep their spans in one file);
+# kept for new questions from Oct 27 and query decomposition. Fails until is_found is written.
+def test_r3_all_mode_pieces_in_two_files():
+    tom = {"doc": "cats.txt", "start": 0, "end": 29}
+    rex = {"doc": "dogs.txt", "start": 0, "end": 29}
+    row = {"gold": [tom, rex], "gold_mode": "all"}
+    assert not is_found(row, [chunk(0, 2000, "cats.txt")])                               # only Tom: not found
+    assert is_found(row, [chunk(0, 2000, "cats.txt"), chunk(0, 2000, "dogs.txt")])      # both: found
