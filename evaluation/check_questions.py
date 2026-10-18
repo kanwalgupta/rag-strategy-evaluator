@@ -56,8 +56,8 @@ for path, prefix in FILES.items():
             bad("type, gold and reference_answer disagree about unanswerable")
 
         gold = r["gold"]
-        if ("gold_mode" in r) != (len(gold) > 1) or r.get("gold_mode", "any") not in ("any", "all"):
-            bad("gold_mode must be 'any' or 'all', and only on rows with more than one span")
+        if ("gold_mode" in r) != (len(gold) > 1) or str(r.get("gold_mode", "any")).lower() not in ("any", "all"):   # capitals ignored: "All" = "all"
+            bad("gold_mode must be 'any' or 'all' (capitals ignored), and only on rows with more than one span")
         spans = sorted((g["doc"], g["start"], g["end"]) for g in gold)
         for a, b in zip(spans, spans[1:]):
             if a[0] == b[0] and b[1] < a[2]:

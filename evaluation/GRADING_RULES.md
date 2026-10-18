@@ -67,7 +67,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`.
 - A row is `type: "unanswerable"` exactly when `gold` is empty, and exactly when `reference_answer` is `"NOT IN CORPUS"`.
 - Every gold `doc` is a file in the corpus, and every gold span has `0 <= start < end <= length of the file`.
-- `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"`. Gold spans in the same row don't overlap each other.
+- `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"` (capitals ignored, so `"All"` means `"all"`; any other word is an error). Gold spans in the same row don't overlap each other.
 - On a row with more than one span, every span has a `text` field equal to `file_text[start:end]`, and `reference_answer` equals the first span's `text`. On a one-span row, `file_text[start:end]` equals `reference_answer`.
 
 **Checks on the search output.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. Only the first 50 chunks of a list are checked (section 3). An invalid chunk doesn't stop the run: that question counts as a failed search (section 2), and the number of such failures is reported per method.

@@ -1,5 +1,7 @@
 # Unit tests for the grader. Each case comes from a worked example in GRADING_RULES.md.
 # Run from the repo root:  .\.venv\Scripts\python.exe -m pytest -q
+from pathlib import Path
+
 import pytest
 
 from evaluation.grader import covered_characters, is_found, is_fully_covered, is_hit
@@ -215,3 +217,24 @@ def test_r3_all_mode_pieces_in_two_files():
     row = {"gold": [tom, rex], "gold_mode": "all"}
     assert not is_found(row, [chunk(0, 2000, "cats.txt")])                               # only Tom: not found
     assert is_found(row, [chunk(0, 2000, "cats.txt"), chunk(0, 2000, "dogs.txt")])      # both: found
+
+# Mode spelling (Kanwal): capitals are ignored, "All" means "all". Any other word is an error, so a typo
+# never quietly falls back to the more generous "any". Fails until is_found is written.
+def test_mode_ignores_capitals():
+    row = {"gold": [P1, P2], "gold_mode": "All"}
+    assert not is_found(row, [chunk(0, 2000, "oil.txt")])                                  # treated as "all"
+
+
+def test_unknown_mode_is_an_error():
+    row = {"gold": [P1, P2], "gold_mode": "every"}
+    with pytest.raises(ValueError):
+        is_found(row, [chunk(0, 2000, "oil.txt")])
+
+
+# Real file (Kanwal): the old Windows line-ending bug shifted every position. If it ever comes back,
+# position 147..165 of the real Normans.txt is no longer "a region in France", and this test fails.
+def test_real_normans_file_has_the_answer_at_147():
+    path = Path(__file__).resolve().parent.parent / "evaluation" / "squad" / "docs" / "Normans.txt"
+    text = open(path, encoding="utf-8", newline="").read()       # newline="": keep \r if present, don't hide it
+    assert "\r" not in text
+    assert text[147:165] == "a region in France"
