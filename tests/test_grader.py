@@ -112,4 +112,29 @@ def test_unanswerable_row_is_never_found():
     assert not is_found({"gold": []}, [chunk(0, 2000)])
 
 
-# --- Kanwal's own cases: add 2-3 here from the real data (e.g. hw-016's 480-character answer) ----
+# --- Kanwal's boundary cases (answer = 1000..1099, i.e. start 1000, end 1100; end is not included) ----
+# These are where off-by-one bugs live: counting 1000..1099 by hand gives 99 if you forget the +1; it is 100.
+BOX = {"doc": "x.txt", "start": 1000, "end": 1100}
+
+
+def test_b1_chunk_ends_exactly_where_answer_starts():
+    assert covered_characters(BOX, [chunk(900, 1000, "x.txt")]) == 0       # boxes 900..999: none shared
+
+
+def test_b2_chunk_starts_exactly_where_answer_ends():
+    assert covered_characters(BOX, [chunk(1100, 1200, "x.txt")]) == 0      # boxes 1100..1199: none shared
+
+
+def test_b3_chunk_is_exactly_the_answer():
+    assert covered_characters(BOX, [chunk(1000, 1100, "x.txt")]) == 100    # 1100 - 1000, not 99
+
+
+def test_b4_chunk_inside_the_answer():
+    assert covered_characters(BOX, [chunk(1020, 1050, "x.txt")]) == 30     # boxes 1020..1049
+
+
+def test_b5_chunk_reaches_one_character_in():
+    assert covered_characters(BOX, [chunk(900, 1001, "x.txt")]) == 1       # only box 1000
+
+
+# --- Kanwal's own cases: add more here from the real data (e.g. hw-016's 480-character answer) ----
