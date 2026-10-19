@@ -121,7 +121,7 @@ def assign_splits(rows, holdout_share=0.3, seed=42):
             split[rid] = "holdout" if j < k else "dev"
     return split
 
-# Dev/holdout split: tuning happens on dev; holdout is reported once per week and never used to choose settings.
+# Dev/holdout split: tuning happens on dev; holdout is scored once in each week that tuned settings, never used to choose them.
 def has_answer(r):
     fix = FIXES.get(r["question"], {})
     base = (fix["gold"] != []) if "gold" in fix else bool(r["answers"]["text"])

@@ -1,6 +1,7 @@
 # One command runs everything on SQuAD and prints a results table (week-2 MVP, DECISIONS 2026-10-17):
 #   python -m evaluation.run                  dev questions (the default; used for every decision)
-#   python -m evaluation.run --split holdout  holdout questions: run ONCE per week, at PR time, never to choose anything
+#   python -m evaluation.run --split holdout  holdout questions: run ONCE at the end of a week that tuned settings on dev,
+#                                             never to choose anything (not run in week 2: nothing was tuned)
 # Chunks every file (500 bge tokens, 10% overlap), runs random / BM25 / bge-small for every answerable question,
 # grades the ranked lists, prints one table per question group and saves the results under results/ (git-ignored).
 import argparse

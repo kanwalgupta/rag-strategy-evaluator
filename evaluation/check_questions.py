@@ -48,7 +48,7 @@ for path, prefix in FILES.items():
             bad(f"id should start with {prefix}")
         if r["type"] not in TYPES or r["source"] not in SOURCES:
             bad("type or source not allowed")
-        if r.get("split") not in ("dev", "holdout"):   # tuning uses dev only; holdout is reported once per week
+        if r.get("split") not in ("dev", "holdout"):   # tuning uses dev only; holdout scored once per tuning week
             bad("split must be 'dev' or 'holdout'")
         if not set(r.get("tags", [])) <= TAGS:
             bad(f"unknown tags {r.get('tags')}")
