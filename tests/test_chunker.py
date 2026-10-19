@@ -84,3 +84,52 @@ def test_real_corpus(tok):
     assert [c["id"] for c in chunks] == list(range(len(chunks)))        # ids follow list order
     again, _ = chunk_corpus("evaluation/squad/docs", tok)
     assert [(c["doc"], c["start"], c["end"]) for c in again] == [(c["doc"], c["start"], c["end"]) for c in chunks]
+
+
+# --- added after the deliberate-bug check (2026-10-19): each closes a gap the first 10 tests missed --------
+def test_check_catches_a_chunk_with_no_letters(tok):
+    with pytest.raises(ValueError):
+        check_chunks([{"doc": "N.txt", "start": 5, "end": 5, "text": ""}], tok, {"N.txt": TEXT})
+
+
+def test_files_are_chunked_in_name_order(tok):
+    chunks, _ = chunk_corpus("evaluation/squad/docs", tok)
+    docs_in_order = list(dict.fromkeys(c["doc"] for c in chunks))      # each file name once, in order seen
+    assert docs_in_order == sorted(docs_in_order)
+
+
+def test_whole_corpus_chunking_runs_the_check(tok, tmp_path):
+    # chunk size 600 is over bge's 512 limit, so the check inside chunk_corpus must stop the run
+    (tmp_path / "w.txt").write_text(" ".join(["word"] * 700), encoding="utf-8")
+    with pytest.raises(ValueError):
+        chunk_corpus(tmp_path, tok, size=600)
+
+
+# --- boundaries (like Kanwal's B tests): exactly 500 tokens vs one more -----------------------------------
+def test_exactly_500_tokens_is_one_chunk(tok):
+    assert len(chunk_text("w.txt", " ".join(["word"] * 500), tok)) == 1
+
+
+def test_501_tokens_is_two_chunks_the_second_holds_the_last_51(tok):
+    text = " ".join(["word"] * 501)
+    chunks = chunk_text("w.txt", text, tok)
+    assert len(chunks) == 2
+    assert token_count(tok, chunks[1]["text"]) == 51                   # starts at token 450 (500 - 50 overlap)
+
+
+# --- unusual text: positions must still be exact (letters, not bytes) --------------------------------------
+@pytest.mark.parametrize("text", [
+    "Montréal and Zürich are cities. São Paulo too.",                    # accents
+    "Emoji 🙂 here and 北京 there.",                                     # emoji and Chinese characters
+    "   leading spaces then words   ",
+    "https://example.com/a/very/long/url/without/spaces",
+])
+def test_unusual_text_keeps_exact_positions(tok, text):
+    chunks = chunk_text("u.txt", text, tok, size=4, overlap_ratio=0.0)
+    assert chunks
+    for c in chunks:
+        assert text[c["start"]:c["end"]] == c["text"]
+
+
+def test_spaces_only_file_gives_no_chunks(tok):
+    assert chunk_text("s.txt", "   \n  ", tok) == []
