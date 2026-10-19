@@ -44,7 +44,16 @@ def is_found(row, chunks):
     Capitals are ignored ("All" = "all"); any other word is an error, never a quiet fallback to "any".
     A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.
     """
-    raise NotImplementedError("Kanwal writes this")
+    pieces = row["gold"]
+    if len(pieces) == 0:                              # unanswerable: never found (trap: "all" of nothing would be True)
+        return False
+    mode = row.get("gold_mode", "any").lower()        # missing mode = "any"; capitals ignored
+    if mode not in ("any", "all"):
+        raise ValueError(f"unknown gold_mode {row.get('gold_mode')!r}: must be 'any' or 'all'")
+    hits = [is_hit(piece, chunks) for piece in pieces]  # one True/False per piece
+    if mode == "any":
+        return True in hits                           # OR: at least one piece is a hit
+    return False not in hits                          # AND: no piece is a miss
 
 
 def is_fully_covered(gold, chunks):
