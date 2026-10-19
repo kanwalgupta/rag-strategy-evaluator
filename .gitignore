@@ -1,5 +1,6 @@
 .venv/
 __pycache__/
+.cache/
 
 # Working notes for Claude Code — kept local, not part of the repo
 CLAUDE.md
