@@ -210,7 +210,8 @@ def test_r2_wrong_file_chunk_next_to_right_file_chunk():
 
 # R3: "all" mode with the two needed pieces in TWO different files ("How many years older is Tom than Rex?").
 # No current question is like this (checked 2026-10-18: all 20 multi-span rows keep their spans in one file);
-# kept for new questions from Oct 27 and query decomposition. Fails until is_found is written.
+# kept for new questions from Oct 27 and query decomposition. Also guards against a tempting shortcut:
+# adding both pieces' letters into one pile (29 of 58 = half = "found") instead of judging each piece.
 def test_r3_all_mode_pieces_in_two_files():
     tom = {"doc": "cats.txt", "start": 0, "end": 29}
     rex = {"doc": "dogs.txt", "start": 0, "end": 29}
@@ -246,3 +247,11 @@ def test_r4_broken_chunk_is_an_error():
         covered_characters(BOX, [chunk(6000, 5000, "x.txt")])        # end before start
     with pytest.raises(ValueError):
         covered_characters(BOX, [chunk(1000, 1000, "x.txt")])        # no letters at all
+
+# Test 2 (Kanwal): "all" does NOT mean each piece needs its own chunk. One chunk holding both pieces is enough.
+# Real case: ec-013, whose two pieces are within 958 letters of each other (checked 2026-10-19).
+def test_all_mode_one_chunk_can_hold_both_pieces():
+    tom = {"doc": "pets.txt", "start": 0, "end": 29}       # "Tom the cat was born in 2010."
+    rex = {"doc": "pets.txt", "start": 30, "end": 59}      # "Rex the dog was born in 2015."
+    row = {"gold": [tom, rex], "gold_mode": "all"}
+    assert is_found(row, [chunk(0, 2000, "pets.txt")])
