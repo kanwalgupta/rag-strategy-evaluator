@@ -50,7 +50,7 @@ def test_overlap_repeats_the_last_tokens_of_the_previous_chunk(tok):
 
 
 def test_overlap_is_a_percentage_of_chunk_size(tok):
-    # 10% of 500 = 50 tokens, 10% of 100 = 10 tokens (DECISIONS 2026-10-19)
+    # 10% of 500 = 50 tokens, 10% of 100 = 10 tokens (DECISIONS 2026-10-18)
     long_text = " ".join(["word"] * 1200)
     for size, expected in [(500, 50), (100, 10)]:
         a, b = chunk_text("w.txt", long_text, tok, size=size, overlap_ratio=0.10)[:2]
@@ -89,7 +89,7 @@ def test_real_corpus(tok):
     assert [(c["doc"], c["start"], c["end"]) for c in again] == [(c["doc"], c["start"], c["end"]) for c in chunks]
 
 
-# --- added after the deliberate-bug check (2026-10-19): each closes a gap the first 10 tests missed --------
+# --- added after the deliberate-bug check (2026-10-18): each closes a gap the first 10 tests missed --------
 def test_check_catches_a_chunk_with_no_letters(tok):
     with pytest.raises(ValueError):
         check_chunks([{"doc": "N.txt", "start": 5, "end": 5, "text": ""}], tok, {"N.txt": TEXT})

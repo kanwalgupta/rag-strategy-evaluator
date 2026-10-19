@@ -116,7 +116,7 @@ def test_single_span_row_has_no_gold_mode():
 def test_unanswerable_row_is_never_found():
     assert not is_found({"gold": []}, [chunk(0, 2000)])
     # the real trap is "all": with no pieces, "no piece is a miss" is True, so without the empty check it says found
-    # (found by the 2026-10-19 deliberate-bug check: the line above alone passed even with the check removed)
+    # (found by the 2026-10-18 deliberate-bug check: the line above alone passed even with the check removed)
     assert not is_found({"gold": [], "gold_mode": "all"}, [chunk(0, 2000)])
 
 
@@ -253,7 +253,7 @@ def test_r4_broken_chunk_is_an_error():
         covered_characters(BOX, [chunk(1000, 1000, "x.txt")])        # no letters at all
 
 # Test 2 (Kanwal): "all" does NOT mean each piece needs its own chunk. One chunk holding both pieces is enough.
-# Real case: ec-013, whose two pieces are within 958 letters of each other (checked 2026-10-19).
+# Real case: ec-013, whose two pieces are within 958 letters of each other (checked 2026-10-18).
 def test_all_mode_one_chunk_can_hold_both_pieces():
     tom = {"doc": "pets.txt", "start": 0, "end": 29}       # "Tom the cat was born in 2010."
     rex = {"doc": "pets.txt", "start": 30, "end": 59}      # "Rex the dog was born in 2015."
@@ -356,3 +356,11 @@ def test_covered_characters_matches_a_slow_count_on_random_cases():
         assert covered_characters(gold, shuffled) == covered_characters(gold, chunks)    # order never matters
         if is_fully_covered(gold, chunks):
             assert is_hit(gold, chunks)                                                   # fully covered is always a hit
+
+
+# Fully covered in the top k (GRADING_RULES section 6): same any/all logic, stricter test per span.
+def test_found_at_k_with_the_fully_covered_test():
+    half = [chunk(156, 2156)] + [JUNK] * 9                              # holds "in France" only: 9 of 18
+    assert found_at_k(ROW, half, 10)                                    # a hit under the half rule
+    assert not found_at_k(ROW, half, 10, span_test=is_fully_covered)    # but not fully covered
+    assert found_at_k(ROW, ranked(2), 10, span_test=is_fully_covered)   # the whole answer at rank 2

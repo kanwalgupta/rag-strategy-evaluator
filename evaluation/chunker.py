@@ -1,7 +1,7 @@
 # The chunker: cuts each document into pieces of a fixed number of tokens, keeping each piece's exact
 # character positions in the file, so the grader can compare them with the answer positions.
 # Tokens are counted with bge-small's own tokenizer (the model that reads the chunks), as decided 2026-10-17.
-# Overlap = 10% of chunk size (DECISIONS 2026-10-19): with 500 tokens, each chunk repeats the last 50 of the one before.
+# Overlap = 10% of chunk size (DECISIONS 2026-10-18): with 500 tokens, each chunk repeats the last 50 of the one before.
 from pathlib import Path
 
 MODEL = "BAAI/bge-small-en-v1.5"

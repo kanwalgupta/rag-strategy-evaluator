@@ -9,7 +9,7 @@ Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists a
 ## Status
 
 Week 1 (done): the test set and the grading rules.
-Week 2 (in progress): the grader and the chunker are written and tested; searches and the run command come next.
+Week 2 (in progress): grader, chunker, three searches (random, BM25, bge-small) and the run command are written and tested.
 
 ## What's here
 
@@ -23,7 +23,9 @@ Week 2 (in progress): the grader and the chunker are written and tested; searche
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
 | `evaluation/grader.py` | The grader: compares returned chunk positions with answer positions (half rule, any/all, found in top k, reciprocal rank). |
 | `evaluation/chunker.py` | Cuts each file into 500-token chunks (bge-small's tokenizer, 10% overlap) with exact character positions. |
-| `tests/` | Unit tests for the grader and the chunker. |
+| `evaluation/search.py` | The three searches: random order (ruler check), BM25 keyword search, bge-small search by meaning. |
+| `evaluation/run.py` | One command: chunks, searches, grades and prints one table per question group; saves results to `results/`. |
+| `tests/` | Unit tests for the grader, chunker, searches and table arithmetic. |
 | `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph (rough leakage check). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
 
@@ -42,7 +44,8 @@ python -m venv .venv
 python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)
 python evaluation/check_questions.py     # check all questions; prints counts and "All rows pass."
 python evaluation/word_overlap.py        # question-vs-passage word overlap, SQuAD vs hand-written
-python -m pytest -q                      # all unit tests (grader and chunker)
+python -m pytest -q                      # all unit tests (grader, chunker, searches, table)
+python -m evaluation.run                 # chunk, run random / BM25 / bge-small on the dev questions, print and save the table
 ```
 
 SQuAD v2 and the Wikipedia text are licensed CC BY-SA 4.0.

@@ -35,7 +35,7 @@ def is_hit(gold, chunks):
     return 2 * covered_characters(gold, chunks) >= length
 
 
-def is_found(row, chunks):
+def is_found(row, chunks, span_test=None):
     """Was the QUESTION found? Combines its gold spans using the row's gold_mode (GRADING_RULES section 5).
 
     row = one test-set row (dict with "gold" and, when it has several spans, "gold_mode").
@@ -43,6 +43,8 @@ def is_found(row, chunks):
     - "all": found only when every span is a hit -- the answer needs passages from different places (e.g. ec-011).
     Capitals are ignored ("All" = "all"); any other word is an error, never a quiet fallback to "any".
     A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.
+    span_test = how one span is judged: is_hit (the default, the main rule) or is_fully_covered (the strict column,
+    GRADING_RULES section 6: same any/all logic, but a span counts only when every character is covered).
     """
     pieces = row["gold"]
     if len(pieces) == 0:                              # unanswerable: never found (trap: "all" of nothing would be True)
@@ -50,7 +52,8 @@ def is_found(row, chunks):
     mode = row.get("gold_mode", "any").lower()        # missing mode = "any"; capitals ignored
     if mode not in ("any", "all"):
         raise ValueError(f"unknown gold_mode {row.get('gold_mode')!r}: must be 'any' or 'all'")
-    hits = [is_hit(piece, chunks) for piece in pieces]  # one True/False per piece
+    span_test = span_test or is_hit
+    hits = [span_test(piece, chunks) for piece in pieces]  # one True/False per piece
     if mode == "any":
         return True in hits                           # OR: at least one piece is a hit
     return False not in hits                          # AND: no piece is a miss
@@ -65,12 +68,12 @@ def _must_be_answerable(row):
         raise ValueError(f"question {row.get('id', '?')} has no answer location; it must be skipped, not scored")
 
 
-def found_at_k(row, ranked_chunks, k):
+def found_at_k(row, ranked_chunks, k, span_test=None):
     """Was the question found using only the top k chunks of the search's ranked list? (GRADING_RULES section 6)
     ranked_chunks = the search's list, best first. Chunks after position k are ignored.
     """
     _must_be_answerable(row)
-    return is_found(row, ranked_chunks[:k])
+    return is_found(row, ranked_chunks[:k], span_test)
 
 
 def reciprocal_rank(row, ranked_chunks, max_k=10):

@@ -81,7 +81,7 @@ def test_bge_same_question_same_order(bge):
     assert [c["id"] for c in bge.search(q)] == [c["id"] for c in bge.search(q)]
 
 
-# --- added after the deliberate-bug check (2026-10-19) -------------------------------------------------------
+# --- added after the deliberate-bug check (2026-10-18) -------------------------------------------------------
 def test_list_length_is_50():
     many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
     assert len(BM25Search(many).search("rivers")) == 50                 # the number itself, not the constant
