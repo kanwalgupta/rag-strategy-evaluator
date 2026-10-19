@@ -56,10 +56,20 @@ def is_found(row, chunks):
     return False not in hits                          # AND: no piece is a miss
 
 
+def _must_be_answerable(row):
+    """Safety net: unanswerable questions (no answer location) are not scored for search (GRADING_RULES section 1).
+    The run command skips them before grading; if one gets here, that skip is missing, and a quiet 0 would
+    lower every score. So stop with an error instead.
+    """
+    if len(row["gold"]) == 0:
+        raise ValueError(f"question {row.get('id', '?')} has no answer location; it must be skipped, not scored")
+
+
 def found_at_k(row, ranked_chunks, k):
     """Was the question found using only the top k chunks of the search's ranked list? (GRADING_RULES section 6)
     ranked_chunks = the search's list, best first. Chunks after position k are ignored.
     """
+    _must_be_answerable(row)
     return is_found(row, ranked_chunks[:k])
 
 
@@ -69,6 +79,7 @@ def reciprocal_rank(row, ranked_chunks, max_k=10):
     The top k chunks are judged TOGETHER, so an answer split over ranks 2 and 5 is found at 5, and an "all" row is
     found at the rank where its last needed piece arrives.
     """
+    _must_be_answerable(row)
     for k in range(1, max_k + 1):                     # k = 1, 2, ..., 10
         if found_at_k(row, ranked_chunks, k):
             return 1 / k

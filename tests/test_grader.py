@@ -310,3 +310,18 @@ def test_all_mode_is_found_where_the_last_piece_arrives():
     lst[0] = chunk(0, 2000, "oil.txt")                                  # rank 1: piece 1
     lst[3] = chunk(8000, 10000, "oil.txt")                              # rank 4: piece 2
     assert reciprocal_rank(row, lst) == 1 / 4
+
+
+def test_repeated_answer_chunk_is_found_at_its_first_rank():
+    lst = [JUNK, HIT, HIT] + [JUNK] * 7                                 # same answer chunk at ranks 2 and 3
+    assert reciprocal_rank(ROW, lst) == 0.5                             # found at 2; the repeat changes nothing
+
+
+# Safety net (Kanwal): an unanswerable question (no answer location, e.g. hw-012) must never be scored for search.
+# The run command skips them; if one slips through, stop instead of a quiet 0 that lowers MRR.
+def test_unanswerable_question_cannot_be_scored_for_search():
+    hw012 = {"id": "hw-012", "gold": []}
+    with pytest.raises(ValueError):
+        reciprocal_rank(hw012, [HIT])
+    with pytest.raises(ValueError):
+        found_at_k(hw012, [HIT], 1)
