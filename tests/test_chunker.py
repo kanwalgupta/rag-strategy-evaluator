@@ -1,9 +1,12 @@
 # Unit tests for the chunker. They use bge-small's real tokenizer (downloaded once, then cached).
 # Run from the repo root:  .\.venv\Scripts\python.exe -m pytest -q
+from pathlib import Path
+
 import pytest
 
 from evaluation.chunker import check_chunks, chunk_corpus, chunk_text, load_tokenizer
 
+DOCS = Path(__file__).resolve().parent.parent / "evaluation" / "squad" / "docs"
 TEXT = "The Normans lived in Normandy, a region in France. They spoke French and were famous fighters."
 
 
@@ -79,10 +82,10 @@ def test_check_catches_a_chunk_too_long_for_bge(tok):
 
 
 def test_real_corpus(tok):
-    chunks, texts = chunk_corpus("evaluation/squad/docs", tok)          # runs check_chunks on every chunk
+    chunks, texts = chunk_corpus(DOCS, tok)          # runs check_chunks on every chunk
     assert len(texts) == 32
     assert [c["id"] for c in chunks] == list(range(len(chunks)))        # ids follow list order
-    again, _ = chunk_corpus("evaluation/squad/docs", tok)
+    again, _ = chunk_corpus(DOCS, tok)
     assert [(c["doc"], c["start"], c["end"]) for c in again] == [(c["doc"], c["start"], c["end"]) for c in chunks]
 
 
@@ -93,7 +96,7 @@ def test_check_catches_a_chunk_with_no_letters(tok):
 
 
 def test_files_are_chunked_in_name_order(tok):
-    chunks, _ = chunk_corpus("evaluation/squad/docs", tok)
+    chunks, _ = chunk_corpus(DOCS, tok)
     docs_in_order = list(dict.fromkeys(c["doc"] for c in chunks))      # each file name once, in order seen
     assert docs_in_order == sorted(docs_in_order)
 

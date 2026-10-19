@@ -5,12 +5,13 @@
 from pathlib import Path
 
 MODEL = "BAAI/bge-small-en-v1.5"
+MODEL_REVISION = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"   # exact version on Hugging Face, so an update can't change results
 MODEL_LIMIT = 512                     # bge-small reads at most 512 tokens, including its 2 special tokens
 
 
 def load_tokenizer():
     from transformers import AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(MODEL)
+    tok = AutoTokenizer.from_pretrained(MODEL, revision=MODEL_REVISION)
     tok.model_max_length = 10**9      # we tokenize whole files to find cut points; silences the "too long" warning
     return tok
 
