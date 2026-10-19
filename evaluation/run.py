@@ -57,6 +57,8 @@ def main():
     questions = load_questions(args.split)
     answerable = [q for q in questions if q["gold"]]
     skipped = len(questions) - len(answerable)                          # unanswerable: not scored for search
+    if not answerable:
+        raise SystemExit(f"No answerable questions in the {args.split} split: nothing to score.")
 
     print(f"Chunking {SQUAD / 'docs'} ...")
     tok = load_tokenizer()
@@ -96,8 +98,8 @@ def main():
             print(f"  {name:10} {s['top1']:6.0%} {s['top3']:6.0%} {s['top5']:6.0%} {s['top10']:7.0%} {s['mrr']:6.2f} {s['fully10']:6.0%}")
 
     # --- save ---
-    out_dir = ROOT / "results" / f"{datetime.now():%Y-%m-%d_%H%M}_{args.split}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = ROOT / "results" / f"{datetime.now():%Y-%m-%d_%H%M%S}_{args.split}"
+    out_dir.mkdir(parents=True, exist_ok=False)                       # never overwrite an earlier run
     for name, rows in [("summary.csv", summary), ("per_question.csv", per_question)]:
         with open(out_dir / name, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))

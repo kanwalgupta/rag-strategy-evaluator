@@ -1,8 +1,10 @@
 # Labeling pack 02 — my own blind re-labeling of SQuAD questions
 
-Ten SQuAD questions whose marked answers I have never looked at. Same rules, same form; I compare my labels with the stored ones afterwards. ## How to do this (about 30–45 minutes)
+Ten SQuAD questions whose marked answers I have never looked at. Same rules, same form; I compare my labels with the stored ones afterwards.
 
-You are testing whether my labeling rules are clear enough for someone else to follow. Please don't look anything up outside the files, and don't ask me what I meant — if a rule is unclear, write that down; that's the most useful thing you can tell me.
+## How to do this (about 30–45 minutes)
+
+This tests two things: whether SQuAD's stored labels agree with mine when I apply my own rules cold, and whether the rules are clear when I haven't seen the answer. Don't look anything up outside the files, and don't open the stored answers until all ten are done. If a rule is unclear, write that down.
 
 **You need:** the folder of 32 text files (`evaluation/squad/docs/`), and the rules in `evaluation/GRADING_RULES.md`, section 8 "How I label a question". Read section 8 first (5 minutes).
 

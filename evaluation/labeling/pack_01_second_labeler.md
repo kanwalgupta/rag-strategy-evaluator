@@ -1,6 +1,8 @@
 # Labeling pack 01 — for a second labeler
 
-Ten questions from my test set, with no answers. Written by me (and a few by an LLM) over 32 Wikipedia articles. ## How to do this (about 30–45 minutes)
+Ten questions from my test set, with no answers. Written by me (and a few by an LLM) over 32 Wikipedia articles.
+
+## How to do this (about 30–45 minutes)
 
 You are testing whether my labeling rules are clear enough for someone else to follow. Please don't look anything up outside the files, and don't ask me what I meant — if a rule is unclear, write that down; that's the most useful thing you can tell me.
 
