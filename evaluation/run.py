@@ -80,7 +80,7 @@ def main():
     # --- print one table per group ---
     summary = []
     print(f"\nResults: {args.split} split, {len(answerable)} answerable questions scored, "
-          f"{skipped} unanswerable skipped (graded in week 6).")
+          f"{skipped} unanswerable skipped (graded at the answer step, Nov 3-10).")
     print("Found in top k = share of questions whose answer is in the first k chunks (half rule). "
           "MRR = average of 1/rank. Fully = whole answer inside the top 10.")
     for group in GROUPS.values():

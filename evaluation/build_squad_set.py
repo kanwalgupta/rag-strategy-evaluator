@@ -150,7 +150,7 @@ with open("evaluation/squad/questions.jsonl", "w", encoding="utf-8", newline="\n
             for g in gold:
                 g.pop("text")                                     # one-span rows keep the text only in reference_answer
         out["reference_answer"] = ref
-        # expected_answer = what a correct written answer says (graded in week 6); reference_answer = the marked evidence text.
+        # expected_answer = what a correct written answer says (graded at the answer step, Nov 3-10); reference_answer = the marked evidence text.
         out["expected_answer"] = fix.get("expected", ref if gold else "The documents don't say.")
         if "tags" in fix:
             out["tags"] = fix["tags"]

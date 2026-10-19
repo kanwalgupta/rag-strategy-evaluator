@@ -41,7 +41,7 @@ for path, prefix in FILES.items():
 
         if set(r) - FIELDS:
             bad(f"unknown fields {sorted(set(r) - FIELDS)}")
-        # expected_answer = what a correct written reply says (judged in week 6); reference_answer = the marked evidence text
+        # expected_answer = what a correct written reply says (judged at the answer step, Nov 3-10); reference_answer = the marked evidence text
         if not isinstance(r.get("expected_answer"), str) or not r["expected_answer"].strip():
             bad("expected_answer is missing or empty")
         if not r["id"].startswith(prefix):
