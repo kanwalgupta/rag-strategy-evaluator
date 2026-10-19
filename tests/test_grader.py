@@ -1,5 +1,6 @@
 # Unit tests for the grader. Each case comes from a worked example in GRADING_RULES.md.
 # Run from the repo root:  .\.venv\Scripts\python.exe -m pytest -q
+import random
 from pathlib import Path
 
 import pytest
@@ -328,3 +329,30 @@ def test_unanswerable_question_cannot_be_scored_for_search():
         reciprocal_rank(hw012, [HIT])
     with pytest.raises(ValueError):
         found_at_k(hw012, [HIT], 1)
+
+
+# --- a second, dumb way of counting, compared on 2,000 random cases ------------------------------------------
+# slow_count checks one letter position at a time: "is this position inside some chunk of the same file?"
+# It is too slow for real use but obviously correct. If it ever disagrees with covered_characters, one is wrong.
+def slow_count(gold, chunks):
+    n = 0
+    for p in range(gold["start"], gold["end"]):
+        if any(c["doc"] == gold["doc"] and c["start"] <= p < c["end"] for c in chunks):
+            n += 1
+    return n
+
+
+def test_covered_characters_matches_a_slow_count_on_random_cases():
+    rng = random.Random(42)                                             # fixed seed: same cases every run
+    for _ in range(2000):
+        def piece():
+            s = rng.randint(0, 200)
+            return {"doc": rng.choice(["a.txt", "b.txt"]), "start": s, "end": s + rng.randint(1, 80)}
+        gold = piece()
+        chunks = [piece() for _ in range(rng.randint(0, 5))]
+        assert covered_characters(gold, chunks) == slow_count(gold, chunks), (gold, chunks)
+        shuffled = chunks[:]
+        rng.shuffle(shuffled)
+        assert covered_characters(gold, shuffled) == covered_characters(gold, chunks)    # order never matters
+        if is_fully_covered(gold, chunks):
+            assert is_hit(gold, chunks)                                                   # fully covered is always a hit
