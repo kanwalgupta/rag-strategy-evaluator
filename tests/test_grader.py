@@ -114,6 +114,9 @@ def test_single_span_row_has_no_gold_mode():
 
 def test_unanswerable_row_is_never_found():
     assert not is_found({"gold": []}, [chunk(0, 2000)])
+    # the real trap is "all": with no pieces, "no piece is a miss" is True, so without the empty check it says found
+    # (found by the 2026-10-19 deliberate-bug check: the line above alone passed even with the check removed)
+    assert not is_found({"gold": [], "gold_mode": "all"}, [chunk(0, 2000)])
 
 
 # --- Kanwal's boundary cases (answer = 1000..1099, i.e. start 1000, end 1100; end is not included) ----
