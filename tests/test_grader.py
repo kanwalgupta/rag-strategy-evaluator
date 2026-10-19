@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.grader import covered_characters, is_found, is_fully_covered, is_hit
+from evaluation.grader import covered_characters, found_at_k, is_found, is_fully_covered, is_hit, reciprocal_rank
 
 GOLD = {"doc": "Normans.txt", "start": 147, "end": 165}      # "a region in France", 18 characters (section 4)
 
@@ -255,3 +255,58 @@ def test_all_mode_one_chunk_can_hold_both_pieces():
     rex = {"doc": "pets.txt", "start": 30, "end": 59}      # "Rex the dog was born in 2015."
     row = {"gold": [tom, rex], "gold_mode": "all"}
     assert is_found(row, [chunk(0, 2000, "pets.txt")])
+
+
+# --- section 6: found in top k, and reciprocal rank (MRR = average of reciprocal rank over questions) ----
+# A ranked list = the search's chunks, best first. "junk" chunks hold none of the answer.
+ROW = {"gold": [GOLD]}                                                  # "a region in France", Normans 147..165
+JUNK = chunk(5000, 7000)                                                # same file, far from the answer
+HIT = chunk(0, 2000)                                                    # holds the whole answer
+
+
+def ranked(position_of_hit, length=10):
+    """A list of `length` chunks where the answer chunk sits at `position_of_hit` (1 = first)."""
+    out = [JUNK] * length
+    out[position_of_hit - 1] = HIT
+    return out
+
+
+def test_found_at_rank_1():
+    assert reciprocal_rank(ROW, ranked(1)) == 1.0
+    assert found_at_k(ROW, ranked(1), 1)
+
+
+def test_found_at_rank_3():
+    lst = ranked(3)
+    assert not found_at_k(ROW, lst, 1)
+    assert found_at_k(ROW, lst, 3) and found_at_k(ROW, lst, 5) and found_at_k(ROW, lst, 10)   # once found, stays found
+    assert reciprocal_rank(ROW, lst) == 1 / 3
+
+
+def test_found_only_at_rank_11_counts_as_zero():
+    lst = ranked(11, length=50)                                         # lists run to 50, but MRR looks at 10
+    assert not found_at_k(ROW, lst, 10)
+    assert reciprocal_rank(ROW, lst) == 0.0
+
+
+def test_empty_list_counts_as_zero():
+    assert reciprocal_rank(ROW, []) == 0.0
+
+
+def test_split_answer_is_found_where_the_second_half_arrives():
+    gold = {"doc": "x.txt", "start": 1000, "end": 1100}
+    row = {"gold": [gold]}
+    lst = [JUNK] * 10
+    lst[1] = chunk(900, 1040, "x.txt")                                  # rank 2: 40 of 100, miss alone
+    lst[4] = chunk(1040, 1200, "x.txt")                                 # rank 5: the other 60
+    assert not found_at_k(row, lst, 4)
+    assert found_at_k(row, lst, 5)
+    assert reciprocal_rank(row, lst) == 1 / 5
+
+
+def test_all_mode_is_found_where_the_last_piece_arrives():
+    row = {"gold": [P1, P2], "gold_mode": "all"}
+    lst = [JUNK] * 10
+    lst[0] = chunk(0, 2000, "oil.txt")                                  # rank 1: piece 1
+    lst[3] = chunk(8000, 10000, "oil.txt")                              # rank 4: piece 2
+    assert reciprocal_rank(row, lst) == 1 / 4

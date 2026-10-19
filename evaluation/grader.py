@@ -56,6 +56,25 @@ def is_found(row, chunks):
     return False not in hits                          # AND: no piece is a miss
 
 
+def found_at_k(row, ranked_chunks, k):
+    """Was the question found using only the top k chunks of the search's ranked list? (GRADING_RULES section 6)
+    ranked_chunks = the search's list, best first. Chunks after position k are ignored.
+    """
+    return is_found(row, ranked_chunks[:k])
+
+
+def reciprocal_rank(row, ranked_chunks, max_k=10):
+    """1 / (smallest k at which the question is found), looking at most at the top max_k chunks; 0 if not found.
+    Found at 1 -> 1.0, at 2 -> 0.5, at 3 -> 0.333..., not within 10 -> 0. MRR = the average of this over questions.
+    The top k chunks are judged TOGETHER, so an answer split over ranks 2 and 5 is found at 5, and an "all" row is
+    found at the rank where its last needed piece arrives.
+    """
+    for k in range(1, max_k + 1):                     # k = 1, 2, ..., 10
+        if found_at_k(row, ranked_chunks, k):
+            return 1 / k
+    return 0.0
+
+
 def is_fully_covered(gold, chunks):
     """True only when every character of the gold span is covered. Reported next to is_hit, not used to rank.
 
