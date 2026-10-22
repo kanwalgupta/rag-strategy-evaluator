@@ -41,8 +41,6 @@ The rest of this file gives every rule in full detail, for writing the grader co
 
 A RAG system answers a question in two steps. First, a **search** step picks a few pieces of text (chunks) out of all the documents. Second, an **LLM** reads only those chunks and writes the answer. The LLM can only use what the search hands it: if the text with the answer isn't handed over, even a very good LLM can't answer correctly.
 
-This file defines how I grade the **search step**: did it bring back the text that contains the answer, and how high up in the list? Grading the written answer is a separate step and comes at the answer step (Nov 3: answers generated and hand-labeled; Nov 10: LLM judge).
-
 This file is used in three ways, so it has to be exact:
 - It is the **specification for the grader code** (week 2). Every rule here becomes code with a unit test. If a rule is unclear, the code would have to guess, and two people could build two different graders.
 - It is the **instruction sheet for labeling** new questions — by me, by anyone else, or by an LLM helping with labeling later.
@@ -70,7 +68,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"` (capitals ignored, so `"All"` means `"all"`; any other word is an error). Gold spans in the same row don't overlap each other.
 - On a row with more than one span, every span has a `text` field equal to `file_text[start:end]`, and `reference_answer` equals the first span's `text`. On a one-span row, `file_text[start:end]` equals `reference_answer`.
 
-**Checks on the chunks.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. All three week-2 searches only return chunks made by our own chunker, so an invalid chunk means a bug in our code, and it **stops the run with an error** naming the chunk (decision 2026-10-18; this replaces the earlier rule that counted it as a failed search). Two places check: the chunker checks every chunk before any search runs (its text must equal `file_text[start:end]`, so a wrong file or position fails, and it must fit bge-small's 512 tokens), and the grader refuses any chunk with `end <= start`. The loading checks below are run by `check_questions.py`; the run command does not repeat them yet.
+**Checks on the chunks.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. All three week-2 searches only return chunks made by our own chunker, so an invalid chunk means a bug in our code, and it **stops the run with an error** naming the chunk (decision 2026-10-18; this replaces the earlier rule that counted it as a failed search). Two places check: the chunker checks every chunk before any search runs (its text must equal `file_text[start:end]` in a file of the corpus, and it must fit bge-small's 512 tokens), and the grader refuses any chunk with `end <= start`. The loading checks above are run by `check_questions.py`; the run command does not repeat them yet.
 
 ## 2. Which questions are scored, and how results are counted
 
@@ -105,7 +103,7 @@ Example: gold at 147–165 (18 characters).
 
 Why half and not "any overlap": a chunk that only touches the edge of the answer (like the last letters of a word) doesn't really give the LLM the answer. Why not all of it: a chunk that misses the last word of a long answer usually still gives the LLM enough. Half is a middle line. To show whether this choice changes the results, two more columns are defined: "fully covered" (every character covered; built, reported for the top 10) and "touched the answer at all" (at least one character covered; not built yet, needed when chunk sizes differ from Oct 27).
 
-**Known weakness of the half rule (Kanwal's example).** Characters are counted, not meaning, so half of an answer can miss the words that matter. For "Is Normandy a country or city?" the answer is "a region in France" (18 characters); a chunk holding only "in France" covers 9 of 18, so it counts as a hit, yet the word that answers the question, "region", is in the half it doesn't hold. Every character rule has a failure like this: 100% coverage fails a chunk that misses only the last word of a long answer; "contains the answer text anywhere" counts any chunk with the word "Normandy", even an unrelated sentence. Only the answer judge (step 2) checks meaning. The half rule stays the main rule because it treats every search method the same way, so comparisons stay fair; the "fully covered" column shows how often a hit is only partial. If the half-covered and fully-covered numbers are close, the weakness rarely matters on that corpus; if they are far apart, many hits are partial and are worth looking at. When chunk sizes are compared (from Oct 27), smaller chunks split answers more often, so the half rule misjudges them more often: read "hit" together with "touched", and confirm with the answer judge. (With one chunk size for every method, as in the Oct 20 MVP, the effect is the same for all of them.) On SQuAD the two columns are expected to be nearly identical (Marina's review, comment 14): the answers are tiny (median 14 characters), so a chunk boundary almost never falls inside one, and a chunk either holds the whole answer or none of it. They separate on long answers: if a 480-character answer is cut at character 150 and only the first chunk is returned, "touched" says found and "half covered" says missed, and the LLM would get a third of the answer. The gap between the two columns is therefore a measure of how often chunk boundaries cut through answers, useful when comparing chunk sizes on corpora with paragraph-length answers (FastAPI, week 3).
+**Known weakness of the half rule (Kanwal's example).** Characters are counted, not meaning, so half of an answer can miss the words that matter. For "Is Normandy a country or city?" the answer is "a region in France" (18 characters); a chunk holding only "in France" covers 9 of 18, so it counts as a hit, yet the word that answers the question, "region", is in the half it doesn't hold. Only the answer judge (step 2) checks meaning. The half rule stays the main rule because it treats every search method the same way, so comparisons stay fair; the "fully covered" column shows how often a hit is only partial. If the half-covered and fully-covered numbers are close, the weakness rarely matters on that corpus; if they are far apart, many hits are partial and are worth looking at. When chunk sizes are compared (from Oct 27), smaller chunks split answers more often, so the half rule misjudges them more often: read "hit" together with "touched", and confirm with the answer judge. On SQuAD, "touched" and "half covered" are expected to be nearly identical (Marina's review, comment 14): the answers are tiny (median 14 characters), so a chunk boundary almost never falls inside one, and a chunk either holds the whole answer or none of it. They separate on long answers: if a 480-character answer is cut at character 150 and only the first chunk is returned, "touched" says found and "half covered" says missed, and the LLM would get a third of the answer. The gap between "touched" and "half covered" is therefore a measure of how often chunk boundaries cut through answers, useful when comparing chunk sizes on corpora with paragraph-length answers (FastAPI, week 3).
 
 ## 5. When is a question found (gold_mode)
 
@@ -127,7 +125,7 @@ Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, 
    - Tokens are counted with the **generator's** tokenizer (the model that reads the chunks and writes the answer), because the budget means "how much the generator reads" and different models count the same text differently. If the generator's exact tokenizer isn't public, a named stand-in is used. One counter, named in the results, the same for every method. (This is a different counter from the embedding model's, which is used only to check that a chunk fits that model.)
    - The budget is a property of the reader, not of the corpus: a bigger corpus makes the search's job harder, which shows in the score, while the budget stays fixed. 2,000 tokens is a common default (the top 2–5 chunks of 500–1,000 tokens that real systems send), far larger than any answer here; it lives in the config per question type, and runs at a smaller and a larger budget show whether the ranking of methods depends on it.
 
-   Why: five big chunks hold much more text than five small ones, so "top 5" is not a fair comparison between chunk sizes. The budget gives every method the same amount of reading. I report the default budget and also check one smaller and one larger budget, to see whether the ranking of methods changes.
+   Why: five big chunks hold much more text than five small ones, so "top 5" is not a fair comparison between chunk sizes. The budget gives every method the same amount of reading.
 
 3. **How high the first right chunk is (MRR).** For each question: the smallest k (from 1 to 10) at which the question is found. Score = 1 / that k: rank 1 → 1, rank 2 → 0.5, rank 3 → 0.33, and so on. Not found within 10 → 0. Then average over the n questions. For an `"all"` row this is the rank at which the last needed span gets hit.
 
@@ -191,7 +189,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
     Write the trap passage (first two outcomes) or the reasoning (third outcome) in the `note`.
     Examples:
     - Answer elsewhere — ec-009 "What happened at the Rhine in the World War, but not World War I?" The World War I passage (Rhineland occupied after Versailles) is the trap; the answer is the World War II passage (Arnhem, Remagen). Also ec-015, where the Scottish Parliament's other meeting places are in a different passage from the excluded General Assembly Hall.
-    - Answer nowhere — ec-010 "Apart from Japan, how did other Asian countries deal with the oil embargo?" No file says how any other Asian country dealt with the embargo, so it is unanswerable; the Japan passage is the trap.
+    - Answer nowhere — ec-010 "Apart from Japan, how did other East Asian countries deal with the oil embargo?" No file says how any other East Asian country dealt with the embargo, so it is unanswerable; the Japan passage is the trap.
     - Claim about the excluded thing — ec-016 "Does the Rhine go through Switzerland, Germany and France but not the Netherlands?" The file says it "eventually empties into the North Sea in the Netherlands", so that passage is the gold and the answer is no. Same pattern: ec-017 (Rollo's men included Anglo-Danes from the English Danelaw) and ec-018 (Huguenots settled at the Cape of Good Hope).
     - Inside one sentence — ec-014: the same sentence names the excluded country (the Netherlands) and the answer (the UK and France). Finding it is easy; the test is whether the written answer uses the right part.
 
@@ -218,7 +216,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
 5. **Fill in the row:**
    - `id` — `sq-NNN` for SQuAD rows (in `questions.jsonl`), `hw-NNN` for my hand-written rows (in `questions_handwritten.jsonl`), `ec-NNN` for worked edge-case examples written by an LLM after reading the passages (in `questions_edgecases.jsonl`). Numbers continue from the last one in that file.
    - `question` — exactly as asked, character for character (some SQuAD questions end with a space; that's kept). For a split question (group B), the reworded version; obvious spelling mistakes in hand-written questions may be corrected.
-   - `type` — `lookup` or `unanswerable` this week.
+   - `type` — `lookup` or `unanswerable`.
    - `source` — `squad_v2`, `hand-written` or `llm-written`.
    - `split` — `dev` or `holdout` (section 2); assigned by the seeded rule, never by hand.
    - `tags` — optional list, for the question kinds in edge cases 11–15.
@@ -251,15 +249,15 @@ Example rows:
 
 ## 9. Built and not built yet (keep this list exact)
 
-As of 2026-10-18 (week 2). Every code change updates this list in the same commit.
+As of 2026-10-21. Every code change updates this list in the same commit.
 
 **Built and tested** (`evaluation/grader.py`, `chunker.py`, `search.py`, `run.py`; tests in `tests/`):
 - covered characters, the half rule, fully covered (section 4)
 - found with `any` / `all`, capitals in `gold_mode` ignored (section 5)
 - found in the top 1, 3, 5, 10 and MRR from the first 10 (section 6); fully covered in the top 10
 - unanswerable rows skipped for search and counted (one total per run); the run stops if one reaches the search scores
-- the run command: dev split by default, one table per source group with n, random / BM25 / bge-small on the same chunks, results saved to `results/`
-- the chunker: 500 tokens counted with bge-small's tokenizer, 10% overlap, exact positions checked, 512-token fit check; ties broken by chunk id
+- the run command: dev split by default, one table per source group with n, random / BM25 / bge-small on the same chunks (ties broken by chunk id), results saved to `results/`
+- the chunker: up to 500 tokens counted with bge-small's tokenizer, 10% overlap, cuts only between words (2026-10-21), exact positions checked, 512-token fit check
 - an invalid chunk or an empty answer key stops the run (sections 1 and 4)
 
 **Not built yet** (defined above; most needed once chunk sizes differ, Oct 27):
@@ -273,7 +271,6 @@ As of 2026-10-18 (week 2). Every code change updates this list in the same commi
 
 ## 10. Still open
 
-- **Text budget column** — defined in section 6, not built in the Oct 20 MVP. It matters once chunk sizes differ (Oct 27): until then every method uses 500-token chunks, so found-in-top-k and MRR are fair comparisons on their own.
 - **Tokenizer** for the text budget — the generator's (or a named stand-in); fixed when the generator model is chosen, before the budget column is built.
 - **MRR for `"all"` rows** — defined above as 1 / the rank at which the last needed span gets hit ("how far down must the reader go before it has every piece"). Alternatives considered: the sum of each piece's 1/rank rewards needing more pieces and can exceed 1; the product makes every multi-piece question score low whatever the method; the average of each piece's 1/rank is a reasonable partial-credit option. Re-check if multi-passage questions become a real share of a corpus (HotpotQA was dropped in Marina's revised timeline; the FastAPI questions are the next chance). Changing it means editing one function and re-running the one command — results are always regenerated, never edited by hand.
 - **Answer grading** (step 2) — Nov 3 (answers generated, ~60 hand-labeled) and Nov 10 (LLM judge). Marina: "judge rubric comes later". Draft: faithful yes/no (does the answer only say what the chunks say), and correct / partial / wrong against `expected_answer`. The judge is trusted only after it is checked against my own hand labels, and plain agreement is not enough: if 90% of answers are faithful, a judge that calls everything faithful agrees with me 90% of the time and catches none of the bad ones. So alongside the agreement rate I report **recall on unfaithful** (of the answers I marked unfaithful, how many did the judge also flag?) and **Cohen's kappa** (agreement after removing what luck alone would give). The 80% bar applies to agreement; a low recall on unfaithful fails the judge even if agreement is high. (Marina's review, comment 4.) The ~60 answers I hand-label are chosen so that the rows most likely to produce unfaithful answers (unanswerable, partly answerable, false premise, exclusion traps) are over-represented; otherwise almost every answer is faithful and there is nothing to measure recall on.

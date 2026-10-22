@@ -9,7 +9,8 @@ Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists a
 ## Status
 
 Week 1 (done): the test set and the grading rules.
-Week 2 (in progress): grader, chunker, three searches (random, BM25, bge-small) and the run command are written and tested.
+Week 2 (done, PR #2): grader, chunker, three searches (random, BM25, bge-small) and the run command.
+Week 3 (in progress): FastAPI corpus, chunking variants, hybrid search. The plan is in `docs/DECISIONS.md`.
 
 ## What's here
 
@@ -22,9 +23,10 @@ Week 2 (in progress): grader, chunker, three searches (random, BM25, bge-small) 
 | `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
 | `evaluation/grader.py` | The grader: compares returned chunk positions with answer positions (half rule, any/all, found in top k, reciprocal rank). |
-| `evaluation/chunker.py` | Cuts each file into 500-token chunks (bge-small's tokenizer, 10% overlap) with exact character positions. |
+| `evaluation/chunker.py` | Cuts each file into chunks of up to 500 tokens (bge-small's tokenizer, 10% overlap), only between words, with exact character positions. |
 | `evaluation/search.py` | The three searches: random order (ruler check), BM25 keyword search, bge-small search by meaning. |
 | `evaluation/run.py` | One command: chunks, searches, grades and prints one table per question group; saves results to `results/`. |
+| `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
 | `tests/` | Unit tests for the grader, chunker, searches and table arithmetic. |
 | `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph (rough leakage check). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
@@ -38,7 +40,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt     # Windows; on Mac/Linux use .venv/bin/python
 ```
 
-`check_questions.py` and `word_overlap.py` need only standard Python. The first test run downloads bge-small's tokenizer (pinned version, a few MB).
+`check_questions.py` and `word_overlap.py` need only standard Python. The first test run downloads bge-small (pinned version, about 130 MB).
 
 ```
 python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)

@@ -224,7 +224,7 @@ def test_r3_all_mode_pieces_in_two_files():
     assert is_found(row, [chunk(0, 2000, "cats.txt"), chunk(0, 2000, "dogs.txt")])      # both: found
 
 # Mode spelling (Kanwal): capitals are ignored, "All" means "all". Any other word is an error, so a typo
-# never quietly falls back to the more generous "any". Fails until is_found is written.
+# never quietly falls back to the more generous "any".
 def test_mode_ignores_capitals():
     row = {"gold": [P1, P2], "gold_mode": "All"}
     assert not is_found(row, [chunk(0, 2000, "oil.txt")])                                  # treated as "all"

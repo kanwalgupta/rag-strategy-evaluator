@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from evaluation.search import LIST_LENGTH, BM25Search, EmbeddingSearch, random_search, words
+from evaluation.search import BM25Search, EmbeddingSearch, random_search, words
 
 
 def make_chunks(texts):
@@ -37,8 +37,8 @@ def test_bm25_ties_keep_corpus_order():
 def test_bm25_list_is_cut_at_50_and_has_no_repeats():
     many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
     result = BM25Search(many).search("rivers")
-    assert len(result) == LIST_LENGTH
-    assert len({c["id"] for c in result}) == LIST_LENGTH
+    assert len(result) == 50                                            # the number itself, not the constant
+    assert len({c["id"] for c in result}) == 50
 
 
 # --- random order ----------------------------------------------------------------------------------------
@@ -54,13 +54,18 @@ def test_random_differs_between_questions():
 def test_random_returns_each_chunk_at_most_once():
     many = make_chunks([f"c{i}" for i in range(60)])
     result = random_search("sq-001", many)
-    assert len(result) == LIST_LENGTH and len({c["id"] for c in result}) == LIST_LENGTH
+    assert len(result) == 50 and len({c["id"] for c in result}) == 50
 
 
 # --- bge-small (loads the real model; the first run downloads it) ----------------------------------------
 @pytest.fixture(scope="module")
-def bge(tmp_path_factory):
-    return EmbeddingSearch(CHUNKS, cache_dir=tmp_path_factory.mktemp("cache"))
+def bge_cache(tmp_path_factory):
+    return tmp_path_factory.mktemp("cache")
+
+
+@pytest.fixture(scope="module")
+def bge(bge_cache):
+    return EmbeddingSearch(CHUNKS, cache_dir=bge_cache)
 
 
 def test_bge_finds_the_chunk_by_meaning_without_shared_words(bge):
@@ -68,23 +73,16 @@ def test_bge_finds_the_chunk_by_meaning_without_shared_words(bge):
     assert bge.search("Which people settled in northern Frankish territory?")[0]["id"] == 1
 
 
-def test_bge_saved_vectors_are_reused_and_identical(bge, tmp_path_factory):
-    cache = tmp_path_factory.getbasetemp()
-    files = list(cache.rglob("bge_small_*.npy"))
+def test_bge_saved_vectors_are_reused_and_identical(bge, bge_cache):
+    files = list(bge_cache.glob("bge_small_*.npy"))
     assert len(files) == 1                                              # saved once
-    again = EmbeddingSearch(CHUNKS, cache_dir=files[0].parent)          # loads from the file
+    again = EmbeddingSearch(CHUNKS, cache_dir=bge_cache)                # loads from the file
     assert np.array_equal(again.vectors, bge.vectors)
 
 
 def test_bge_same_question_same_order(bge):
     q = "rivers in Europe"
     assert [c["id"] for c in bge.search(q)] == [c["id"] for c in bge.search(q)]
-
-
-# --- added after the deliberate-bug check (2026-10-18) -------------------------------------------------------
-def test_list_length_is_50():
-    many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
-    assert len(BM25Search(many).search("rivers")) == 50                 # the number itself, not the constant
 
 
 def test_bm25_score_matches_the_textbook_formula_by_hand():

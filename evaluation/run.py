@@ -2,18 +2,17 @@
 #   python -m evaluation.run                  dev questions (the default; used for every decision)
 #   python -m evaluation.run --split holdout  holdout questions: run ONCE at the end of a week that tuned settings on dev,
 #                                             never to choose anything (not run in week 2: nothing was tuned)
-# Chunks every file (500 bge tokens, 10% overlap), runs random / BM25 / bge-small for every answerable question,
+# Chunks every file (up to 500 bge tokens, 10% overlap, cut between words), runs random / BM25 / bge-small for every answerable question,
 # grades the ranked lists, prints one table per question group and saves the results under results/ (git-ignored).
 import argparse
 import csv
 import json
-import time
 from datetime import datetime
 from pathlib import Path
 
 from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokenizer
 from evaluation.grader import found_at_k, is_fully_covered, reciprocal_rank
-from evaluation.search import QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, random_search
+from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, random_search
 
 ROOT = Path(__file__).resolve().parent.parent
 SQUAD = ROOT / "evaluation" / "squad"
@@ -108,8 +107,8 @@ def main():
     settings = {"split": args.split, "chunk_size_tokens": CHUNK_SIZE, "overlap": OVERLAP, "chunks": len(chunks),
                 "tokenizer_and_embedding_model": MODEL, "model_revision": MODEL_REVISION,
                 "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
-                "random_seed": 42, "list_length": 50, "answerable_scored": len(answerable), "unanswerable_skipped": skipped,
-                "run_at": time.strftime("%Y-%m-%d %H:%M")}
+                "random_seed": 42, "list_length": LIST_LENGTH, "answerable_scored": len(answerable), "unanswerable_skipped": skipped,
+                "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     print(f"\nSaved: {out_dir.relative_to(ROOT)}  (summary.csv, per_question.csv, settings.json)")
 

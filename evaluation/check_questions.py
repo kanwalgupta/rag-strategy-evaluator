@@ -71,9 +71,10 @@ for path, prefix in FILES.items():
             if not (0 <= g["start"] < g["end"] <= len(text)):
                 bad(f"span {g['start']}-{g['end']} out of bounds")
                 continue
-            expected = g["text"] if len(gold) > 1 else r["reference_answer"]
             if len(gold) > 1 and "text" not in g:
                 bad("multi-span row: every span needs its own text")
+                continue
+            expected = g["text"] if len(gold) > 1 else r["reference_answer"]
             if text[g["start"]:g["end"]] != expected:
                 bad(f"text[{g['start']}:{g['end']}] = {text[g['start']:g['end']]!r}, expected {expected!r}")
             if r["source"] != "squad_v2" and bad_ending(expected):   # SQuAD's own answer text is kept as given

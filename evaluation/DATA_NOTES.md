@@ -4,7 +4,7 @@ What I looked at in the week-1 test set: what's in it, how it was checked, what'
 
 ## What's in the set
 
-**Corpus.** 32 Wikipedia articles in `evaluation/squad/docs/`, one file per article with its paragraphs joined, 989,162 characters in total — 457 chunks at 500 tokens with 10% overlap, counted with bge-small's tokenizer (measured in week 2; the week-1 estimate was about 490). Built by `evaluation/build_squad_set.py` from `rajpurkar/squad_v2` with a fixed random seed, so a re-run gives the same files.
+**Corpus.** 32 Wikipedia articles in `evaluation/squad/docs/`, one file per article with its paragraphs joined, 989,162 characters in total — 457 chunks at 500 tokens with 10% overlap, counted with bge-small's tokenizer. Built by `evaluation/build_squad_set.py` from `rajpurkar/squad_v2` with a fixed random seed, so a re-run gives the same files.
 - **20 question articles** from the SQuAD v2 validation set — all questions come from these. 566,563 characters.
 - **12 distractor articles** from the SQuAD v2 train split, picked because their topic is close to a question article: Seven Years' War (French and Indian War is part of it), Protestantism (Huguenot), Northwestern University (University of Chicago), San Diego and Santa Monica (Southern California, Fresno), Florida (Jacksonville), Alps (Rhine), Geological history of Earth (Geology), British Empire (Imperialism), European Central Bank (EU law), Electric motor (Steam engine), Internet service provider (Packet switching). They have no questions; they give the search similar text to get wrong. Same 2016 Wikipedia text and cleaning as the rest. Adding them changed nothing in the existing files or questions (checked byte for byte).
 
@@ -68,25 +68,25 @@ A simple count, done by `evaluation/word_overlap.py`: what share of each questio
 - SQuAD questions: 59% on average (40 questions).
 - My hand-written questions: 39% on average (12 questions).
 
-So SQuAD questions repeat the passage's wording much more than mine do. That's the effect that makes keyword search look strong on SQuAD. This is a rough first read — a plain word count on 12 hand-written questions — not a measurement. The real test comes in week 2: do search methods score lower on the hand-written questions? (Week 2: BM25 does, bge-small doesn't, but with 8 dev questions that isn't shown, and the groups differ in more than wording; see DECISIONS 2026-10-18.)
+So SQuAD questions repeat the passage's wording much more than mine do. That's the effect that makes keyword search look strong on SQuAD. This is a rough first read — a plain word count on 12 hand-written questions — not a measurement. In week 2, BM25 scored lower on the hand-written questions and bge-small didn't, but with 8 dev questions that isn't shown, and the groups differ in more than wording (DECISIONS, section 2).
 
 ## What's missing
 
 - **Question variety in the main set.** SQuAD has only short lookups and unanswerables. The harder kinds (exclusion, conflicting facts, chronology, false premise, partly answerable) have 2–7 worked examples each — enough to make the rules exact, not enough to measure. Marina's revised timeline (Oct 15) drops CRAG and HotpotQA and keeps the focus on the FastAPI docs with my own questions (Oct 27), so per-kind numbers stay illustrations in this cohort; candidate datasets per kind are listed in DECISIONS.md for later.
-- **Size.** SQuAD has 40 answerable questions (66 across all three files). At a 70% score, 40 questions give roughly ±14 points of uncertainty (±11 for 66), so a difference under about 15 points between two search methods can be chance.
+- **Size.** SQuAD has 40 answerable questions (66 across all three files). At a 70% score, 66 questions give roughly ±11 points of uncertainty (±14 for SQuAD's 40, GRADING_RULES), so small differences between two methods can be chance.
 - **Real-user questions at scale.** Only 12 answerable hand-written questions. More come with the FastAPI docs corpus in week 3, where I write my own questions.
-- **Other copies of SQuAD answers.** SQuAD marks one place per answer; I haven't searched its 40 answerable rows for other copies inside the 20 question articles (the 12 distractor articles were checked: no copies). Safeguard in week 2: any SQuAD question graded "not found" whose answer text appears in a returned chunk gets checked by hand.
+- **Other copies of SQuAD answers.** SQuAD marks one place per answer; I haven't searched its 40 answerable rows for other copies inside the 20 question articles (the 12 distractor articles were checked: no copies). Safeguard: any SQuAD question graded "not found" whose answer text appears in a returned chunk gets checked by hand.
 - **Corpus size.** 457 chunks at 500 tokens after adding the distractors — at the low end of the 500–2,000 chunks per corpus planned in the scoping doc. The week-3 corpora should be bigger.
 
 ## Baseline
 
-The line every method has to beat is **BM25**, plain keyword search: it reads the question and picks the chunks that contain its words (rare words count more). It is free, instant and has no AI in it, so it is the simplest method that actually works. Week 2 measures it first, and every other method is reported as the difference from it.
+The line every method has to beat is **BM25**, plain keyword search: it reads the question and picks the chunks that contain its words (rare words count more). It is free, instant and has no AI in it, so it is the simplest method that actually works. Every table shows BM25 as a row; a "difference from BM25" column is not built yet.
 
-A **random-order** run (all chunks in a random order, seeded per question, ignoring the question; the top 10 are graded) is also graded, but only as a check that the hit rule isn't too loose: with 457 chunks of 500 tokens it should find the answer in a random top 10 only around 2% of the time (a little more for questions with several marked places). Week 2: 0-4%. If it scores high, the rule is too generous. It is not a baseline — everything beats it, so "better than random" says nothing (Marina's review, comment 13).
+A **random-order** run is graded only as a ruler check (GRADING_RULES section 6): expected about 2%, week 2 gave 0–4%. It is not a baseline — everything beats it (Marina's review, comment 13).
 
 ## Do the scoping-doc targets still make sense?
 
-- **No recall target is set yet** (the scoping doc says TBD). That's on purpose: Marina's advice is to find the baseline before setting a target. It gets set after the week-2 BM25 numbers. (Week 2: not set yet; it waits for the FastAPI baseline, since SQuAD is too easy for keyword search to set a useful target.)
+- **No recall target is set yet** (the scoping doc says TBD): Marina's advice is to find the baseline first, and SQuAD is too easy for keyword search to set a useful one, so it waits for the FastAPI baseline.
 - **"100–150 questions"**: 87 now (66 answerable). Fine for week 1; more come in week 3.
 - **"500–2,000 chunks per corpus"**: 457 with the distractor articles — just at the low end (see above).
 - **One line in the scoping doc needs updating:** it says the hand-written questions are written "after reading the documents". In week 1 they were written from summaries without reading the text, so they give a cleaner word-overlap comparison.
