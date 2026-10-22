@@ -6,7 +6,7 @@ DOCS = "evaluation/squad/docs"
 FILES = {"evaluation/squad/questions.jsonl": "sq-",
          "evaluation/squad/questions_handwritten.jsonl": "hw-",
          "evaluation/squad/questions_edgecases.jsonl": "ec-"}
-FIELDS = {"id", "question", "type", "source", "gold", "gold_mode", "reference_answer", "tags", "note"}
+FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "reference_answer", "expected_answer", "tags", "note"}
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written"}
 TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology"}
@@ -15,6 +15,12 @@ TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chron
 texts = {}
 for name in os.listdir(DOCS):
     texts[name] = open(f"{DOCS}/{name}", encoding="utf-8", newline="").read()
+
+problems, rows = [], []
+# Every corpus file must use plain "\n" line endings, including files no answer points to (the search reads them all).
+for name, text in texts.items():
+    if "\r" in text:
+        problems.append(f"{DOCS}/{name}: contains \\r")
 
 def bad_ending(s):
     # Rule 8.3: no leading/trailing spaces or punctuation, except a closing bracket/quote whose opening one is inside the text.
@@ -25,7 +31,6 @@ def bad_ending(s):
         return pairs[s[-1]] not in s[:-1]
     return s[-1] in string.punctuation
 
-problems, rows = [], []
 for path, prefix in FILES.items():
     for line_no, line in enumerate(open(path, encoding="utf-8"), 1):
         r = json.loads(line)
@@ -36,18 +41,23 @@ for path, prefix in FILES.items():
 
         if set(r) - FIELDS:
             bad(f"unknown fields {sorted(set(r) - FIELDS)}")
+        # expected_answer = what a correct written reply says (judged at the answer step, Nov 3-10); reference_answer = the marked evidence text
+        if not isinstance(r.get("expected_answer"), str) or not r["expected_answer"].strip():
+            bad("expected_answer is missing or empty")
         if not r["id"].startswith(prefix):
             bad(f"id should start with {prefix}")
         if r["type"] not in TYPES or r["source"] not in SOURCES:
             bad("type or source not allowed")
+        if r.get("split") not in ("dev", "holdout"):   # tuning uses dev only; holdout scored once per tuning week
+            bad("split must be 'dev' or 'holdout'")
         if not set(r.get("tags", [])) <= TAGS:
             bad(f"unknown tags {r.get('tags')}")
         if not ((r["type"] == "unanswerable") == (r["gold"] == []) == (r["reference_answer"] == "NOT IN CORPUS")):
             bad("type, gold and reference_answer disagree about unanswerable")
 
         gold = r["gold"]
-        if ("gold_mode" in r) != (len(gold) > 1) or r.get("gold_mode", "any") not in ("any", "all"):
-            bad("gold_mode must be 'any' or 'all', and only on rows with more than one span")
+        if ("gold_mode" in r) != (len(gold) > 1) or str(r.get("gold_mode", "any")).lower() not in ("any", "all"):   # capitals ignored: "All" = "all"
+            bad("gold_mode must be 'any' or 'all' (capitals ignored), and only on rows with more than one span")
         spans = sorted((g["doc"], g["start"], g["end"]) for g in gold)
         for a, b in zip(spans, spans[1:]):
             if a[0] == b[0] and b[1] < a[2]:
@@ -58,8 +68,6 @@ for path, prefix in FILES.items():
             if text is None:
                 bad(f"unknown doc {g['doc']}")
                 continue
-            if "\r" in text:
-                bad(f"{g['doc']} contains \\r")
             if not (0 <= g["start"] < g["end"] <= len(text)):
                 bad(f"span {g['start']}-{g['end']} out of bounds")
                 continue
@@ -80,6 +88,9 @@ print(f"{len(texts)} article files, {len(rows)} rows, {sum(len(r['gold']) for r 
 for (source, qtype), n in sorted(Counter((r["source"], r["type"]) for r in rows).items()):
     print(f"  {source:13} {qtype:13} {n}")
 print("  tags:", dict(sorted(Counter(t for r in rows for t in r.get("tags", [])).items())))
+split_counts = Counter((r["split"], r["type"]) for r in rows)
+print(f"  split: dev {split_counts[('dev', 'lookup')]} answerable + {split_counts[('dev', 'unanswerable')]} unanswerable | "
+      f"holdout {split_counts[('holdout', 'lookup')]} answerable + {split_counts[('holdout', 'unanswerable')]} unanswerable")
 if problems:
     print(f"\n{len(problems)} problem(s):")
     print("\n".join("  " + p for p in problems))

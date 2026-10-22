@@ -1,0 +1,99 @@
+# The grader: compares the positions of returned chunks with the positions of the marked answer (GRADING_RULES.md).
+# It never reads words, only compares ranges. A span or chunk is a dict: {"doc": file name, "start": int, "end": int},
+# start included, end not included, like Python slicing.
+
+
+def covered_characters(gold, chunks):
+    """How many characters of the gold span fall inside at least one of the chunks (GRADING_RULES section 4).
+
+    - Only chunks from the same file as the gold span count.
+    - A character covered by two chunks is counted once.
+    Returns a whole number between 0 and gold["end"] - gold["start"].
+    An empty or backwards answer key (end <= start) is an error, not a hit: 2 x 0 >= 0 would otherwise
+    count it as found even when search returned nothing.
+    """
+    if gold["end"] <= gold["start"]:
+        raise ValueError(f"answer key has no letters: {gold}")
+    covered = set()                                  # character positions of the answer that some chunk holds
+    for c in chunks:
+        if c["end"] <= c["start"]:                    # a chunk with no letters means a chunker bug: fail loudly
+            raise ValueError(f"chunk has no letters (end <= start): {c}")
+        if c["doc"] != gold["doc"]:                  # a chunk from another file covers nothing
+            continue
+        start = max(c["start"], gold["start"])        # overlap begins at the later of the two starts
+        end = min(c["end"], gold["end"])              # ...and stops at the earlier of the two ends
+        covered.update(range(start, end))             # empty if they don't overlap; a set keeps each position once
+    return len(covered)
+
+
+def is_hit(gold, chunks):
+    """True when at least half of the gold span is covered (exactly half counts). This is the main rule.
+
+    Whole numbers only, no rounding: hit when 2 x covered_characters >= length of the span.
+    """
+    length = gold["end"] - gold["start"]
+    return 2 * covered_characters(gold, chunks) >= length
+
+
+def is_found(row, chunks, span_test=None):
+    """Was the QUESTION found? Combines its gold spans using the row's gold_mode (GRADING_RULES section 5).
+
+    row = one test-set row (dict with "gold" and, when it has several spans, "gold_mode").
+    - "any" (the default): found when at least one span is a hit -- several copies, one is enough (e.g. ec-018).
+    - "all": found only when every span is a hit -- the answer needs passages from different places (e.g. ec-011).
+    Capitals are ignored ("All" = "all"); any other word is an error, never a quiet fallback to "any".
+    A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.
+    span_test = how one span is judged: is_hit (the default, the main rule) or is_fully_covered (the strict column,
+    GRADING_RULES section 6: same any/all logic, but a span counts only when every character is covered).
+    """
+    pieces = row["gold"]
+    if len(pieces) == 0:                              # unanswerable: never found (trap: "all" of nothing would be True)
+        return False
+    mode = row.get("gold_mode", "any").lower()        # missing mode = "any"; capitals ignored
+    if mode not in ("any", "all"):
+        raise ValueError(f"unknown gold_mode {row.get('gold_mode')!r}: must be 'any' or 'all'")
+    span_test = span_test or is_hit
+    hits = [span_test(piece, chunks) for piece in pieces]  # one True/False per piece
+    if mode == "any":
+        return True in hits                           # OR: at least one piece is a hit
+    return False not in hits                          # AND: no piece is a miss
+
+
+def _must_be_answerable(row):
+    """Safety net: unanswerable questions (no answer location) are not scored for search (GRADING_RULES section 1).
+    The run command skips them before grading; if one gets here, that skip is missing, and a quiet 0 would
+    lower every score. So stop with an error instead.
+    """
+    if len(row["gold"]) == 0:
+        raise ValueError(f"question {row.get('id', '?')} has no answer location; it must be skipped, not scored")
+
+
+def found_at_k(row, ranked_chunks, k, span_test=None):
+    """Was the question found using only the top k chunks of the search's ranked list? (GRADING_RULES section 6)
+    ranked_chunks = the search's list, best first. Chunks after position k are ignored.
+    """
+    _must_be_answerable(row)
+    return is_found(row, ranked_chunks[:k], span_test)
+
+
+def reciprocal_rank(row, ranked_chunks, max_k=10):
+    """1 / (smallest k at which the question is found), looking at most at the top max_k chunks; 0 if not found.
+    Found at 1 -> 1.0, at 2 -> 0.5, at 3 -> 0.333..., not within 10 -> 0. MRR = the average of this over questions.
+    The top k chunks are judged TOGETHER, so an answer split over ranks 2 and 5 is found at 5, and an "all" row is
+    found at the rank where its last needed piece arrives.
+    """
+    _must_be_answerable(row)
+    for k in range(1, max_k + 1):                     # k = 1, 2, ..., 10
+        if found_at_k(row, ranked_chunks, k):
+            return 1 / k
+    return 0.0
+
+
+def is_fully_covered(gold, chunks):
+    """True only when every character of the gold span is covered. Reported next to is_hit, not used to rank.
+
+    Shows how often a "hit" holds only part of the answer: if half-covered and fully-covered counts are far apart,
+    many hits are partial and some may miss the key words (e.g. holding "in France" of "a region in France").
+    """
+    length = gold["end"] - gold["start"]
+    return covered_characters(gold, chunks) == length

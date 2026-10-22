@@ -2,36 +2,38 @@
 
 ## The rules on one page
 
-**What is graded.** Only the search step of RAG: did the search bring back the text that contains the answer, and how high up in its list? Grading the written answer comes in week 6.
+**What is graded.** Only the search step of RAG: did the search bring back the text that contains the answer, and how high up in its list? Grading the written answer comes later, at the answer step (Nov 3: answers generated and hand-labeled; Nov 10: LLM judge).
 
 **The test set.** 87 questions in three files in `evaluation/squad/`, over a corpus of 32 Wikipedia articles in `evaluation/squad/docs/`: the 20 the questions come from, plus 12 close-topic distractor articles (for example Seven Years' War next to French and Indian War, San Diego next to Southern California). The distractors have no questions of their own; they give the search similar-looking text to get wrong.
 
 | File | Rows | What they are |
 |---|---|---|
-| `questions.jsonl` (ids `sq-`) | 50 — 40 answerable, 10 unanswerable | Taken from SQuAD v2, a public dataset that already has labels. Two SQuAD labels were corrected after checking (sq-028, sq-045). |
-| `questions_handwritten.jsonl` (`hw-`) | 19 — 11 answerable, 8 unanswerable | My own questions, written from short summaries of the articles without reading the article text, the way a real user would ask. |
+| `questions.jsonl` (ids `sq-`) | 50 — 40 answerable, 10 unanswerable | Taken from SQuAD v2, a public dataset that already has labels. Five SQuAD labels were corrected after checking (sq-024, sq-028, sq-030, sq-039, sq-045) and seven widened or given a second valid answer; every fix lives in `build_squad_set.py`. |
+| `questions_handwritten.jsonl` (`hw-`) | 19 — 12 answerable, 7 unanswerable | My own questions, written from short summaries of the articles without reading the article text, the way a real user would ask. |
 | `questions_edgecases.jsonl` (`ec-`) | 18 — 14 answerable, 4 unanswerable | Worked examples of hard question kinds, written by an LLM after reading the passages; every answer position checked against the files by script. Kept apart from the other two groups in every comparison. |
 
 Every row stores where its answer is: file name + start and end character position. `python evaluation/check_questions.py` checks every row against this file and stops with an error if one is wrong.
+
+**Dev and holdout.** Every row is marked `dev` (60 rows: 46 answerable) or `holdout` (27 rows: 20 answerable), and every question kind (tag) appears in both. Settings are chosen by looking at dev only. The holdout is scored once at the end of every week in which a setting was chosen by looking at dev scores (tuning), and is never used to pick a setting — it is the exam paper the student hasn't seen, so a gain that shows up on it is real. With 20 answerable holdout rows this is a habit more than a measurement; it becomes a measurement on the larger week-3 set.
 
 **Kinds of rows.**
 
 | Kind | What it means | How the search step is graded |
 |---|---|---|
 | Answerable (`type: lookup`) | The answer is in the files; its position is marked. | Scored. |
-| Unanswerable (`type: unanswerable`) | No file answers it. | Not scored for search — there is no right text to find. Counted separately. In week 6 the right reply is "not in the documents". |
+| Unanswerable (`type: unanswerable`) | No file answers it. | Not scored for search — there is no right text to find. Counted separately. At the answer step (Nov 3–10) the right reply is "not in the documents". |
 | Tagged kinds (`tags`) | Partly answerable, false premise, conflicting facts, exclusion ("but not…"), chronology. | A tag doesn't change grading. It lets results be split by kind, to see which kinds a search method fails on. Partly answerable rows are scored on the part that is answered; false-premise rows are unanswerable. |
 
 **When is the answer found.** A returned chunk (or several together) must cover **at least half** of the marked answer's characters. If a question has more than one marked place, its `gold_mode` says whether **any one** is enough or **all** are needed.
 
 **The three numbers.**
 1. Found in the top 1, 3, 5 and 10 results.
-2. Found within the same amount of text (2,000 tokens) — fair between big and small chunks.
+2. Found within the same amount of text (2,000 tokens) — fair between big and small chunks. *Not built yet (from Oct 27, when chunk sizes differ).*
 3. MRR — how high the first right result is (1st = 1, 2nd = 0.5, 3rd = 0.33 … not found = 0).
 
-Also reported, not used for ranking: "touched the answer at all", "right file found", cost and speed.
+Also reported, not used for ranking: "fully covered" (built, top 10). Planned, not built yet: "touched the answer at all", "right file found", cost and speed. Section 9 lists exactly what is built and what is not.
 
-**What these numbers can't tell me.** SQuAD has 40 answerable questions; at a 70% score that's roughly ±14 points of uncertainty, so a difference under about 15 points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly needs larger labeled datasets (planned for weeks 3–4).
+**What these numbers can't tell me.** SQuAD has 40 answerable questions; at a 70% score that's roughly ±14 points of uncertainty, so a difference under about 15 points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly would need about 30 questions per kind, which this cohort's plan doesn't include (Marina's revised timeline keeps the focus on the FastAPI corpus); per-kind results stay a "where does it fail" view.
 
 The rest of this file gives every rule in full detail, for writing the grader code and for labeling new questions.
 
@@ -39,7 +41,7 @@ The rest of this file gives every rule in full detail, for writing the grader co
 
 A RAG system answers a question in two steps. First, a **search** step picks a few pieces of text (chunks) out of all the documents. Second, an **LLM** reads only those chunks and writes the answer. The LLM can only use what the search hands it: if the text with the answer isn't handed over, even a very good LLM can't answer correctly.
 
-This file defines how I grade the **search step**: did it bring back the text that contains the answer, and how high up in the list? Grading the written answer is a separate step and comes in week 6.
+This file defines how I grade the **search step**: did it bring back the text that contains the answer, and how high up in the list? Grading the written answer is a separate step and comes at the answer step (Nov 3: answers generated and hand-labeled; Nov 10: LLM judge).
 
 This file is used in three ways, so it has to be exact:
 - It is the **specification for the grader code** (week 2). Every rule here becomes code with a unit test. If a rule is unclear, the code would have to guess, and two people could build two different graders.
@@ -59,27 +61,32 @@ The test I hold it to: someone else should be able to label questions and grade 
 - The grader never reads or matches words. It only compares positions. This makes it simple, fast, and the same every time.
 
 **Checks on the test set when loading.** The test set is my own data, so if any of these fail the grader stops with an error, rather than guessing:
-- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `gold`, `gold_mode`, `reference_answer`, and the optional `tags` and `note`. Anything else is an error.
+- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags` and `note`. Anything else is an error.
+- `split` is `dev` or `holdout` on every row.
+- Every row has a non-empty `expected_answer`.
 - `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`.
 - A row is `type: "unanswerable"` exactly when `gold` is empty, and exactly when `reference_answer` is `"NOT IN CORPUS"`.
 - Every gold `doc` is a file in the corpus, and every gold span has `0 <= start < end <= length of the file`.
-- `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"`. Gold spans in the same row don't overlap each other.
+- `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"` (capitals ignored, so `"All"` means `"all"`; any other word is an error). Gold spans in the same row don't overlap each other.
 - On a row with more than one span, every span has a `text` field equal to `file_text[start:end]`, and `reference_answer` equals the first span's `text`. On a one-span row, `file_text[start:end]` equals `reference_answer`.
 
-**Checks on the search output.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. Only the first 10 chunks of a list are checked (section 3). An invalid chunk doesn't stop the run: that question counts as a failed search (section 2), and the number of such failures is reported per method.
+**Checks on the chunks.** A chunk is invalid if its file isn't in the corpus or its positions break `0 <= start < end <= length of the file`. All three week-2 searches only return chunks made by our own chunker, so an invalid chunk means a bug in our code, and it **stops the run with an error** naming the chunk (decision 2026-10-18; this replaces the earlier rule that counted it as a failed search). Two places check: the chunker checks every chunk before any search runs (its text must equal `file_text[start:end]`, so a wrong file or position fails, and it must fit bge-small's 512 tokens), and the grader refuses any chunk with `end <= start`. The loading checks below are run by `check_questions.py`; the run command does not repeat them yet.
 
 ## 2. Which questions are scored, and how results are counted
 
-- Rows with gold spans are **answerable** and are scored. Rows with `gold: []` are **unanswerable**: the search always returns something, but there is no right text to compare it to. They are not scored for search, are counted and reported separately, and get graded in week 6, where the right reply is "not in the documents".
+- Rows with gold spans are **answerable** and are scored. Rows with `gold: []` are **unanswerable**: the search always returns something, but there is no right text to compare it to. They are not scored for search, are counted (one total per run today; per group not built yet), and get graded at the answer step (Nov 3–10), where the right reply is "not in the documents".
 - **n** = the number of answerable rows. Every average is taken over all n rows and n is always reported next to it.
-- If a search returns an empty list, returns an invalid chunk (section 1), errors, or takes longer than the time limit for a question, that question stays in n and counts as **not found** (and MRR 0). The time limit is one fixed number per run, the same for every method, set in the config and reported with the results (default 30 seconds). The number of failures is reported.
-- Results are also reported split by source (`squad_v2`, `hand-written`, `llm-written`) and by tag, so a difference between groups is visible. The `llm-written` rows are worked examples of hard cases, written after reading the passages, so they are never mixed into the comparison between SQuAD questions and my hand-written ones.
+- If a search returns an empty list, returns an invalid chunk (section 1), errors, or takes longer than the time limit for a question, that question stays in n and counts as **not found** (and MRR 0). The time limit is one fixed number per run, the same for every method, set in the config and reported with the results (default 30 seconds). The number of failures is reported. *Not built yet:* the week-2 searches are local and can't time out, and any error stops the run; the time limit and failure count come with searches that call an API.
+- **Dev vs holdout.** All tuning (choosing chunk size, overlap, k, rerankers, how keyword and vector scores are mixed, prompts) is done by looking at **dev** rows only. **Holdout** rows are scored once at the end of each week in which settings were tuned on dev, and are never used to choose a setting (week 2 tuned nothing: every setting was fixed before the first run, so the holdout is first scored in week 3); a result table always says which split it is for, and shows n per split. The split is assigned by `assign_splits` in `build_squad_set.py`: within each source × type group, a seeded shuffle (seed 42) of the sorted ids puts the first 30% (rounded, at least one) in the holdout, so it is reproducible and can't be hand-picked. The edge-case rows are grouped by their tag instead, so each question kind lands in both piles (with only 2–7 rows per kind, a plain shuffle put all three chronology rows in the holdout, leaving none to look at while tuning).
+- Results are also reported split by source (`squad_v2`, `hand-written`, `llm-written`; built: one table per group) and by tag (not built yet), so a difference between groups is visible. The `llm-written` rows are worked examples of hard cases, written after reading the passages, so they are never mixed into the comparison between SQuAD questions and my hand-written ones.
 
 ## 3. The ranked list
 
 - The grader uses the **order of the list only**. Rank 1 is the first chunk. Any scores the search attaches are ignored.
-- Every list is cut to its **first 10 chunks** before grading. A shorter list is allowed. Nothing past rank 10 is ever used, including by the text budget.
-- When a search method gives two chunks the same score, the method itself must put them in a fixed order (for example by file name, then start position), so the same run always gives the same list.
+- Each search returns a ranked list of up to **50 chunks**; anything past rank 50 is ignored. A shorter list is allowed.
+- "Found in the top k" and MRR use only the **first 10** chunks.
+- The text budget reads further down the list, up to rank 50, until the budget is used. Why: with small chunks, 10 chunks hold too little text to fill the budget (fifty 50-token chunks fill 2,000 tokens; ten of them hold only 500), and small-chunk methods would be unfairly limited — the very unfairness the budget is meant to remove. (Changed 2026-10-13 after Marina's review: "What if the chunks are really small?")
+- When a search method gives two chunks the same score, the method itself must put them in a fixed order, so the same run always gives the same list. Built: ties go to the lower chunk id, which is file-name order, then start position.
 
 ## 4. When is a gold span hit (coverage)
 
@@ -96,35 +103,40 @@ Example: gold at 147–165 (18 characters).
 - Chunk 156–2156 covers 156–165 = 9 characters; 2 × 9 = 18 ≥ 18 → hit (exactly half).
 - Chunk 160–2160 covers 160–165 = 5 characters; 2 × 5 = 10 < 18 → not a hit.
 
-Why half and not "any overlap": a chunk that only touches the edge of the answer (like the last letters of a word) doesn't really give the LLM the answer. Why not all of it: a chunk that misses the last word of a long answer usually still gives the LLM enough. Half is a middle line. To show whether this choice changes the results, I also report "touched the answer at all" (at least one character covered) as a separate column.
+Why half and not "any overlap": a chunk that only touches the edge of the answer (like the last letters of a word) doesn't really give the LLM the answer. Why not all of it: a chunk that misses the last word of a long answer usually still gives the LLM enough. Half is a middle line. To show whether this choice changes the results, two more columns are defined: "fully covered" (every character covered; built, reported for the top 10) and "touched the answer at all" (at least one character covered; not built yet, needed when chunk sizes differ from Oct 27).
+
+**Known weakness of the half rule (Kanwal's example).** Characters are counted, not meaning, so half of an answer can miss the words that matter. For "Is Normandy a country or city?" the answer is "a region in France" (18 characters); a chunk holding only "in France" covers 9 of 18, so it counts as a hit, yet the word that answers the question, "region", is in the half it doesn't hold. Every character rule has a failure like this: 100% coverage fails a chunk that misses only the last word of a long answer; "contains the answer text anywhere" counts any chunk with the word "Normandy", even an unrelated sentence. Only the answer judge (step 2) checks meaning. The half rule stays the main rule because it treats every search method the same way, so comparisons stay fair; the "fully covered" column shows how often a hit is only partial. If the half-covered and fully-covered numbers are close, the weakness rarely matters on that corpus; if they are far apart, many hits are partial and are worth looking at. When chunk sizes are compared (from Oct 27), smaller chunks split answers more often, so the half rule misjudges them more often: read "hit" together with "touched", and confirm with the answer judge. (With one chunk size for every method, as in the Oct 20 MVP, the effect is the same for all of them.) On SQuAD the two columns are expected to be nearly identical (Marina's review, comment 14): the answers are tiny (median 14 characters), so a chunk boundary almost never falls inside one, and a chunk either holds the whole answer or none of it. They separate on long answers: if a 480-character answer is cut at character 150 and only the first chunk is returned, "touched" says found and "half covered" says missed, and the LLM would get a third of the answer. The gap between the two columns is therefore a measure of how often chunk boundaries cut through answers, useful when comparing chunk sizes on corpora with paragraph-length answers (FastAPI, week 3).
 
 ## 5. When is a question found (gold_mode)
 
 A row can have more than one gold span. The row's `gold_mode` says what that means:
 
 - `"any"` (the default when not written): the answer is in more than one place, and any one is enough. The question is **found** when at least one of its spans is hit.
-- `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. For these rows I also report the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only — because "found 2 of 3" is different from "found 0 of 3".
+- `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. For these rows the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only, is planned — because "found 2 of 3" is different from "found 0 of 3". *Not built yet* (3 `"all"` rows in dev today).
 
-Today four rows use `"any"` (hw-006, hw-007, ec-009, ec-018) and six use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013, ec-015). More `"all"` rows are expected with multi-hop questions (HotpotQA, around week 4).
+Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, hw-006, hw-007, hw-011, hw-018, hw-019, ec-003, ec-009, ec-016, ec-018) and five use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013). Known limit: a row can't say "for each needed passage, any one of its copies" (any inside all); for those rows only one copy per needed passage is marked, and the others are listed in the note. More `"all"` rows may come with the FastAPI questions (week 3), where some answers need two sections of the docs.
 
 ## 6. The numbers I measure
 
 1. **Found in the top k**, for k = 1, 3, 5 and 10. A question counts as found at k if it is found (section 5) using only the chunks ranked 1 to k. Reported as four columns: the share of the n questions found at each k.
 
-2. **Found within a fixed amount of text** (the text budget). Go down the list from rank 1, adding up each chunk's length in tokens, until the budget is used up (default 2,000 tokens) or the 10 chunks run out. A question counts as found if it is found using only the text inside the budget.
+2. **Found within a fixed amount of text** (the text budget). Go down the list from rank 1, adding up each chunk's length in tokens, until the budget is used up (default 2,000 tokens) or the list (at most 50 chunks) runs out. A question counts as found if it is found using only the text inside the budget.
    - Each chunk's tokens are counted on its own text, `file_text[start:end]`, by itself. Nothing else counts toward the budget (no separators, no prompt).
    - If a chunk crosses the limit, only its first whole tokens that still fit are kept, and the chunk is cut at the character where the last kept token ends. That position must come from the tokenizer's own character offsets (an exact prefix of the chunk's text), not from turning tokens back into text, because some tokenizers change spaces or split a character across tokens. The code checks that the kept text is an exact prefix of the chunk.
    - Text that is repeated (overlapping chunks) counts every time it is sent (edge case 9).
-   - Tokens are counted with one fixed tokenizer, chosen in week 2, named in the results, and the same for every method.
+   - Tokens are counted with the **generator's** tokenizer (the model that reads the chunks and writes the answer), because the budget means "how much the generator reads" and different models count the same text differently. If the generator's exact tokenizer isn't public, a named stand-in is used. One counter, named in the results, the same for every method. (This is a different counter from the embedding model's, which is used only to check that a chunk fits that model.)
+   - The budget is a property of the reader, not of the corpus: a bigger corpus makes the search's job harder, which shows in the score, while the budget stays fixed. 2,000 tokens is a common default (the top 2–5 chunks of 500–1,000 tokens that real systems send), far larger than any answer here; it lives in the config per question type, and runs at a smaller and a larger budget show whether the ranking of methods depends on it.
 
    Why: five big chunks hold much more text than five small ones, so "top 5" is not a fair comparison between chunk sizes. The budget gives every method the same amount of reading. I report the default budget and also check one smaller and one larger budget, to see whether the ranking of methods changes.
 
 3. **How high the first right chunk is (MRR).** For each question: the smallest k (from 1 to 10) at which the question is found. Score = 1 / that k: rank 1 → 1, rank 2 → 0.5, rank 3 → 0.33, and so on. Not found within 10 → 0. Then average over the n questions. For an `"all"` row this is the rank at which the last needed span gets hit.
 
 Also reported, but not used to rank methods:
-- **Touched the answer at all**: same as found at k and at the budget, same gold_mode logic, but a span counts when at least one of its characters is covered.
-- **Right file found**: at k = 1, 3, 5, 10. For an `"any"` row, at least one chunk comes from any gold file. For an `"all"` row, every gold file appears. This is the "document-level" score many published benchmarks use.
-- **Cost and speed** per method, measured over every question searched (all rows, including unanswerable ones, since they are searched too): money per question, and search time as the median and the 99th percentile (computed with `numpy.percentile`, default linear method). With under 100 questions the 99th percentile is close to the single slowest search, and I say so.
+- **Fully covered**: same as found at k and at the budget, same gold_mode logic, but a span counts only when every one of its characters is covered. *Built for the top 10 only.*
+- **Touched the answer at all**: same as found at k and at the budget, same gold_mode logic, but a span counts when at least one of its characters is covered. *Not built yet.*
+- **Right file found**: at k = 1, 3, 5, 10. For an `"any"` row, at least one chunk comes from any gold file. For an `"all"` row, every gold file appears. This is the "document-level" score many published benchmarks use. *Not built yet.*
+- **Cost and speed** per method, measured over every question searched (all rows, including unanswerable ones, since they are searched too): money per question, and search time as the median and the 99th percentile (computed with `numpy.percentile`, default linear method). With under 100 questions the 99th percentile is close to the single slowest search, and I say so. *Not built yet (Oct 27 in Marina's timeline).*
+- **Baseline and ruler check.** Every method is compared with **BM25** (plain keyword search), the simplest method that reads the question (built: BM25 is a row in every table; a separate "difference from BM25" column is not built yet). A **random-order** run (all chunks in a random order, seeded per question, ignoring the question; the top 10 are graded) is also graded, only as a check that the hit rule isn't too loose: it should score around 2% at 500-token chunks; if it scores high, the rule is too generous. Random is not a baseline, because everything beats it.
 
 ## 7. Edge cases
 
@@ -141,7 +153,7 @@ Also reported, but not used to rank methods:
 
 5. **A chunk is bigger than the text budget.** Only the part inside the budget counts (section 6). If the answer sits past the limit, it is not a hit: the LLM would never read that part. Chunk sizes tested are kept under the budget so this stays rare.
 
-6. **No answer in the documents.** Not scored for search (section 2); reported separately and graded in week 6.
+6. **No answer in the documents.** Not scored for search (section 2); counted separately and graded at the answer step (Nov 3–10).
 
 7. **The answer word appears many times in the file.** Grading is by position, not by matching words, so a chunk that contains the same word in a different sentence is not a hit.
    Example: "Normandy" appears 23 times in Normans.txt. For sq-001 "To where did Ethelred flee?" (answer "Normandy"), only a chunk covering that particular sentence's "Normandy" counts.
@@ -159,17 +171,17 @@ Also reported, but not used to rank methods:
 10. **Damaged text.** Some files lost text when the dataset was made, for example maths formulas that didn't survive as plain text. Don't write questions whose answer sits in damaged text. If one turns up, label it unanswerable — an exception to group C in section 8, since the answer was there once but isn't readable now — and record why in the row's `note` field and in DECISIONS.md.
     Example: Prime_number.txt reads "testing whether n is a multiple of any integer between 2 and ." — the formula after "and" was dropped.
 
-The next five are kinds of questions, not kinds of search results. They matter most for the answer step (week 6), but the labeling decides whether the search step is graded fairly, so the rules are written now. Each has real examples in `questions_edgecases.jsonl` (ids `ec-...`).
+The next five are kinds of questions, not kinds of search results. They matter most for the answer step (Nov 3–10), but the labeling decides whether the search step is graded fairly, so the rules are written now. Each has real examples in `questions_edgecases.jsonl` (ids `ec-...`).
 
-**What tags are for.** A row can carry a `tags` list naming its kind (for example `["exclusion"]`). Tags don't change how a question is graded — the grader works exactly the same with or without them. They exist so results can be split by kind. One overall score hides where a method fails: "vector search: 70% found" could mean it handles plain lookups well and fails every exclusion question. Split by tag, that shows up, and it tells me which kind of question a method or a fix should target. In week 6, tags also tell the answer grader what a good reply looks like (for example: for `false-premise`, a good reply corrects the question). Tags are optional: a plain lookup has none.
+**What tags are for.** A row can carry a `tags` list naming its kind (for example `["exclusion"]`). Tags don't change how a question is graded — the grader works exactly the same with or without them. They exist so results can be split by kind. One overall score hides where a method fails: "vector search: 70% found" could mean it handles plain lookups well and fails every exclusion question. Split by tag, that shows up, and it tells me which kind of question a method or a fix should target. At the answer step, tags also tell the answer grader what a good reply looks like (for example: for `false-premise`, a good reply corrects the question). Tags are optional: a plain lookup has none.
 
 11. **Partly answerable** (tag `partly-answerable`). The files answer one part of the question and not the other. Mark the part that is answered as gold, and write in the `note` what is missing. For search grading it works like any `lookup` row. The ideal written answer gives the supported part and says clearly what the documents don't cover — it doesn't fill the gap from the LLM's own memory.
-    Example: ec-001 "Who designed the Scottish Parliament building and how much did it cost to build?" — the designer (Enric Miralles) is in the file; the cost is in no file. Also hw-001 (Japan is covered; India and "positive or negative" are not).
+    Example: ec-001 "Who designed the Scottish Parliament building and how much did it cost to build?" — the designer (Enric Miralles) is in the file; the cost is in no file. Also hw-001 (Japan is covered; other Asian countries and "positive or negative" are not).
 
 12. **False premise** (tag `false-premise`). The question assumes something the files contradict. There is no right text to find for what was asked, so it is labeled `unanswerable` (`gold: []`). The contradicting passage goes in the `note`, for the answer step. The ideal written answer corrects the premise.
     Example: ec-004 "When does the Rhine flow into the Mediterranean sea?" — Rhine.txt says it "empties into the North Sea". Also sq-028, where SQuAD asks about the second largest oil "producer" and the file only says "exporter".
 
-13. **Conflicting facts** (tag `conflicting`). The files say two different things about the same fact. Mark every version with `gold_mode: "all"`: an answer built on only one version would be one-sided, so finding only one isn't enough. The ideal written answer reports both and, if the files explain the difference, says which one holds.
+13. **Conflicting facts** (tag `conflicting`). The files say two different things about the same fact. Mark every version with `gold_mode: "all"`: an answer built on only one version would be one-sided, so finding only one isn't enough. The ideal written answer reports both and, if the files explain the difference, says which one holds — and the row's `expected_answer` says exactly that, so the judge rewards it.
     Example: ec-007 "How many metro areas does Southern California have?" — the file says seven in one place and eight in another. ec-008 (the Rhine's length): about 1,230 km, a 1,320 km typo that spread, and 1,232 km confirmed.
 
 14. **Exclusion** (tag `exclusion`). The question rules something out — a year, a country, a person, a place: "in the war, but not World War I", "apart from Japan", "other than the General Assembly Hall". The passage about the excluded thing shares most of the question's words, so the search is likely to bring it back first. Whether that passage is a trap or the answer depends on what the question does with the excluded thing. Three outcomes:
@@ -199,6 +211,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
    - **D — opinion, or nothing to do with the files.** It asks for a judgment, or it is about something the files never mention, so no document could answer it → left out of this test set. Example: "Are the Normans more aggressive than the Vikings?"
 
 3. **Mark the shortest text that fully answers the question.** Nothing extra: no leading or trailing spaces or punctuation (no final full stop). The one exception is a closing bracket or quote mark whose opening one is inside the marked text, like "1,232 kilometres (766 miles)". Use the smallest phrase that still answers on its own; use a full sentence only when the phrase alone wouldn't. Why: if I mark six sentences but the answer is in two, a chunk holding just those two can fall under half and be wrongly counted as a miss.
+   **List answers: one span per item.** When the answer is a list of separate facts (several reasons, roles, places), mark each item as its own span instead of one long span, and set the mode by what the question needs: `any` if one item already answers it, `all` if a complete answer needs every item. Then a chunk holding one item covers that whole span instead of a small fraction of a long one, and for `all` rows the planned fraction column (section 5, not built yet) shows the share of items found (1 of 4 = 0.25), which is "incomplete but not wrong". Example: hw-016 "Why do Australian families prefer private schools?" is stored today as one 481-character span; split, it would be four spans (prestige and the "old school tie"; better facilities; higher-paid teachers; the belief in a better education). Every span counts equally — weighting items by importance ("graded relevance", as in nDCG) was considered and not used: it adds subjective labeling and wouldn't change conclusions at this size; the judge's "partial" grade covers incomplete answers. Applies to new questions from Oct 27; the existing rows stay as they are (labeling closed 2026-10-13).
 
 4. **Mark every copy** if the answer appears more than once (edge case 8).
 
@@ -207,10 +220,18 @@ The next five are kinds of questions, not kinds of search results. They matter m
    - `question` — exactly as asked, character for character (some SQuAD questions end with a space; that's kept). For a split question (group B), the reworded version; obvious spelling mistakes in hand-written questions may be corrected.
    - `type` — `lookup` or `unanswerable` this week.
    - `source` — `squad_v2`, `hand-written` or `llm-written`.
+   - `split` — `dev` or `holdout` (section 2); assigned by the seeded rule, never by hand.
    - `tags` — optional list, for the question kinds in edge cases 11–15.
    - `gold` — list of `{doc, start, end}`; empty for unanswerable. When a row has more than one span, each span also stores its own `text` (exactly `file_text[start:end]`), because different copies are worded differently.
    - `gold_mode` — written only when the row has more than one span.
-   - `reference_answer` — the text of the first span, exactly as it appears in the file; `"NOT IN CORPUS"` for unanswerable.
+   - `reference_answer` — the **evidence**: the text of the first span, exactly as it appears in the file; `"NOT IN CORPUS"` for unanswerable. Used to check the positions, not to grade written answers.
+   - `expected_answer` — **what a correct written answer says**, in plain words. This is what the answer judge compares against (Nov 10). Often it isn't the same as the evidence text: for "Is Normandy a country or city?" the evidence is "a region in France", the expected answer is "Neither. Normandy is a region in France." Rules by kind:
+     - plain lookup: the answer (for SQuAD rows, SQuAD's own answer);
+     - unanswerable: "The documents don't say." — or more specific when it helps, for example naming the trap passage the documents do contain;
+     - partly answerable: the answered part, then what the documents don't cover;
+     - false premise: correct the premise ("It doesn't. The documents say the Rhine empties into the North Sea.");
+     - conflicting facts: state every version ("The documents disagree: one passage says seven, another says eight."), so the judge rewards an answer that reports the conflict and penalises one that picks a side;
+     - exclusion with a claim about the excluded thing: yes/no plus the fact ("No. Rollo's men included Anglo-Danes from the English Danelaw.").
    - `note` — optional, plain text: why a label was changed or is unusual.
 
 6. **Check every row with a script** (`evaluation/check_questions.py` does all of the following, plus the loading checks in section 1). Read each file with `open(path, encoding="utf-8", newline="")` (no line-ending translation) and confirm it contains no `\r` character. Then confirm `text[start:end]` equals the span's `text` if it has one, otherwise the `reference_answer`. They must match exactly.
@@ -224,12 +245,35 @@ Known limit: SQuAD marks one place per answer, and I have not searched the 40 an
 Example rows:
 
 ```json
-{"id": "hw-013", "question": "Is Normandy a country or city?", "type": "lookup", "source": "hand-written", "gold": [{"doc": "Normans.txt", "start": 147, "end": 165}], "reference_answer": "a region in France"}
-{"id": "hw-012", "question": "Did the restaurant Normans diner come from Normans or Normandy?", "type": "unanswerable", "source": "hand-written", "gold": [], "reference_answer": "NOT IN CORPUS"}
+{"id": "hw-013", "question": "Is Normandy a country or city?", "type": "lookup", "source": "hand-written", "gold": [{"doc": "Normans.txt", "start": 147, "end": 165}], "reference_answer": "a region in France", "expected_answer": "Neither. Normandy is a region in France."}
+{"id": "hw-012", "question": "Did the restaurant Normans diner come from Normans or Normandy?", "type": "unanswerable", "source": "hand-written", "gold": [], "reference_answer": "NOT IN CORPUS", "expected_answer": "The documents don't mention a Normans diner."}
 ```
 
-## 9. Still open
+## 9. Built and not built yet (keep this list exact)
 
-- **Tokenizer** for the text budget — chosen in week 2, before the first results.
-- **MRR for `"all"` rows** — defined above as the rank at which the last needed span gets hit. Re-check this when the first real multi-hop dataset arrives (HotpotQA, week 4).
-- **Answer grading** (step 2) — week 6. Marina: "judge rubric comes later". Draft: faithful yes/no (does the answer only say what the chunks say), and correct / partial / wrong against the reference answer.
+As of 2026-10-18 (week 2). Every code change updates this list in the same commit.
+
+**Built and tested** (`evaluation/grader.py`, `chunker.py`, `search.py`, `run.py`; tests in `tests/`):
+- covered characters, the half rule, fully covered (section 4)
+- found with `any` / `all`, capitals in `gold_mode` ignored (section 5)
+- found in the top 1, 3, 5, 10 and MRR from the first 10 (section 6); fully covered in the top 10
+- unanswerable rows skipped for search and counted (one total per run); the run stops if one reaches the search scores
+- the run command: dev split by default, one table per source group with n, random / BM25 / bge-small on the same chunks, results saved to `results/`
+- the chunker: 500 tokens counted with bge-small's tokenizer, 10% overlap, exact positions checked, 512-token fit check; ties broken by chunk id
+- an invalid chunk or an empty answer key stops the run (sections 1 and 4)
+
+**Not built yet** (defined above; most needed once chunk sizes differ, Oct 27):
+- text budget column (section 6), and its tokenizer
+- "touched the answer at all" column; fully covered at k other than 10 and at the budget
+- fraction of spans hit for `all` rows (section 5)
+- "right file found"; cost and speed; a "difference from BM25" column (section 6)
+- results split by tag; unanswerable counts per group (section 2)
+- time limit and failure count per method (section 2)
+- the run command repeating the loading checks of section 1 (today `check_questions.py` does them)
+
+## 10. Still open
+
+- **Text budget column** — defined in section 6, not built in the Oct 20 MVP. It matters once chunk sizes differ (Oct 27): until then every method uses 500-token chunks, so found-in-top-k and MRR are fair comparisons on their own.
+- **Tokenizer** for the text budget — the generator's (or a named stand-in); fixed when the generator model is chosen, before the budget column is built.
+- **MRR for `"all"` rows** — defined above as 1 / the rank at which the last needed span gets hit ("how far down must the reader go before it has every piece"). Alternatives considered: the sum of each piece's 1/rank rewards needing more pieces and can exceed 1; the product makes every multi-piece question score low whatever the method; the average of each piece's 1/rank is a reasonable partial-credit option. Re-check if multi-passage questions become a real share of a corpus (HotpotQA was dropped in Marina's revised timeline; the FastAPI questions are the next chance). Changing it means editing one function and re-running the one command — results are always regenerated, never edited by hand.
+- **Answer grading** (step 2) — Nov 3 (answers generated, ~60 hand-labeled) and Nov 10 (LLM judge). Marina: "judge rubric comes later". Draft: faithful yes/no (does the answer only say what the chunks say), and correct / partial / wrong against `expected_answer`. The judge is trusted only after it is checked against my own hand labels, and plain agreement is not enough: if 90% of answers are faithful, a judge that calls everything faithful agrees with me 90% of the time and catches none of the bad ones. So alongside the agreement rate I report **recall on unfaithful** (of the answers I marked unfaithful, how many did the judge also flag?) and **Cohen's kappa** (agreement after removing what luck alone would give). The 80% bar applies to agreement; a low recall on unfaithful fails the judge even if agreement is high. (Marina's review, comment 4.) The ~60 answers I hand-label are chosen so that the rows most likely to produce unfaithful answers (unanswerable, partly answerable, false premise, exclusion traps) are over-represented; otherwise almost every answer is faithful and there is nothing to measure recall on.
