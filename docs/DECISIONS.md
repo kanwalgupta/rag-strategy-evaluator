@@ -66,7 +66,7 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 
 - **Week 2 done and merged** (PR #2, approved). `python -m evaluation.run` chunks the 32 files (457 chunks of up to 500 bge tokens, 10% overlap, cut only between words), runs random / BM25 / bge-small on the 46 answerable dev questions and prints one table per group.
 - **Dev results (MRR):** SQuAD (n = 28) BM25 0.88, bge-small 0.65 — BM25 better on 12 questions, bge on 3 (paired sign test p ≈ 0.035). Hand-written (n = 8) bge 0.79, BM25 0.45 — bge better on 5, BM25 on 1 (p ≈ 0.22, not shown). Edge-case (n = 10) bge 0.73, BM25 0.63 (p ≈ 0.69). Groups differ in question kind and number of answer places, so methods are compared within a group. Random 0.00–0.01.
-- **Next (Oct 27):** confirm the chunking variants and the list of question kinds, then write the FastAPI questions.
+- **Next (Oct 27):** confirm the chunking variants, then write the FastAPI questions (kinds agreed 2026-10-21).
 
 ## 3. Marina's answers
 
@@ -76,7 +76,8 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 
 ## 4. Open items
 
-- Which chunking variants run on Oct 27 (sizes, overlap, structure); the final list of question kinds.
+- Which chunking variants run on Oct 27 (sizes, overlap, structure).
+- Whether to run the automatic rare-word check on SQuAD (does BM25 win mainly where a question hinges on a rare word?).
 - Second labeler for pack 01: volunteer not found yet. Kanwal's own blind pack 02: not done yet. Its intro says "questions whose marked answers I have never looked at", but three of its ten (sq-006, sq-007, sq-024) had their labels changed in reviews Kanwal saw: reword the intro or swap those three (Kanwal to decide; found by the 2026-10-21 review).
 - Update the Google scoping doc from section 1 (Kanwal; suggested wording kept locally).
 - **From the scoping doc, not in Marina's timeline — keep, defer or drop (decide in week 3):** the tool generating its own test set with an LLM (and rewordings of questions), and measuring the leakage gap between those and hand-written questions; a fast mode (metrics only) and a full mode (with the judge); the latency and cost targets (fast mode under 5 minutes, full mode under 30 minutes and $15 per corpus, search under 300 ms); exporting the winning configuration as a file.
@@ -118,7 +119,8 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 - 2026-10-11 — Several answer places: `gold_mode` "any" (one is enough, the default) or "all" (every piece needed). Known limit: no "any inside all" (GRADING_RULES §5).
 - 2026-10-15 — Label agreement (Marina's comment 12): pack 01 for a second person; pack 02 for Kanwal's own blind labeling of 10 SQuAD questions (Kanwal: "why not I do it myself"). Fallback: a model from another company, reported as such. Both packs public (recorded 2026-10-18).
 - 2026-10-18 — List answers get one span per item, every span counting equally (Kanwal, from hw-016). For new questions from Oct 27.
-- 2026-10-18 — Every FastAPI question gets a kind label (Kanwal). Candidates: rare word or name; single fact; why / how; reworded; answer in several places. Final list before writing them. The 87 SQuAD rows were left untagged (Claude's recommendation: too few per kind to mean anything; restored 2026-10-21 after the restructure dropped it; Kanwal to confirm or change).
+- 2026-10-18 — Every FastAPI question gets a kind label (Kanwal), so results can be split by kind.
+- 2026-10-21 — The kinds (Kanwal agreed): fact; exact term (a name, function, parameter or error); how-to; why; yes/no; list; comparison; chained (one fact leads to another, HotpotQA's "bridge"; gold_mode "all"). One kind per question, by what it asks. Wording ("rare word", "reworded") is not a kind: word_overlap.py and a rarity check measure it automatically. The existing tags still apply on top; chronology (facts linked by time order) stays a tag, rare in documentation. The 87 SQuAD rows are not tagged: nearly all would be "fact", so the split would say nothing (Claude's recommendation; Kanwal to confirm).
 
 ### Metrics and the hit rule
 - 2026-10-07 — Answers are stored as file + character span, so one test set works for every chunking (Marina's suggestion).
