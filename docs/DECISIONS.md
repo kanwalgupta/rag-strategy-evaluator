@@ -24,9 +24,9 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 | Random order (ruler check only) | Oct 20 | built |
 | BM25 keyword search (the baseline to beat) | Oct 20 | built |
 | bge-small search by meaning, local | Oct 20 | built |
-| Chunk sizes: 200 and 500 tokens with bge-small; 800 only with a model that reads at least 800 tokens (the API model) | Oct 27 | candidate, to confirm |
-| Overlap 0 / 10 / 20% | Oct 27 | candidate, to confirm |
-| Chunking by structure: by heading (FastAPI), by paragraph (SQuAD, proposed by Claude) | Oct 27 | candidate, to confirm |
+| Chunk sizes: 200 and 500 tokens with bge-small; 800 only with a model that reads at least 800 tokens (the API model) | Oct 27 | planned (200 and 500) |
+| Overlap 0 / 10 / 20% | Oct 27 | only if time allows |
+| Chunking by structure: by heading (FastAPI), by paragraph (SQuAD) | Oct 27 | planned |
 | Hybrid BM25 + meaning (reciprocal rank fusion), optional reranker | Oct 27 | planned |
 | A second, API embedding model (candidate: text-embedding-3-small) | Oct 27, may slip to Nov 3 | planned |
 | Agentic multi-step retrieval (at most 3 searches per question, a cost cap per run) | Nov 3 | planned |
@@ -66,7 +66,7 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 
 - **Week 2 done and merged** (PR #2, approved). `python -m evaluation.run` chunks the 32 files (457 chunks of up to 500 bge tokens, 10% overlap, cut only between words), runs random / BM25 / bge-small on the 46 answerable dev questions and prints one table per group.
 - **Dev results (MRR):** SQuAD (n = 28) BM25 0.88, bge-small 0.65 — BM25 better on 12 questions, bge on 3 (paired sign test p ≈ 0.035). Hand-written (n = 8) bge 0.79, BM25 0.45 — bge better on 5, BM25 on 1 (p ≈ 0.22, not shown). Edge-case (n = 10) bge 0.73, BM25 0.63 (p ≈ 0.69). Groups differ in question kind and number of answer places, so methods are compared within a group. Random 0.00–0.01.
-- **Next (Oct 27):** confirm the chunking variants, then write the FastAPI questions (kinds agreed 2026-10-21).
+- **Next (Oct 27):** prepare the FastAPI docs and summaries (Claude); Kanwal writes the questions (kinds agreed 2026-10-21); build the agreed chunking variants and hybrid search; run both corpora; score the holdout once.
 
 ## 3. Marina's answers
 
@@ -76,9 +76,7 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 
 ## 4. Open items
 
-- Which chunking variants run on Oct 27 (sizes, overlap, structure).
-- Whether to run the automatic rare-word check on SQuAD (does BM25 win mainly where a question hinges on a rare word?).
-- Second labeler for pack 01: volunteer not found yet. Kanwal's own blind pack 02: not done yet. Its intro says "questions whose marked answers I have never looked at", but three of its ten (sq-006, sq-007, sq-024) had their labels changed in reviews Kanwal saw: reword the intro or swap those three (Kanwal to decide; found by the 2026-10-21 review).
+- Second labeler for pack 01: volunteer not found yet. Kanwal's own blind pack 02: postponed (Kanwal, 2026-10-21). Before doing it: its intro says "questions whose marked answers I have never looked at", but three of its ten (sq-006, sq-007, sq-024) had their labels changed in reviews Kanwal saw: reword the intro or swap those three (Kanwal to decide; found by the 2026-10-21 review).
 - Update the Google scoping doc from section 1 (Kanwal; suggested wording kept locally).
 - **From the scoping doc, not in Marina's timeline — keep, defer or drop (decide in week 3):** the tool generating its own test set with an LLM (and rewordings of questions), and measuring the leakage gap between those and hand-written questions; a fast mode (metrics only) and a full mode (with the judge); the latency and cost targets (fast mode under 5 minutes, full mode under 30 minutes and $15 per corpus, search under 300 ms); exporting the winning configuration as a file.
 - **Needed from Nov 3, from the scoping doc:** prompts stored as versioned files in `prompts/`, with the versions recorded in each results file.
@@ -120,7 +118,7 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 - 2026-10-15 — Label agreement (Marina's comment 12): pack 01 for a second person; pack 02 for Kanwal's own blind labeling of 10 SQuAD questions (Kanwal: "why not I do it myself"). Fallback: a model from another company, reported as such. Both packs public (recorded 2026-10-18).
 - 2026-10-18 — List answers get one span per item, every span counting equally (Kanwal, from hw-016). For new questions from Oct 27.
 - 2026-10-18 — Every FastAPI question gets a kind label (Kanwal), so results can be split by kind.
-- 2026-10-21 — The kinds (Kanwal agreed): fact; exact term (a name, function, parameter or error); how-to; why; yes/no; list; comparison; chained (one fact leads to another, HotpotQA's "bridge"; gold_mode "all"). One kind per question, by what it asks. Wording ("rare word", "reworded") is not a kind: word_overlap.py and a rarity check measure it automatically. The existing tags still apply on top; chronology (facts linked by time order) stays a tag, rare in documentation. The 87 SQuAD rows are not tagged: nearly all would be "fact", so the split would say nothing (Claude's recommendation; Kanwal to confirm).
+- 2026-10-21 — The kinds (Kanwal agreed): fact; exact term (a name, function, parameter or error); how-to; why; yes/no; list; comparison; chained (one fact leads to another, HotpotQA's "bridge"; gold_mode "all"). One kind per question, by what it asks. Wording ("rare word", "reworded") is not a kind: word_overlap.py and a rarity check measure it automatically. The existing tags still apply on top; chronology (facts linked by time order) stays a tag, rare in documentation. The 87 SQuAD rows are not tagged: nearly all would be "fact", so the split would say nothing (Claude recommended, Kanwal agreed).
 
 ### Metrics and the hit rule
 - 2026-10-07 — Answers are stored as file + character span, so one test set works for every chunking (Marina's suggestion).
@@ -152,7 +150,8 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 - 2026-10-18 — Overlap = 10% of chunk size, not a fixed 50 tokens, so it scales with size (Kanwal).
 - 2026-10-18 — Search settings: BM25 = rank-bm25 defaults, lowercase words, no stemming; bge with the model card's query instruction, cosine similarity, vectors cached; random seeded per question; lists of 50; ties broken by chunk order. A BM25 score is checked against the textbook formula in a test.
 - 2026-10-21 — The chunker cuts only between words (Marina's PR #2 comment; Kanwal chose to keep it after seeing the results move). Tidiness, not correctness: the overlap already kept every cut word whole in the next chunk (0 of 114 answers split before and after); it removes junk fragments BM25 reads as words (31 chunks started and 20 ended inside a word, e.g. "tal|us") and makes "no overlap" safe to test. Each shifted cut moves the later ones, so 10 of 138 question results changed, mostly by one rank; MRR from the first run moved: SQuAD bge 0.61 → 0.65, edge-case BM25 0.68 → 0.63, edge-case bge 0.80 → 0.73 (BM25 SQuAD 0.89 → 0.88, hand-written unchanged). Biggest change, ec-009: both searches still rank the same part of Rhine.txt first, but that chunk moved 41 letters earlier, so it holds 88 of the 190-letter Arnhem answer (46%) instead of 129 (68%) and the half rule calls it a miss; the next chunk holds all three answers. Lesson: an answer on a chunk boundary can flip between found and missed, and with 8–10 questions one flip moves MRR by 0.05–0.1, so such differences are not evidence; read "touched" alongside from Oct 27.
-- 2026-10-21 — Chunking variants for Oct 27, from the scoping doc (200 and 800 tokens, recursive-by-headings): 800 is left out with bge-small (reads 512) and only runs with the API model; by-paragraph for SQuAD proposed. Which ones run is still to confirm.
+- 2026-10-21 — Chunking variants for Oct 27 (Kanwal agreed): 200 and 500 tokens; by heading on FastAPI (recursive-by-headings: sections, split at paragraphs if too long) and by paragraph on SQuAD (it has no headings; 1,236 paragraphs, median 145 tokens, 9 too long for bge). Caveat: SQuAD's questions were written per paragraph, which favours by-paragraph chunking there. 800 tokens only with the API model (bge reads 512). Overlap variants (0/20%) only if time allows.
+- 2026-10-21 — Rare-word check (Kanwal agreed): measure automatically whether BM25's wins on SQuAD come from questions that hinge on a rare word (e.g. "oncorhynchus", "Corliss"), instead of hand-tagging the 87 rows. Result (`python -m evaluation.rare_word_check`, rare = the question's rarest word is in at most 2 of 457 chunks): SQuAD dev, 15 rare-word questions: BM25 better 7, bge 0, ties 8; 13 others: BM25 5, bge 3, ties 5. So rare words explain much of BM25's lead, not all of it. Directional (small n); "rare" is relative to this corpus (it includes everyday words like "carefully").
 - 2026-10-21 — Generator (Kanwal): every model is a config setting; build gpt-4o-mini first, since the corpora are public; add a local option only if time allows. The judge must come from a different company than the generator, and each results table names its generator.
 
 ### Hard question kinds (tags)
