@@ -118,7 +118,7 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 - 2026-10-11 — Several answer places: `gold_mode` "any" (one is enough, the default) or "all" (every piece needed). Known limit: no "any inside all" (GRADING_RULES §5).
 - 2026-10-15 — Label agreement (Marina's comment 12): pack 01 for a second person; pack 02 for Kanwal's own blind labeling of 10 SQuAD questions (Kanwal: "why not I do it myself"). Fallback: a model from another company, reported as such. Both packs public (recorded 2026-10-18).
 - 2026-10-18 — List answers get one span per item, every span counting equally (Kanwal, from hw-016). For new questions from Oct 27.
-- 2026-10-18 — Every FastAPI question gets a kind label (Kanwal). Candidates: rare word or name; single fact; why / how; reworded; answer in several places. Final list before writing them.
+- 2026-10-18 — Every FastAPI question gets a kind label (Kanwal). Candidates: rare word or name; single fact; why / how; reworded; answer in several places. Final list before writing them. The 87 SQuAD rows were left untagged (Claude's recommendation: too few per kind to mean anything; restored 2026-10-21 after the restructure dropped it; Kanwal to confirm or change).
 
 ### Metrics and the hit rule
 - 2026-10-07 — Answers are stored as file + character span, so one test set works for every chunking (Marina's suggestion).
