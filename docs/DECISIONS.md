@@ -4,19 +4,25 @@ This file is the source of truth for the project plan and for every decision, wi
 
 ## 1. The plan
 
-**Problem.** Engineers building RAG pick chunk size, embedding model and search method by gut or tutorial defaults. The right choice differs per document set, so it has to be measured.
+**Problem.** Engineers building RAG pick chunk size, embedding model and search method by gut or tutorial defaults. The right choice differs per document set and per kind of question, so it has to be measured.
 
-**The tool.** Input: a folder of documents and a test set of questions whose answer locations are known (file + character span). It runs several retrieval strategies, scores each with deterministic metrics, and outputs a ranked table and the winning configuration. It compares and recommends; it does not build the whole RAG. AutoRAG does something similar; this is a from-scratch harness and a comparison study.
+**The tool.** Input: a folder of documents and a test set of questions whose answer locations are known (file + character span). It runs several retrieval strategies, scores each with deterministic metrics, and outputs a ranked table, results split by kind of question and by where the answer sits, and the winning configuration. It compares and recommends; it does not build the whole RAG. AutoRAG does something similar; this is a from-scratch harness and a comparison study.
 
-**Success.** A ranking of strategies that can be defended: found in the top 1/3/5/10, MRR, and found within a fixed text budget, reproducible run to run, on two corpora. Results are reported as directional, not as statistically proven (Marina, PR #2).
+**Principle: build generically, measure what's present** (2026-10-24, Kanwal). The product is meant for any company's documents, so every component works on any document of a supported format, never on FastAPI-only rules. Only the measurements are limited: findings come from the corpora that have labeled questions. A content type or format the corpora lack is still supported where the format allows, and reported as "not measured".
 
-**Corpora.**
-| Corpus | Role | When |
-|---|---|---|
-| SQuAD v2 subset: 32 Wikipedia articles, 87 questions | proves the grader works; first numbers | weeks 1–2, built |
-| FastAPI docs + Kanwal's own questions | the real comparison | from Oct 27 |
+**Success.** A ranking of strategies that can be defended: found in the top 1/3/5/10, MRR, and found within a fixed text budget, reproducible run to run, on two corpora, split by question kind and by where the answer sits. Results are directional, not statistically proven (Marina, PR #2).
 
-Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and the clinical-guidelines corpus. CRAG and other extra datasets: parked (Marina, PR #1).
+**Architecture: the layers and what each one does.** A problem is fixed in the layer where it starts. Problems in the documents themselves (structure, cut code blocks, tables) are fixed once at ingest or chunking time; query-time steps (the agent) handle what depends on the question (wording, multi-step questions) and act as a safety net, not as the fix for document structure.
+| Layer | Generic design | Built | Next |
+|---|---|---|---|
+| 1. Ingest | a parser per file format turns a document into text plus typed elements (heading, paragraph, code, table, list, caption, ...) with character positions | plain text | Markdown (Oct 27, proposed); HTML and PDF as later parsers (see below) |
+| 2. Chunk | strategies work on elements, not on format marks | fixed size, cut between words | structure chunking (Oct 27, proposed must-have); parent-child, contextual notes |
+| 3. Search | interchangeable searchers, each returning one ranked list | random, BM25, bge-small | hybrid (Oct 27); API embedding model; agentic loop (Nov 3) |
+| 4. Grade | character-span answer keys; strategy-blind | top k, MRR, fully covered | text budget, touched (Oct 27); fraction for "all" rows; right file |
+| 5. Report | results split by any label (group, question kind, where the answer sits, trap tag); groups under about 5 questions marked "too few to compare" | split by group | split by any label (Oct 27, proposed) |
+| 6. Answer and judge | generator and judge are config settings; the judge comes from a different company | — | generator Nov 3; judge Nov 10 |
+
+**Formats.** Supported now: plain text. Oct 27: Markdown. PDF is the format most company documents arrive in, so it is the next parser after the cohort's core work; a PDF needs a layout parser (fonts, frames, positions) to recover code blocks and tables, and its answer keys are positions in the parser's extracted text. Planned as a stretch: the same FastAPI pages as Markdown and as PDF with the same questions, to measure what the PDF step costs (proposed, Kanwal to confirm). Word and HTML: future parsers.
 
 **Strategies.** Every strategy returns one ranked list for the original question, so the grader doesn't know which strategy produced it.
 | Strategy | When | Status |
@@ -24,35 +30,56 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 | Random order (ruler check only) | Oct 20 | built |
 | BM25 keyword search (the baseline to beat) | Oct 20 | built |
 | bge-small search by meaning, local | Oct 20 | built |
-| Chunk sizes: 200 and 500 tokens with bge-small; 800 only with a model that reads at least 800 tokens (the API model) | Oct 27 | planned (MVP: 200 and 500) |
-| Overlap 0 / 10 / 20% | Oct 27 | only if time allows |
-| Chunking by structure: by heading (FastAPI), by paragraph (SQuAD); never cut a code block, table or list | Oct 27 | if time (not in the MVP) |
-| Parent-child: search small pieces, return the whole unit or section | Nov 3 | planned |
+| Chunk sizes 200 and 500 tokens with bge-small (800 only with a model that reads at least 800 tokens) | Oct 27 | MVP |
+| Hybrid BM25 + meaning, the standard recipe (reciprocal rank fusion, equal say, 60) | Oct 27 | MVP |
+| Structure chunking on typed elements: never split an element; glue an intro paragraph to the code, table or list after it (and a short explaining paragraph after it); a heading starts a chunk; split an element only if it alone is too long | Oct 27 | proposed must-have |
+| A second, API embedding model (text-embedding-3-small; voyage-code-3, trained on code) | Nov 3 (Marina allowed the slip) | planned |
 | Contextual retrieval: an AI-written note placing each chunk in its document, used for search only | Nov 3 | planned |
-| Code kept in separate files, linked to its page (instead of inserted) | Nov 3 | candidate |
-| Hybrid BM25 + meaning, the standard recipe (reciprocal rank fusion, equal say, 60); optional reranker later | Oct 27 | planned (MVP) |
-| A second, API embedding model (candidates: text-embedding-3-small; voyage-code-3, trained on code) | Oct 27, may slip to Nov 3 | if time |
-| Agentic multi-step retrieval (at most 3 searches per question, a cost cap per run) | Nov 3 | planned |
-| Query decomposition | with the agentic strategy, if time | candidate |
+| Agentic retrieval: normal search, then an AI reads the returned text and may ask for up to 2 more searches or the neighbouring chunk, following written rules; it uses only the returned text, never outside knowledge | Nov 3 | planned |
+| Parent-child: search small pieces, return the whole section | by Nov 10 | planned |
+| Code kept in separate files, linked to its page | by Nov 10, if time | candidate |
+| Overlap 0 / 20%; query decomposition; splitting code names at underscores for BM25 (`status_code` vs "status code") | if time | candidates |
 | AutoRAG comparison | last week, if time | optional |
 | GraphRAG; a question router | — | out of scope; parked |
 
-**Metrics.** Exact list of what is built and what is not: `evaluation/GRADING_RULES.md` section 9. Built: found in top 1/3/5/10, MRR, fully covered. Next: the text budget column, "touched", the fraction of pieces found, "right file found", cost and speed (Oct 27).
+**Metrics.** Exact list of what is built and what is not: `evaluation/GRADING_RULES.md` section 9.
 
 **Models.** Each step's model is a setting in a config file, not fixed in code.
 | Step | Choice | When |
 |---|---|---|
 | Embeddings | bge-small-en-v1.5, local, pinned version | built |
-| Second embeddings | an API model | Oct 27 / Nov 3 |
-| Generator (writes the answers) | gpt-4o-mini; a local model (Llama 3 8B or Qwen 2.5 7B) only if time allows, last week | Nov 3 |
+| Second embeddings | an API model | Nov 3 |
+| Generator (writes the answers) | gpt-4o-mini; a local model (Llama 3 8B or Qwen 2.5 7B) only if time allows | Nov 3 |
 | Judge (grades the answers) | a different company from the generator, e.g. Claude or Gemini | Nov 10 |
-| Text-budget tokenizer | the generator's (gpt-4o-mini's is public) | with the budget column |
+| Text-budget tokenizer | the generator's (gpt-4o-mini's is public and works offline) | Oct 27 |
 
-**Privacy.** Users bring their own API keys, so documents go only to the provider they choose. Embeddings default to a local model; a local generator is an option when documents can't leave the machine. Local mode makes no network calls (to be unit-tested); logs never contain document text; there is no server, so deleting a user's data means deleting the local cache. This project's corpora are public, so an API generator is fine here.
+**Privacy.** Users bring their own API keys, so documents go only to the provider they choose. Embeddings default to a local model; a local generator is an option when documents can't leave the machine. Local mode makes no network calls (to be unit-tested); logs never contain document text. This project's corpora are public, so an API generator is fine here.
 
-**Test sets.** SQuAD: 87 rows, 60 dev / 27 holdout. FastAPI: Kanwal's own questions, every question kind covered rather than a fixed count (Marina, PR #2), each tagged with its kind, 30% held out before any tuning.
+**Test sets.** SQuAD: 87 rows, 60 dev / 27 holdout. FastAPI: Kanwal's own questions, every question kind covered rather than a fixed count (Marina, PR #2), some deliberately answered by code, lists or tables; each tagged with its kind; 30% held out before any tuning. Corpus prepared with the referenced code inserted where the include line was, as a reader sees it (proposed, Kanwal to confirm; "code in separate files" stays a variant).
 
-**Answer step.** Nov 3: generate answers for the top two strategies; Kanwal hand-labels ~60 (faithful yes/no; correct / partial / wrong), trap rows over-represented. Nov 10: an LLM judge, trusted only with ≥80% agreement, recall on unfaithful answers and Cohen's kappa; a low recall on unfaithful fails the judge even at ≥80% agreement.
+**Answer step.** Nov 3: generate answers for the top two strategies; Kanwal hand-labels ~60 (faithful yes/no; correct / partial / wrong), trap rows over-represented. Nov 10: an LLM judge, trusted only with ≥80% agreement, recall on unfaithful answers and Cohen's kappa; a low recall on unfaithful fails the judge even at ≥80% agreement. Users without an answer key can still get the faithfulness check (the judge compares the answer with the chunks it was given); correctness needs sample questions with known answers.
+
+**This week (Oct 27), proposed plan, Kanwal to confirm.**
+| Priority | Item | Who |
+|---|---|---|
+| must | FastAPI corpus prepared (code inserted, one Python version); element counts; topic summaries | Claude |
+| must | Kanwal's FastAPI questions (8 kinds covered; some answered by code, lists or tables); answer positions found and checked by script, reviewed by Kanwal | Kanwal, Claude |
+| must | Markdown parser into typed elements; structure chunking; chunk size 200 next to 500 | Claude |
+| must | Hybrid search (standard recipe) | Claude |
+| must | Text budget column (needed once 200- and 500-token chunks are compared) and the "touched" column | Claude |
+| must | "Where the answer sits" label (sentence, code, list, table, from the answer's position among the parser's elements) and results split by any label | Claude |
+| must | Cost and speed columns; margins of error as paired counts with the sign test (pending what Marina expects) | Claude |
+| must | Run both corpora; update DECISIONS and GRADING_RULES; PR #3 | Claude, Kanwal |
+| cut first if short | structure chunking shrinks to code blocks only; then about 30 FastAPI questions with every kind still covered | |
+
+**Later weeks.**
+| Date | Work |
+|---|---|
+| Nov 3 | agentic retrieval (and the test: structure chunking vs agent-reads-neighbours on code answers, cost included); contextual retrieval; second embedding model; answer generation for the top two strategies; ~60 hand labels; Docker + GitHub Actions. If it overflows, contextual retrieval and the second embedding model move to Nov 10 |
+| Nov 10 | LLM judge + agreement; parent-child; final runs on both corpora; results page on GitHub Pages; feature freeze |
+| Nov 17 | README with findings, charts, limits (formats and content types not measured, strategies not tested and why), demo video, repo public |
+| Nov 19 | final presentation |
+| after the cohort | PDF parser and the Markdown-vs-PDF comparison, if not done in the last week; Word and HTML parsers |
 
 **Milestones (Marina's revised timeline, 2026-10-15).**
 | Date | Deliverable | Status |
@@ -65,11 +92,11 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 | Nov 17 | README with findings and charts (and a paragraph on strategies not tested, and why), demo video, repo public, talk rehearsed | |
 | Nov 19 | final presentation | |
 
-## 2. Where things stand (2026-10-21)
+## 2. Where things stand (2026-10-24)
 
 - **Week 2 done and merged** (PR #2, approved). `python -m evaluation.run` chunks the 32 files (457 chunks of up to 500 bge tokens, 10% overlap, cut only between words), runs random / BM25 / bge-small on the 46 answerable dev questions and prints one table per group.
 - **Dev results (MRR):** SQuAD (n = 28) BM25 0.88, bge-small 0.65 — BM25 better on 12 questions, bge on 3 (paired sign test p ≈ 0.035). Hand-written (n = 8) bge 0.79, BM25 0.45 — bge better on 5, BM25 on 1 (p ≈ 0.22, not shown). Edge-case (n = 10) bge 0.73, BM25 0.63 (p ≈ 0.69). Groups differ in question kind and number of answer places, so methods are compared within a group. Random 0.00–0.01.
-- **Next (Oct 27 MVP, 2026-10-23):** FastAPI docs prepared with the referenced code inserted (Claude); Kanwal writes the questions (kinds agreed 2026-10-21), including some answered by code, lists or tables; chunk sizes 200 and 500; hybrid with the standard recipe; both corpora; results split by group and by where the answer lives; cost and speed; margins of error as paired counts. If time: structure chunking, second embedding model.
+- **Next:** this week's plan in section 1 (proposed 2026-10-24, Kanwal to confirm). Nothing of week 3 is built yet; the FastAPI corpus is the first step.
 
 ## 3. Marina's answers
 
@@ -81,7 +108,9 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 
 - Second labeler for pack 01: volunteer not found yet. Kanwal's own blind pack 02: postponed (Kanwal, 2026-10-21). Before doing it: its intro says "questions whose marked answers I have never looked at", but three of its ten (sq-006, sq-007, sq-024) had their labels changed in reviews Kanwal saw: reword the intro or swap those three (Kanwal to decide; found by the 2026-10-21 review).
 - Update the Google scoping doc from section 1 (Kanwal; suggested wording kept locally).
-- **From the scoping doc, not in Marina's timeline — keep, defer or drop (decide in week 3):** the tool generating its own test set with an LLM (and rewordings of questions), and measuring the leakage gap between those and hand-written questions; a fast mode (metrics only) and a full mode (with the judge); the latency and cost targets (fast mode under 5 minutes, full mode under 30 minutes and $15 per corpus, search under 300 ms); exporting the winning configuration as a file.
+- Marina's answers from the Oct 22 call on margins of error and hybrid tuning: not recorded yet. Until then, "paired counts with the sign test" and "standard recipe" are Claude's proposals.
+- Proposed 2026-10-24, Kanwal to confirm: this week's plan (structure chunking and the text budget column as must-haves); inserting the referenced code into the FastAPI pages; PDF as the next parser with a Markdown-vs-PDF stretch.
+- **From the scoping doc, not in Marina's timeline — keep, defer or drop (decide in week 3):** the tool generating its own test set with an LLM (and rewordings of questions), and measuring the leakage gap between those and hand-written questions; a fast mode (metrics only) and a full mode (with the judge); the latency and cost targets (fast mode under 5 minutes, full mode under 30 minutes and $15 per corpus, search under 300 ms); exporting the winning configuration as a file; PDF input (now planned as the next parser, section 1).
 - **Needed from Nov 3, from the scoping doc:** prompts stored as versioned files in `prompts/`, with the versions recorded in each results file.
 
 ## 5. Decision log
@@ -162,6 +191,9 @@ Not in Marina's revised timeline ("final runs on both corpora"): HotpotQA and th
 - 2026-10-23 — Results are also split by where the answer lives: prose, code, list, table (Kanwal agreed). Tagged automatically from the answer's position inside the file's structure (code fences, table rows, list items); no hand labeling. Not a strategy: a way to split the table. Only content present in the corpora can be measured (SQuAD is almost pure prose; FastAPI has prose, code, JSON/URL examples, lists, maybe tables); other formats go in the README's limits.
 - 2026-10-23 — FastAPI docs keep their Python examples in separate files (`docs_src/...`), referenced from the pages by include lines like `{* ../../docs_src/query_params/tutorial002_py310.py hl[7] *}`; the raw pages hold almost no Python. Corpus prepared by inserting each referenced file in place of its include line, one Python version per example, as a reader of the website sees it (Claude's recommendation; Kanwal to confirm). Real systems meet both forms, so "code in separate files, linked" is a Nov 3 candidate variant.
 - 2026-10-23 — No holdout run in week 3 if hybrid uses the standard recipe and nothing is chosen from dev scores; if a setting is chosen from dev scores, the holdout is scored once (2026-10-18 rule).
+
+- 2026-10-24 — Build generically, measure what's present (Kanwal: "the product is meant to be generic … evaluation will be limited … the idea is to implement the product generically"). Earlier records let FastAPI's contents shape the design (structure rules on Markdown backticks, a two-value answer label, other content types called out of scope); corrected: components work on typed elements from a parser per format; only measurements are limited to the labeled corpora.
+- 2026-10-24 — Consolidated plan after an audit of the Oct 21–24 discussions (proposed by Claude, Kanwal to confirm), in section 1: the layer architecture (fix document problems at ingest/chunking time, keep the agent for question-dependent problems as a safety net); typed-element Markdown parser and structure chunking as must-haves for Oct 27; the text budget column moved into Oct 27 because 200- and 500-token chunks are compared there (top k is unfair across sizes); the answer-location label generic (sentence, code, list, table) with "too few to compare" for small groups; parent-child by Nov 10; PDF as the next parser, with a Markdown-vs-PDF comparison as a stretch. Also recorded from the discussions: the agent uses only returned text, never outside knowledge (Kanwal's objection, correct); a faithfulness-only check is possible without an answer key; Nov 3 test of structure chunking vs agent-reads-neighbours on code answers; candidates: splitting code names at underscores for BM25, agent + BM25 only vs agent + hybrid.
 
 ### Hard question kinds (tags)
 - 2026-10-11 — Five tags with worked examples in `questions_edgecases.jsonl` (Kanwal's request): partly-answerable, false-premise, conflicting, exclusion, chronology. Tags don't change grading; with 2–7 examples each they are examples, not measurements, and edge-case rows are never mixed into the SQuAD vs hand-written comparison.
