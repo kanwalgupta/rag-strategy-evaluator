@@ -28,6 +28,8 @@ Week 3 (in progress): FastAPI corpus, chunking variants, hybrid search. The plan
 | `evaluation/run.py` | One command: chunks, searches, grades and prints one table per question group; saves results to `results/`. |
 | `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
 | `tests/` | Unit tests for the grader, chunker, searches and table arithmetic. |
+| `evaluation/fastapi/docs/` | The second corpus: 86 pages of the FastAPI docs (tutorial and advanced), with the code examples inserted; FastAPI's MIT licence in `evaluation/fastapi/LICENSE`. |
+| `evaluation/build_fastapi_set.py` | Builds that corpus from one pinned FastAPI commit. |
 | `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph (rough leakage check). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
 
@@ -44,6 +46,7 @@ python -m venv .venv
 
 ```
 python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)
+python evaluation/build_fastapi_set.py   # rebuild the FastAPI corpus from the pinned commit (needs git)
 python evaluation/check_questions.py     # check all questions; prints counts and "All rows pass."
 python evaluation/word_overlap.py        # question-vs-passage word overlap, SQuAD vs hand-written
 python -m pytest -q                      # all unit tests (grader, chunker, searches, table)
