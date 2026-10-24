@@ -260,15 +260,15 @@ As of 2026-10-24. Every code change updates this list in the same commit.
 - the chunker: up to 500 tokens counted with bge-small's tokenizer, 10% overlap, cuts only between words (2026-10-21), exact positions checked, 512-token fit check
 - an invalid chunk or an empty answer key stops the run (sections 1 and 4)
 - parsers (`evaluation/parse.py`): plain text and Markdown into typed elements (heading, paragraph, code, list, table, box) with exact positions
-- in the grader, not yet in the run command: "touched" (`is_touched`), the text budget (`within_budget`, `found_within_budget`; tokens counted with gpt-4o-mini's tokenizer via `evaluation/tokens.py`, cut at the last whole token from the tokenizer's offsets), and where the answer sits (`answer_location`: the parser element type holding most of each span; "mixed" across types)
-- structure chunking (`chunk_structure`): sections by heading (each unit its own section in a file without headings), units never split, packed up to the size limit; not yet used by the run command
+- in the grader and the run command: "touched" (`is_touched`), the text budget (`within_budget`, `found_within_budget`; tokens counted with gpt-4o-mini's tokenizer via `evaluation/tokens.py`, cut at the last whole token from the tokenizer's offsets), and where the answer sits (`answer_location`: the parser element type holding most of each span; "mixed" across types)
+- structure chunking (`chunk_structure`): sections by heading (each unit its own section in a file without headings), units never split, packed up to the size limit
+- the run command over all corpora with questions and three chunkings (500 tokens, 200 tokens, structure); results split by group, by where the answer sits and by question kind (groups under 5 questions shown as "too few to compare"); each method compared with BM25 question by question (better / worse, sign test); search time per question (median, 99th percentile)
 
 **Not built yet** (defined above; most needed once chunk sizes differ, Oct 27):
-- text budget column (section 6), and its tokenizer
-- "touched the answer at all" column; fully covered at k other than 10 and at the budget
+- fully covered and touched at k other than 10 and at the budget
 - fraction of spans hit for `all` rows (section 5)
-- "right file found"; cost and speed; a "difference from BM25" column (section 6)
-- results split by tag; unanswerable counts per group (section 2)
+- "right file found"; money cost for API models (all methods are local today, $0); a "difference from BM25" column (section 6)
+- results split by trap tag; unanswerable counts per group (section 2)
 - time limit and failure count per method (section 2)
 - the run command repeating the loading checks of section 1 (today `check_questions.py` does them)
 

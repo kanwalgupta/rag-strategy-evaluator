@@ -1,4 +1,6 @@
 # Tests for the table arithmetic in the run command: three made-up questions, numbers checked by hand.
+import math
+
 import pytest
 
 from evaluation.run import grade, summarize
@@ -36,8 +38,25 @@ def test_run_stops_with_a_message_when_there_is_nothing_to_score(monkeypatch):
     # e.g. a new corpus whose questions have no dev split yet: stop before chunking, with a clear message
     import sys
     import evaluation.run as run
-    monkeypatch.setattr(run, "load_questions", lambda split: [])
+    monkeypatch.setattr(run, "load_questions", lambda split, corpus="squad": [])
     monkeypatch.setattr(sys, "argv", ["run"])
     with pytest.raises(SystemExit) as stop:
         run.main()
     assert "nothing to score" in str(stop.value)
+
+
+def test_grade_reports_touched_and_the_budget_when_given_a_token_counter():
+    class OneTokenPerCharacter:
+        count = staticmethod(len)
+        keep_end = staticmethod(lambda text, n: min(n, len(text)))
+    hit, junk = {**HIT, "text": "x" * 2000}, {**JUNK, "text": "y" * 2000}
+    g = grade(ROW, [hit] + [junk] * 9, OneTokenPerCharacter())
+    assert g["touched10"] is True
+    assert g["budget"] is True                                           # 2,000 characters of HIT hold the answer
+
+
+def test_sign_test_by_hand():
+    from evaluation.run import sign_test
+    assert sign_test(0, 0) == 1.0
+    assert sign_test(5, 1) == pytest.approx(14 / 64)                     # 2 x (1 + 6) / 2^6 = 0.219
+    assert sign_test(12, 3) == pytest.approx(2 * sum(math.comb(15, i) for i in range(4)) / 2 ** 15)
