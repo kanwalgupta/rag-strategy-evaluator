@@ -1,6 +1,7 @@
 # Builds the FastAPI corpus from the FastAPI docs (MIT licence) at one pinned commit, so a rebuild gives the same files.
 #   python evaluation/build_fastapi_set.py
-# Pages: the tutorial and advanced sections of the English docs (86 pages; release notes left out). DECISIONS 2026-10-24.
+# Pages: the tutorial and advanced sections of the English docs, plus the top-level pages where FastAPI explains itself
+# (TOP_LEVEL; release notes, contributor and translation pages left out). DECISIONS 2026-10-24.
 # What changes from the raw pages, and why:
 #   - include lines {* ../../docs_src/x.py ln[a:b] title["..."] *} are replaced by that file's code (only lines a..b if
 #     given), as a reader sees it on the website; hl[...] only highlights lines on screen and is dropped
@@ -15,6 +16,8 @@ from pathlib import Path
 REPO = "https://github.com/fastapi/fastapi.git"
 COMMIT = "7a0a3f0b286c6c865cf4398ea0e957a87b8bffa4"          # 2026-10-23
 SECTIONS = ["tutorial", "advanced"]
+TOP_LEVEL = ["index", "features", "alternatives", "history-design-future", "benchmarks", "python-types", "async",
+             "fastapi-cli", "editor-support", "project-generation", "virtual-environments", "environment-variables"]
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".cache" / "fastapi_src"                       # git-ignored
 OUT = ROOT / "evaluation" / "fastapi" / "docs"
@@ -85,11 +88,11 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     docs = CACHE / "docs" / "en" / "docs"
     n = 0
-    for section in SECTIONS:
-        for page in sorted((docs / section).rglob("*.md")):
-            name = "__".join(page.relative_to(docs).with_suffix("").parts) + ".md"   # tutorial__query-params.md
-            (OUT / name).write_text(convert(page.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
-            n += 1
+    pages = [docs / f"{p}.md" for p in TOP_LEVEL] + [p for s in SECTIONS for p in sorted((docs / s).rglob("*.md"))]
+    for page in pages:
+        name = "__".join(page.relative_to(docs).with_suffix("").parts) + ".md"       # tutorial__query-params.md
+        (OUT / name).write_text(convert(page.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+        n += 1
     (OUT.parent / "LICENSE").write_bytes((CACHE / "LICENSE").read_bytes())   # MIT: keep FastAPI's copyright notice
     print(f"{n} pages written to {OUT.relative_to(ROOT)} (FastAPI commit {COMMIT[:7]})")
 

@@ -29,7 +29,7 @@ Week 3 (in progress): FastAPI corpus, chunking variants, hybrid search. The plan
 | `evaluation/run.py` | One command: for each corpus and chunking (500, 200, structure), runs random / BM25 / bge-small / hybrid, grades, and prints tables split by group, where the answer sits and question kind, with comparisons to BM25 and search speed; saves results to `results/`. |
 | `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
 | `tests/` | Unit tests for the grader, chunker, searches and table arithmetic. |
-| `evaluation/fastapi/docs/` | The second corpus: 86 pages of the FastAPI docs (tutorial and advanced), with the code examples inserted; FastAPI's MIT licence in `evaluation/fastapi/LICENSE`. |
+| `evaluation/fastapi/docs/` | The second corpus: 98 pages of the FastAPI docs (tutorial, advanced and the top-level overview pages), with the code examples inserted; FastAPI's MIT licence in `evaluation/fastapi/LICENSE`. |
 | `evaluation/build_fastapi_set.py` | Builds that corpus from one pinned FastAPI commit. |
 | `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph (rough leakage check). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
