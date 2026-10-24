@@ -179,3 +179,77 @@ def test_long_words_never_leave_a_gap_or_lose_text(tok, size, ratio):
     for a, b in zip(chunks, chunks[1:]):
         assert a["start"] < b["start"]                                   # always moves forward
         assert text[a["end"]:b["start"]].strip() == ""                   # at most a space between them: no text lost
+
+# --- structure chunking (DECISIONS 2026-10-24): cut along the document's own structure ---------------------
+from evaluation.chunker import chunk_structure
+
+MD = """## Optional parameters
+
+You can declare optional parameters, by setting their default to None:
+
+```python
+async def read_item(q: str | None = None):
+    return q
+```
+
+Here, q is optional.
+
+## Next section
+
+A paragraph in another section."""
+
+
+def texts(chunks):
+    return [c["text"] for c in chunks]
+
+
+def test_code_stays_with_its_intro_and_its_short_explanation(tok):
+    first = chunk_structure("p.md", MD, tok)[0]["text"]
+    assert first.startswith("## Optional parameters")
+    assert "setting their default to None:" in first and "return q" in first and first.endswith("Here, q is optional.")
+
+
+def test_a_heading_always_starts_a_new_chunk(tok):
+    chunks = chunk_structure("p.md", MD, tok)
+    assert len(chunks) == 2 and chunks[1]["text"].startswith("## Next section")
+
+
+def test_whole_units_are_packed_but_never_split(tok):
+    # size 30: the heading+intro+code+explanation unit is too big, so only it is cut by the size rule;
+    # every chunk is still an exact slice and nothing outside blank space is left out
+    chunks = chunk_structure("p.md", MD, tok, size=30)
+    for c in chunks:
+        assert MD[c["start"]:c["end"]] == c["text"]
+        assert len(tok(c["text"], add_special_tokens=False)["input_ids"]) <= 30
+    covered = set()
+    for c in chunks:
+        covered.update(range(c["start"], c["end"]))
+    assert all(p in covered for p, ch in enumerate(MD) if not ch.isspace())
+
+
+def test_a_paragraph_ending_with_a_colon_introduces_the_next_block_not_the_previous(tok):
+    # a Markdown page without headings: each intro + block unit is its own chunk
+    md = "Intro one:\n\n- a\n- b\n\nIntro two:\n\n```python\nx = 1\n```"
+    assert texts(chunk_structure("p.md", md, tok)) == ["Intro one:\n\n- a\n- b", "Intro two:\n\n```python\nx = 1\n```"]
+
+
+def test_plain_text_without_headings_is_one_paragraph_per_chunk(tok):
+    text = "First paragraph here.\n\nSecond paragraph here."
+    assert texts(chunk_structure("a.txt", text, tok)) == ["First paragraph here.", "Second paragraph here."]
+
+
+def test_real_fastapi_corpus_structure_chunks_keep_every_intro_with_its_block(tok):
+    from evaluation.parse import parse
+    chunks, texts_ = chunk_corpus(DOCS.parent.parent / "fastapi" / "docs", tok, method="structure")   # runs check_chunks
+    by_doc = {}
+    for c in chunks:
+        by_doc.setdefault(c["doc"], []).append(c)
+    broken = 0
+    for doc, text in texts_.items():
+        els = parse(doc, text)
+        for prev, e in zip(els, els[1:]):
+            if e["type"] in {"code", "list", "table", "box"} and prev["type"] == "paragraph":
+                together = any(c["start"] <= prev["start"] and e["end"] <= c["end"] for c in by_doc[doc])
+                too_big = len(tok(text[prev["start"]:e["end"]], add_special_tokens=False)["input_ids"]) > 500
+                broken += not (together or too_big)
+    assert broken == 0

@@ -63,6 +63,83 @@ def chunk_text(doc, text, tokenizer, size=500, overlap_ratio=0.10):
     return chunks
 
 
+BLOCKS = {"code", "list", "table", "box"}
+SHORT_OUTRO = 60                                      # tokens: a paragraph this short after a block explains it
+
+
+def _units(elements, text, tokenizer):
+    """Group one section's elements into units that must never be split (DECISIONS 2026-10-24):
+    a heading joins what follows it; a block (code, list, table, box) joins the paragraph just before it, and a short
+    paragraph just after it, unless that paragraph ends with ':' (then it introduces the next block)."""
+    units = []
+    for e in elements:
+        kind = e["type"]
+        piece = text[e["start"]:e["end"]]
+        prev = units[-1] if units else None
+        if prev and prev[-1]["type"] == "heading":                       # a heading never stands alone
+            prev.append(e)
+        elif kind in BLOCKS and prev and prev[-1]["type"] == "paragraph":
+            prev.append(e)                                               # intro paragraph + block
+        elif (kind == "paragraph" and prev and prev[-1]["type"] in BLOCKS and not piece.rstrip().endswith(":")
+              and len(tokenizer(piece, add_special_tokens=False)["input_ids"]) <= SHORT_OUTRO):
+            prev.append(e)                                               # block + short explanation after it
+        else:
+            units.append([e])
+    return [(u[0]["start"], u[-1]["end"]) for u in units]
+
+
+def chunk_structure(doc, text, tokenizer, size=500, overlap_ratio=0.10):
+    """Cut along the document's own structure, from the parser's typed elements (evaluation/parse.py).
+
+    A section (a heading and everything under it; in a file without headings, each paragraph) never shares a chunk
+    with another section. Within a section, whole units are packed into chunks of at most `size` tokens and never
+    split; only a unit too big for one chunk is cut by the size rule (between words, with overlap).
+    """
+    from evaluation.parse import parse
+    elements = parse(doc, text)
+    if any(e["type"] == "heading" for e in elements):
+        sections, current = [], []
+        for e in elements:
+            if e["type"] == "heading" and current:
+                sections.append(current)
+                current = []
+            current.append(e)
+        if current:
+            sections.append(current)
+    else:
+        sections = None                                                  # no headings: each unit is its own section
+
+    count = lambda a, b: len(tokenizer(text[a:b], add_special_tokens=False)["input_ids"])
+    if sections is None:
+        sections = [[{"type": "unit", "start": a, "end": b}] for a, b in _units(elements, text, tokenizer)]
+    chunks = []
+
+    def emit(a, b):
+        chunks.append({"doc": doc, "start": a, "end": b, "text": text[a:b]})
+
+    for section in sections:
+        start = end = None
+        units = ([(section[0]["start"], section[0]["end"])] if section[0]["type"] == "unit"
+                 else _units(section, text, tokenizer))
+        for a, b in units:
+            if count(a, b) > size:                                       # one unit alone is too big: size rule
+                if start is not None:
+                    emit(start, end)
+                    start = None
+                for c in chunk_text(doc, text[a:b], tokenizer, size, overlap_ratio):
+                    emit(a + c["start"], a + c["end"])
+            elif start is None:
+                start, end = a, b
+            elif count(start, b) <= size:
+                end = b                                                  # the unit fits: add it
+            else:
+                emit(start, end)
+                start, end = a, b
+        if start is not None:
+            emit(start, end)
+    return chunks
+
+
 def check_chunks(chunks, tokenizer, file_texts):
     """Stops with an error if any chunk is wrong. Run on every chunk before searching."""
     for c in chunks:
@@ -75,14 +152,17 @@ def check_chunks(chunks, tokenizer, file_texts):
             raise ValueError(f"chunk is {n_tokens} tokens, over bge-small's {MODEL_LIMIT}: {c['doc']} {c['start']}")
 
 
-def chunk_corpus(docs_dir, tokenizer, size=500, overlap_ratio=0.10):
-    """Chunk every .txt file in docs_dir (sorted by name, so the order is the same every run) and check them."""
+def chunk_corpus(docs_dir, tokenizer, size=500, overlap_ratio=0.10, method="size"):
+    """Chunk every .txt and .md file in docs_dir (sorted by name, so the order is the same every run) and check them.
+    method = "size" (fixed number of tokens) or "structure" (the document's own structure)."""
+    cut = {"size": chunk_text, "structure": chunk_structure}[method]
     file_texts = {}
     chunks = []
-    for path in sorted(Path(docs_dir).glob("*.txt")):
+    paths = sorted(list(Path(docs_dir).glob("*.txt")) + list(Path(docs_dir).glob("*.md")))
+    for path in paths:
         text = open(path, encoding="utf-8", newline="").read()       # newline="": keep positions exactly as on disk
         file_texts[path.name] = text
-        chunks.extend(chunk_text(path.name, text, tokenizer, size, overlap_ratio))
+        chunks.extend(cut(path.name, text, tokenizer, size, overlap_ratio))
     check_chunks(chunks, tokenizer, file_texts)
     for i, c in enumerate(chunks):
         c["id"] = i                                   # position in the list; also breaks ties in search scores
