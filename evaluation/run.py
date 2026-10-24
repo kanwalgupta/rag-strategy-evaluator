@@ -12,7 +12,7 @@ from pathlib import Path
 
 from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokenizer
 from evaluation.grader import found_at_k, is_fully_covered, reciprocal_rank
-from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, random_search
+from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, HybridSearch, random_search
 
 ROOT = Path(__file__).resolve().parent.parent
 SQUAD = ROOT / "evaluation" / "squad"
@@ -66,10 +66,12 @@ def main():
     print("Loading searches (bge-small embeds all chunks the first time, then reuses them) ...")
     bm25 = BM25Search(chunks)
     bge = EmbeddingSearch(chunks)
+    hybrid = HybridSearch(bm25, bge)
     methods = {
         "random": lambda q: random_search(q["id"], chunks),
         "BM25": lambda q: bm25.search(q["question"]),
         "bge-small": lambda q: bge.search(q["question"]),
+        "hybrid": lambda q: hybrid.search(q["question"]),
     }
 
     per_question = []
@@ -106,7 +108,7 @@ def main():
             w.writerows(rows)
     settings = {"split": args.split, "chunk_size_tokens": CHUNK_SIZE, "overlap": OVERLAP, "chunks": len(chunks),
                 "tokenizer_and_embedding_model": MODEL, "model_revision": MODEL_REVISION,
-                "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
+                "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75", "hybrid": "reciprocal rank fusion of BM25 and bge-small, k=60, equal say",
                 "random_seed": 42, "list_length": LIST_LENGTH, "answerable_scored": len(answerable), "unanswerable_skipped": skipped,
                 "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")

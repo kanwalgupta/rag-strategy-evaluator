@@ -256,7 +256,7 @@ As of 2026-10-24. Every code change updates this list in the same commit.
 - found with `any` / `all`, capitals in `gold_mode` ignored (section 5)
 - found in the top 1, 3, 5, 10 and MRR from the first 10 (section 6); fully covered in the top 10
 - unanswerable rows skipped for search and counted (one total per run); the run stops if one reaches the search scores
-- the run command: dev split by default, one table per source group with n, random / BM25 / bge-small on the same chunks (ties broken by chunk id), results saved to `results/`
+- the run command: dev split by default, one table per source group with n, random / BM25 / bge-small / hybrid on the same chunks (ties broken by chunk id), results saved to `results/`
 - the chunker: up to 500 tokens counted with bge-small's tokenizer, 10% overlap, cuts only between words (2026-10-21), exact positions checked, 512-token fit check
 - an invalid chunk or an empty answer key stops the run (sections 1 and 4)
 - parsers (`evaluation/parse.py`): plain text and Markdown into typed elements (heading, paragraph, code, list, table, box) with exact positions

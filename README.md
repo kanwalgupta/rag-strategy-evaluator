@@ -25,7 +25,7 @@ Week 3 (in progress): FastAPI corpus, chunking variants, hybrid search. The plan
 | `evaluation/grader.py` | The grader: compares returned chunk positions with answer positions (half rule, any/all, found in top k, reciprocal rank). |
 | `evaluation/parse.py` | Turns a document into typed pieces (heading, paragraph, code, list, table, box) with exact positions; plain text and Markdown. |
 | `evaluation/chunker.py` | Two ways to cut documents, both with exact character positions: by size (up to 500 bge tokens, 10% overlap, only between words) and by structure (sections and whole units: an intro paragraph stays with its code, list, table or box). |
-| `evaluation/search.py` | The three searches: random order (ruler check), BM25 keyword search, bge-small search by meaning. |
+| `evaluation/search.py` | The searches: random order (ruler check), BM25 keyword search, bge-small search by meaning, and hybrid (both merged by reciprocal rank fusion). |
 | `evaluation/run.py` | One command: chunks, searches, grades and prints one table per question group; saves results to `results/`. |
 | `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
 | `tests/` | Unit tests for the grader, chunker, searches and table arithmetic. |

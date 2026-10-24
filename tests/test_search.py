@@ -115,3 +115,37 @@ def test_bge_question_gets_the_model_card_instruction(bge):
     finally:
         bge.model.encode = real_encode
     assert seen == ["Represent this sentence for searching relevant passages: Where did the Normans live?"]
+
+# --- hybrid: reciprocal rank fusion (the worked example from the explanation) -----------------------------
+from evaluation.search import HybridSearch, rrf
+
+
+def test_rrf_matches_the_worked_example_by_hand():
+    A, B, C, D = ({"id": i} for i in range(4))
+    bm25_list, bge_list = [A, B, C], [C, A, D]
+    merged = rrf([bm25_list, bge_list])
+    assert [c["id"] for c, _ in merged] == [0, 2, 1, 3]                  # A, C, B, D
+    points = dict((c["id"], p) for c, p in merged)
+    assert points[0] == pytest.approx(1 / 61 + 1 / 62)                   # A: rank 1 + rank 2 = 0.03252
+    assert points[2] == pytest.approx(1 / 63 + 1 / 61)                   # C: rank 3 + rank 1 = 0.03226
+    assert points[1] == pytest.approx(1 / 62)                            # B: only in the BM25 list
+    assert points[3] == pytest.approx(1 / 63)                            # D: only in the bge list
+
+
+def test_rrf_gives_both_lists_equal_say_and_breaks_ties_by_id():
+    X, Y = {"id": 5}, {"id": 2}
+    merged = rrf([[X, Y], [Y, X]])                                       # each first in one list: equal points
+    assert [c["id"] for c, _ in merged] == [2, 5]
+
+
+def test_hybrid_finds_both_the_keyword_match_and_the_meaning_match(bge):
+    hybrid = HybridSearch(BM25Search(CHUNKS), bge)
+    top2 = [c["id"] for c in hybrid.search("Which people settled in Normandy?")[:2]]
+    assert 1 in top2                                                     # the Normans chunk comes first or second
+
+
+def test_hybrid_list_is_at_most_50_with_no_repeats(bge_cache):
+    many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
+    hybrid = HybridSearch(BM25Search(many), EmbeddingSearch(many, cache_dir=bge_cache))
+    result = hybrid.search("rivers")
+    assert len(result) == 50 and len({c["id"] for c in result}) == 50

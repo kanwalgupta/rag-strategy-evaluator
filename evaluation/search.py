@@ -73,3 +73,29 @@ class EmbeddingSearch:
         q = self.model.encode([QUERY_INSTRUCTION + question], normalize_embeddings=True)[0]
         scores = self.vectors @ q                                       # cosine similarity (vectors have length 1)
         return _rank(scores.tolist(), self.chunks)
+
+
+# --- 4. hybrid: keyword + meaning, merged by reciprocal rank fusion (DECISIONS 2026-10-24) -----------------
+RRF_K = 60                                            # the standard value (Cormack, Clarke & Büttcher, 2009)
+
+
+def rrf(ranked_lists, k=RRF_K):
+    """Merge ranked lists of chunks: a chunk at rank r in a list gets 1 / (k + r) points; points from all lists are
+    added. Uses ranks only, because BM25 and cosine scores are on different scales. Equal say for every list.
+    Returns (chunk, points) best first; ties broken by chunk id."""
+    points, by_id = {}, {}
+    for lst in ranked_lists:
+        for r, c in enumerate(lst, start=1):
+            points[c["id"]] = points.get(c["id"], 0.0) + 1 / (k + r)
+            by_id[c["id"]] = c
+    order = sorted(points, key=lambda i: (-points[i], i))
+    return [(by_id[i], points[i]) for i in order]
+
+
+class HybridSearch:
+    def __init__(self, bm25, embedding):
+        self.bm25, self.embedding = bm25, embedding
+
+    def search(self, question):
+        merged = rrf([self.bm25.search(question), self.embedding.search(question)])
+        return [c for c, _ in merged[:LIST_LENGTH]]
