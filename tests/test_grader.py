@@ -364,3 +364,61 @@ def test_found_at_k_with_the_fully_covered_test():
     assert found_at_k(ROW, half, 10)                                    # a hit under the half rule
     assert not found_at_k(ROW, half, 10, span_test=is_fully_covered)    # but not fully covered
     assert found_at_k(ROW, ranked(2), 10, span_test=is_fully_covered)   # the whole answer at rank 2
+
+
+# --- touched, text budget, where the answer sits (GRADING_RULES section 6; DECISIONS 2026-10-24) ------------
+from evaluation.grader import answer_location, found_within_budget, is_touched, within_budget
+
+
+def test_touched_needs_only_one_character():
+    assert is_touched(BOX, [chunk(900, 1001, "x.txt")])                  # only box 1000
+    assert not is_touched(BOX, [chunk(900, 1000, "x.txt")])              # ends exactly where the answer starts
+
+
+# A fake tokenizer for the budget tests: one token per character, so the numbers are easy to check by eye.
+def count(text):
+    return len(text)
+
+
+def keep_end(text, n):
+    return min(n, len(text))
+
+
+def text_chunk(start, length, doc="x.txt"):
+    return {"doc": doc, "start": start, "end": start + length, "text": "x" * length}
+
+
+def test_budget_takes_whole_chunks_then_cuts_the_one_that_crosses_the_limit():
+    ranked = [text_chunk(0, 6), text_chunk(100, 6), text_chunk(200, 6)]
+    taken = within_budget(ranked, 10, count, keep_end)
+    assert [(c["start"], c["end"]) for c in taken] == [(0, 6), (100, 104)]   # 6 + the first 4 of the next
+
+
+def test_answer_past_the_budget_cut_is_not_found_inside_it_is():
+    ranked = [text_chunk(0, 6), text_chunk(100, 6)]
+    late = {"gold": [{"doc": "x.txt", "start": 104, "end": 106}]}             # last 2 characters of chunk 2
+    early = {"gold": [{"doc": "x.txt", "start": 100, "end": 103}]}            # first 3 characters of chunk 2
+    assert not found_within_budget(late, ranked, 10, count, keep_end)
+    assert found_within_budget(early, ranked, 10, count, keep_end)
+
+
+def test_budget_counts_repeated_text_every_time_it_is_sent():
+    same = text_chunk(0, 6)
+    taken = within_budget([same, same, text_chunk(100, 6)], 12, count, keep_end)
+    assert len(taken) == 2                                                    # 6 + 6: the third chunk gets nothing
+
+
+def test_budget_reads_at_most_50_chunks():
+    ranked = [text_chunk(i * 10, 1) for i in range(80)]
+    assert len(within_budget(ranked, 1000, count, keep_end)) == 50
+
+
+def test_where_the_answer_sits_uses_the_element_holding_most_of_it():
+    elements = {"p.md": [{"type": "paragraph", "start": 0, "end": 50}, {"type": "code", "start": 52, "end": 120},
+                         {"type": "box", "start": 122, "end": 200}]}
+    assert answer_location({"gold": [{"doc": "p.md", "start": 60, "end": 80}]}, elements) == "code"
+    assert answer_location({"gold": [{"doc": "p.md", "start": 10, "end": 20}]}, elements) == "text"
+    assert answer_location({"gold": [{"doc": "p.md", "start": 45, "end": 70}]}, elements) == "code"   # mostly code
+    two = {"gold": [{"doc": "p.md", "start": 10, "end": 20}, {"doc": "p.md", "start": 130, "end": 140}]}
+    assert answer_location(two, elements) == "mixed"
+    assert answer_location({"gold": []}, elements) is None

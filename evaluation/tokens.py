@@ -1,0 +1,24 @@
+# Counting tokens the way the generator reads them, for the text budget (GRADING_RULES section 6; DECISIONS 2026-10-14:
+# the budget is counted with the generator's tokenizer). Generator: gpt-4o-mini, whose tokenizer is public (tiktoken).
+GENERATOR = "gpt-4o-mini"
+
+
+class GeneratorTokens:
+    def __init__(self, model=GENERATOR):
+        import tiktoken
+        self.encoding = tiktoken.encoding_for_model(model)
+        self.name = f"{model} ({self.encoding.name})"
+
+    def count(self, text):
+        return len(self.encoding.encode(text))
+
+    def keep_end(self, text, n):
+        """Number of characters covered by the first n whole tokens: an exact prefix of `text`, taken from the
+        tokenizer's own offsets, never from re-decoded text. If a token splits a character, it is dropped."""
+        ids = self.encoding.encode(text)[:n]
+        while ids:
+            prefix, _ = self.encoding.decode_with_offsets(ids)
+            if text.startswith(prefix):
+                return len(prefix)
+            ids = ids[:-1]
+        return 0

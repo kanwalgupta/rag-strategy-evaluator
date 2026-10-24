@@ -89,6 +89,61 @@ def reciprocal_rank(row, ranked_chunks, max_k=10):
     return 0.0
 
 
+def is_touched(gold, chunks):
+    """True when at least one character of the gold span is covered (GRADING_RULES section 6). Reported, not ranked."""
+    return covered_characters(gold, chunks) > 0
+
+
+def within_budget(ranked_chunks, budget, count, keep_end, list_length=50):
+    """The chunks the generator would read with a budget of `budget` tokens (GRADING_RULES section 6, text budget).
+
+    Goes down the list (at most `list_length` chunks), adding each chunk's own token count; the chunk that crosses the
+    limit is cut after its last whole token that still fits. count(text) gives a text's token count; keep_end(text, n)
+    gives the character where its first n whole tokens end (from the tokenizer's offsets, an exact prefix).
+    Repeated text counts every time it is sent.
+    """
+    taken, left = [], budget
+    for c in ranked_chunks[:list_length]:
+        n = count(c["text"])
+        if n <= left:
+            taken.append(c)
+            left -= n
+        else:
+            end = c["start"] + keep_end(c["text"], left)
+            if end > c["start"]:
+                taken.append({**c, "end": end, "text": c["text"][:end - c["start"]]})
+            break
+        if left == 0:
+            break
+    return taken
+
+
+def found_within_budget(row, ranked_chunks, budget, count, keep_end, span_test=None):
+    """Is the question found using only the text that fits in the budget? (GRADING_RULES section 6)"""
+    _must_be_answerable(row)
+    return is_found(row, within_budget(ranked_chunks, budget, count, keep_end), span_test)
+
+
+TEXT_TYPES = {"paragraph": "text", "heading": "text"}
+
+
+def answer_location(row, elements_by_doc):
+    """Where the answer sits: the type of document element holding most of each gold span ("text", "code", "list",
+    "table", "box"); "mixed" when a row's spans sit in different types; None for an unanswerable row.
+    elements_by_doc maps a file name to the parser's elements (evaluation/parse.py), so this works for any format."""
+    kinds = set()
+    for g in row["gold"]:
+        best, most = "text", 0
+        for e in elements_by_doc[g["doc"]]:
+            overlap = min(e["end"], g["end"]) - max(e["start"], g["start"])
+            if overlap > most:
+                best, most = TEXT_TYPES.get(e["type"], e["type"]), overlap
+        kinds.add(best)
+    if not kinds:
+        return None
+    return kinds.pop() if len(kinds) == 1 else "mixed"
+
+
 def is_fully_covered(gold, chunks):
     """True only when every character of the gold span is covered. Reported next to is_hit, not used to rank.
 
