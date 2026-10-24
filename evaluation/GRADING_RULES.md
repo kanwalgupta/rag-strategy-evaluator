@@ -59,10 +59,10 @@ The test I hold it to: someone else should be able to label questions and grade 
 - The grader never reads or matches words. It only compares positions. This makes it simple, fast, and the same every time.
 
 **Checks on the test set when loading.** The test set is my own data, so if any of these fail the grader stops with an error, rather than guessing:
-- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags` and `note`. Anything else is an error.
+- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags`, `note` and `kind`. Anything else is an error.
 - `split` is `dev` or `holdout` on every row.
 - Every row has a non-empty `expected_answer`.
-- `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`.
+- `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`; a `kind` is one of `fact`, `exact term`, `how-to`, `why`, `yes/no`, `list`, `comparison`, `chained`.
 - A row is `type: "unanswerable"` exactly when `gold` is empty, and exactly when `reference_answer` is `"NOT IN CORPUS"`.
 - Every gold `doc` is a file in the corpus, and every gold span has `0 <= start < end <= length of the file`.
 - `gold_mode` is written only on rows with more than one span, and is `"any"` or `"all"` (capitals ignored, so `"All"` means `"all"`; any other word is an error). Gold spans in the same row don't overlap each other.
@@ -220,6 +220,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
    - `source` — `squad_v2`, `hand-written` or `llm-written`.
    - `split` — `dev` or `holdout` (section 2); assigned by the seeded rule, never by hand.
    - `tags` — optional list, for the question kinds in edge cases 11–15.
+   - `kind` — what the question asks for (fact, exact term, how-to, why, yes/no, list, comparison, chained); on FastAPI rows (`fa-NNN`, in `evaluation/fastapi/questions.jsonl`), proposed by Claude and confirmed by Kanwal.
    - `gold` — list of `{doc, start, end}`; empty for unanswerable. When a row has more than one span, each span also stores its own `text` (exactly `file_text[start:end]`), because different copies are worded differently.
    - `gold_mode` — written only when the row has more than one span.
    - `reference_answer` — the **evidence**: the text of the first span, exactly as it appears in the file; `"NOT IN CORPUS"` for unanswerable. Used to check the positions, not to grade written answers.

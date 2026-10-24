@@ -2,25 +2,28 @@
 import json, os, string, sys
 from collections import Counter
 
-DOCS = "evaluation/squad/docs"
-FILES = {"evaluation/squad/questions.jsonl": "sq-",
-         "evaluation/squad/questions_handwritten.jsonl": "hw-",
-         "evaluation/squad/questions_edgecases.jsonl": "ec-"}
-FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "reference_answer", "expected_answer", "tags", "note"}
+CORPUS_DOCS = {"squad": "evaluation/squad/docs", "fastapi": "evaluation/fastapi/docs"}
+FILES = {"evaluation/squad/questions.jsonl": ("sq-", "squad"),
+         "evaluation/squad/questions_handwritten.jsonl": ("hw-", "squad"),
+         "evaluation/squad/questions_edgecases.jsonl": ("ec-", "squad"),
+         "evaluation/fastapi/questions.jsonl": ("fa-", "fastapi")}          # checked once it exists
+FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "reference_answer", "expected_answer", "tags",
+          "note", "kind"}
+KINDS = {"fact", "exact term", "how-to", "why", "yes/no", "list", "comparison", "chained"}   # DECISIONS 2026-10-21
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written"}
 TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology"}
 
 # Read files without line-ending translation, so a stray "\r" is caught instead of hidden.
-texts = {}
-for name in os.listdir(DOCS):
-    texts[name] = open(f"{DOCS}/{name}", encoding="utf-8", newline="").read()
+corpus_texts = {c: {name: open(f"{d}/{name}", encoding="utf-8", newline="").read() for name in os.listdir(d)}
+                for c, d in CORPUS_DOCS.items()}
 
 problems, rows = [], []
 # Every corpus file must use plain "\n" line endings, including files no answer points to (the search reads them all).
-for name, text in texts.items():
-    if "\r" in text:
-        problems.append(f"{DOCS}/{name}: contains \\r")
+for c, texts in corpus_texts.items():
+    for name, text in texts.items():
+        if "\r" in text:
+            problems.append(f"{CORPUS_DOCS[c]}/{name}: contains \\r")
 
 def bad_ending(s):
     # Rule 8.3: no leading/trailing spaces or punctuation, except a closing bracket/quote whose opening one is inside the text.
@@ -31,7 +34,10 @@ def bad_ending(s):
         return pairs[s[-1]] not in s[:-1]
     return s[-1] in string.punctuation
 
-for path, prefix in FILES.items():
+for path, (prefix, corpus) in FILES.items():
+    if not os.path.exists(path):
+        continue
+    texts = corpus_texts[corpus]
     for line_no, line in enumerate(open(path, encoding="utf-8"), 1):
         r = json.loads(line)
         rows.append(r)
@@ -50,6 +56,8 @@ for path, prefix in FILES.items():
             bad("type or source not allowed")
         if r.get("split") not in ("dev", "holdout"):   # tuning uses dev only; holdout scored once per tuning week
             bad("split must be 'dev' or 'holdout'")
+        if "kind" in r and r["kind"] not in KINDS:
+            bad(f"unknown kind {r['kind']!r}")
         if not set(r.get("tags", [])) <= TAGS:
             bad(f"unknown tags {r.get('tags')}")
         if not ((r["type"] == "unanswerable") == (r["gold"] == []) == (r["reference_answer"] == "NOT IN CORPUS")):
@@ -85,7 +93,7 @@ for path, prefix in FILES.items():
 ids = Counter(r["id"] for r in rows)
 problems += [f"duplicate id {i}" for i, n in ids.items() if n > 1]
 
-print(f"{len(texts)} article files, {len(rows)} rows, {sum(len(r['gold']) for r in rows)} gold spans")
+print(" | ".join(f"{c}: {len(t)} files" for c, t in corpus_texts.items()) + f" | {len(rows)} rows, {sum(len(r['gold']) for r in rows)} gold spans")
 for (source, qtype), n in sorted(Counter((r["source"], r["type"]) for r in rows).items()):
     print(f"  {source:13} {qtype:13} {n}")
 print("  tags:", dict(sorted(Counter(t for r in rows for t in r.get("tags", [])).items())))
