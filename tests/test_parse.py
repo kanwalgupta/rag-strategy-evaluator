@@ -1,0 +1,92 @@
+# Tests for the parsers: every element's text is an exact slice, and each Markdown block gets the right type.
+from pathlib import Path
+
+from evaluation.parse import parse, parse_markdown, parse_text
+
+PAGE = """## Optional parameters
+
+You can declare optional parameters, by setting their default to None:
+
+```python
+async def read_item(q: str | None = None):
+
+    return q
+```
+
+Here, q is optional.
+
+/// tip
+
+A box can hold code:
+
+```python
+x = 1
+```
+
+///
+
+- GET
+- POST
+
+  more about POST
+
+| a | b |
+|---|---|
+
+Last line."""
+
+
+def kinds(text):
+    return [(e["type"], text[e["start"]:e["end"]].splitlines()[0]) for e in parse_markdown(text)]
+
+
+def test_each_markdown_block_gets_its_type():
+    assert [k for k, _ in kinds(PAGE)] == ["heading", "paragraph", "code", "paragraph", "box", "list", "table", "paragraph"]
+
+
+def test_code_with_blank_lines_inside_stays_one_element():
+    code = [e for e in parse_markdown(PAGE) if e["type"] == "code"][0]
+    assert PAGE[code["start"]:code["end"]].endswith("    return q\n```")
+
+
+def test_a_box_holding_code_is_one_box():
+    box = [e for e in parse_markdown(PAGE) if e["type"] == "box"][0]
+    text = PAGE[box["start"]:box["end"]]
+    assert text.startswith("/// tip") and text.endswith("///") and "x = 1" in text
+
+
+def test_a_list_continues_across_a_blank_line_when_indented():
+    lst = [e for e in parse_markdown(PAGE) if e["type"] == "list"][0]
+    assert PAGE[lst["start"]:lst["end"]].endswith("more about POST")
+
+
+def test_elements_cover_every_non_blank_character_once():
+    covered = [0] * len(PAGE)
+    for e in parse_markdown(PAGE):
+        for p in range(e["start"], e["end"]):
+            covered[p] += 1
+    assert all(c <= 1 for c in covered)                                     # no overlap
+    assert all(covered[p] for p, ch in enumerate(PAGE) if not ch.isspace())  # nothing left out
+
+
+def test_plain_text_is_paragraphs_split_at_blank_lines():
+    text = "First paragraph.\nStill first.\n\nSecond paragraph."
+    assert [text[e["start"]:e["end"]] for e in parse_text(text)] == ["First paragraph.\nStill first.", "Second paragraph."]
+
+
+def test_parser_is_chosen_by_extension():
+    assert parse("a.md", "# Title")[0]["type"] == "heading"
+    assert parse("a.txt", "# Title")[0]["type"] == "paragraph"
+
+
+def test_real_corpora_every_element_is_an_exact_slice_and_nothing_is_left_out():
+    root = Path(__file__).resolve().parent.parent / "evaluation"
+    for path in list((root / "fastapi" / "docs").glob("*.md")) + list((root / "squad" / "docs").glob("*.txt")):
+        text = open(path, encoding="utf-8", newline="").read()
+        elements = parse(path.name, text)
+        last = 0
+        for e in elements:
+            assert last <= e["start"] < e["end"] <= len(text), (path.name, e)
+            assert text[last:e["start"]].strip() == "", (path.name, e)       # only blank space between elements
+            last = e["end"]
+        assert text[last:].strip() == "", path.name

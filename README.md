@@ -23,6 +23,7 @@ Week 3 (in progress): FastAPI corpus, chunking variants, hybrid search. The plan
 | `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
 | `evaluation/grader.py` | The grader: compares returned chunk positions with answer positions (half rule, any/all, found in top k, reciprocal rank). |
+| `evaluation/parse.py` | Turns a document into typed pieces (heading, paragraph, code, list, table, box) with exact positions; plain text and Markdown. |
 | `evaluation/chunker.py` | Cuts each file into chunks of up to 500 tokens (bge-small's tokenizer, 10% overlap), only between words, with exact character positions. |
 | `evaluation/search.py` | The three searches: random order (ruler check), BM25 keyword search, bge-small search by meaning. |
 | `evaluation/run.py` | One command: chunks, searches, grades and prints one table per question group; saves results to `results/`. |

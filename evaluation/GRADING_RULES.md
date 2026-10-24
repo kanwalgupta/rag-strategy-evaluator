@@ -249,7 +249,7 @@ Example rows:
 
 ## 9. Built and not built yet (keep this list exact)
 
-As of 2026-10-21. Every code change updates this list in the same commit.
+As of 2026-10-24. Every code change updates this list in the same commit.
 
 **Built and tested** (`evaluation/grader.py`, `chunker.py`, `search.py`, `run.py`; tests in `tests/`):
 - covered characters, the half rule, fully covered (section 4)
@@ -259,6 +259,7 @@ As of 2026-10-21. Every code change updates this list in the same commit.
 - the run command: dev split by default, one table per source group with n, random / BM25 / bge-small on the same chunks (ties broken by chunk id), results saved to `results/`
 - the chunker: up to 500 tokens counted with bge-small's tokenizer, 10% overlap, cuts only between words (2026-10-21), exact positions checked, 512-token fit check
 - an invalid chunk or an empty answer key stops the run (sections 1 and 4)
+- parsers (`evaluation/parse.py`): plain text and Markdown into typed elements (heading, paragraph, code, list, table, box) with exact positions; not yet used by the chunker or the run
 
 **Not built yet** (defined above; most needed once chunk sizes differ, Oct 27):
 - text budget column (section 6), and its tokenizer
