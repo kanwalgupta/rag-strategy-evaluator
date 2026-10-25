@@ -19,7 +19,7 @@ Main score: the share of questions whose answer is inside the first 2,000 tokens
 | Question group | Answerable (dev) | Best setup on dev | Score | BM25, 500-token chunks | Holdout (scored once) |
 |---|---|---|---|---|---|
 | FastAPI, my questions | 20 | structure chunks + bge-small | 65% | 45% | 9 questions: all setups 56% except BM25 at 500 tokens (44%); too few to separate |
-| FastAPI, LLM-written | 39 | structure chunks + hybrid | 79% | 62% | 16 questions: best structure + bge-small 75%; the dev pick 69%, not clearly worse |
+| FastAPI, LLM-written | 39 | structure chunks + hybrid | 79% | 62% | 16 questions: best 500-token chunks + hybrid 75%; the dev pick 69%, not clearly worse |
 | SQuAD | 28 | 500-token chunks + hybrid | 100% | 93% | 12 questions: 6 of 9 setups at 100%, the rest 92%; none clearly worse |
 
 FastAPI is much harder than SQuAD. There, smaller single-section chunks and search by meaning (alone or mixed with keywords) do best, and keyword search alone is clearly worse on the LLM-written questions. Each run writes `results/<date>_<split>/REPORT.md` (a plain-language summary) plus CSV files; `results/` is not pushed, so run the command to reproduce.
