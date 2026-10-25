@@ -253,3 +253,10 @@ def test_real_fastapi_corpus_structure_chunks_keep_every_intro_with_its_block(to
                 too_big = len(tok(text[prev["start"]:e["end"]], add_special_tokens=False)["input_ids"]) > 500
                 broken += not (together or too_big)
     assert broken == 0
+
+def test_a_long_paragraph_after_a_block_is_not_joined_to_it(tok):
+    # only a short paragraph (at most 60 tokens) after a block explains it; a long one is its own unit
+    long_para = " ".join(["This long paragraph talks about something else entirely."] * 12)
+    md = "Intro:\n\n```python\nx = 1\n```\n\n" + long_para
+    chunks = chunk_structure("p.md", md, tok, size=60)
+    assert chunks[0]["text"] == "Intro:\n\n```python\nx = 1\n```"

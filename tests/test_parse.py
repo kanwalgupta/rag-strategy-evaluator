@@ -90,3 +90,15 @@ def test_real_corpora_every_element_is_an_exact_slice_and_nothing_is_left_out():
             assert text[last:e["start"]].strip() == "", (path.name, e)       # only blank space between elements
             last = e["end"]
         assert text[last:].strip() == "", path.name
+
+
+def test_a_box_end_marker_inside_code_does_not_end_the_box():
+    text = "/// note\n\n```text\n///\n```\n\nStill in the box.\n\n///\n\nAfter."
+    els = parse_markdown(text)
+    assert [e["type"] for e in els] == ["box", "paragraph"]
+    assert text[els[0]["start"]:els[0]["end"]].endswith("Still in the box.\n\n///")
+
+
+def test_numbered_lists_are_lists():
+    text = "Steps:\n\n1. Install\n2. Run\n3) Test"
+    assert [e["type"] for e in parse_markdown(text)] == ["paragraph", "list"]
