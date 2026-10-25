@@ -131,7 +131,7 @@ A **random-order** run is graded only as a ruler check (GRADING_RULES section 6)
 
 ## Results
 
-Found within the 2,000-token budget (dev results/2026-10-25_010723_dev; holdout results/2026-10-25_010756_holdout, scored once): my questions, dev (20) best structure chunks + bge-small 65%, BM25 at 500 tokens 45%; holdout (9) all setups 56% except BM25 at 500 tokens 44%, too few to separate. LLM-written, dev (39) best structure chunks + hybrid 79%, every BM25 setup clearly worse; holdout (16) best 500-token chunks + hybrid 75%, the dev pick (structure + hybrid) 69% and not clearly worse. Lists are rarely complete in the top 10 (an "all" row needs every item; the share of pieces column shows the near misses), and many answers sit across element types ("mixed").
+Found within the 2,000-token budget (dev results/2026-10-25_011601_dev; holdout results/2026-10-25_010756_holdout, scored once): my questions, dev (20) best structure chunks + bge-small 65%, BM25 at 500 tokens 45%; holdout (9) all setups 56% except BM25 at 500 tokens 44%, too few to separate. LLM-written, dev (39) best structure chunks + hybrid 79%, every BM25 setup clearly worse; holdout (16) best 500-token chunks + hybrid 75%, the dev pick (structure + hybrid) 69% and not clearly worse. Lists are rarely complete in the top 10 (an "all" row needs every item; the share of pieces column shows the near misses), and many answers sit across element types ("mixed").
 
 ## What's missing
 
