@@ -16,7 +16,7 @@ from pathlib import Path
 
 from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokenizer
 from evaluation.grader import (answer_location, found_at_k, found_within_budget, is_fully_covered, is_touched,
-                               reciprocal_rank)
+                               reciprocal_rank, share_at_k)
 from evaluation.parse import parse
 from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, HybridSearch, random_search
 from evaluation.tokens import GeneratorTokens
@@ -52,6 +52,7 @@ def grade(row, ranked, tokens=None):
     out["rr"] = reciprocal_rank(row, ranked)
     out["fully10"] = found_at_k(row, ranked, 10, span_test=is_fully_covered)
     out["touched10"] = found_at_k(row, ranked, 10, span_test=is_touched)
+    out["pieces10"] = share_at_k(row, ranked, 10)                    # share of needed pieces in the top 10
     if tokens is not None:
         out["budget"] = found_within_budget(row, ranked, BUDGET, tokens.count, tokens.keep_end)
     out["rank"] = round(1 / out["rr"]) if out["rr"] else None          # 1..10, or None if not in the top 10
@@ -93,7 +94,7 @@ def unanswerable_counts(questions):
 def summarize(results):
     n = len(results)
     s = {"n": n}
-    for key in [f"top{k}" for k in KS] + ["fully10", "touched10", "budget"]:
+    for key in [f"top{k}" for k in KS] + ["fully10", "touched10", "pieces10", "budget"]:
         if key in results[0]:
             s[key] = sum(r[key] for r in results) / n
     s["mrr"] = sum(r["rr"] for r in results) / n
@@ -116,7 +117,7 @@ def print_table(title, rows):
         print(f"  {title}: n = {n}, too few to compare")
         return []
     print(f"\n  {title} (n = {n}; one question = {100 / n:.1f} points)")
-    print(f"    {'method':10} {'top 1':>6} {'top 3':>6} {'top 5':>6} {'top 10':>7} {'MRR':>6} {'fully':>6} {'touched':>8} {'budget':>7}")
+    print(f"    {'method':10} {'top 1':>6} {'top 3':>6} {'top 5':>6} {'top 10':>7} {'MRR':>6} {'fully':>6} {'touched':>8} {'pieces':>7} {'budget':>7}")
     out, base = [], {r["id"]: r["rr"] for r in rows if r["method"] == "BM25"}
     for m in METHODS:
         mine = [r for r in rows if r["method"] == m]
@@ -130,7 +131,7 @@ def print_table(title, rows):
             s.update(vs_bm25_better=better, vs_bm25_worse=worse, vs_bm25_p=sign_test(better, worse))
             vs = f"   vs BM25: better {better}, worse {worse}, p = {s['vs_bm25_p']:.2f}"
         print(f"    {m:10} {s['top1']:6.0%} {s['top3']:6.0%} {s['top5']:6.0%} {s['top10']:7.0%} {s['mrr']:6.2f} "
-              f"{s['fully10']:6.0%} {s['touched10']:8.0%} {s.get('budget', 0):7.0%}{vs}")
+              f"{s['fully10']:6.0%} {s['touched10']:8.0%} {s['pieces10']:7.0%} {s.get('budget', 0):7.0%}{vs}")
         out.append({"slice": title, "method": m, **s})
     return out
 
@@ -151,7 +152,8 @@ def main():
     tok, gen = load_tokenizer(), GeneratorTokens()
     per_question, summary, speed, settings_chunks = [], [], [], {}
     print(f"Results: {args.split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
-          f" fully / touched = all / any of the answer in the top 10; budget = found within the first {BUDGET} {gen.name}"
+          f" fully / touched = every needed piece fully / at least partly in the top 10; pieces = average share of needed"
+          f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {BUDGET} {gen.name}"
           " tokens of results (fair across chunk sizes). Unanswerable questions are skipped (graded at the answer step).")
     for corpus in corpora:
         questions = work[corpus]

@@ -455,3 +455,31 @@ def test_all_rows_without_piece_numbers_work_as_before():
 def test_reciprocal_rank_counts_the_rank_where_the_last_piece_arrives_with_any_copy():
     lst = [chunk(0, 2000, "bigger.md")] + [JUNK] * 3 + [chunk(0, 2000, "meta.md")] + [JUNK] * 5
     assert reciprocal_rank(K23, lst) == 1 / 5                           # copy A2 at rank 1, copy B3 at rank 5
+
+# --- share of pieces found: partial credit for "all" rows (GRADING_RULES section 5; Kanwal 2026-10-07) ---------
+def test_share_counts_pieces_not_copies():
+    from evaluation.grader import share_found
+    assert share_found(K23, [chunk(0, 2000, "config.md"), chunk(0, 2000, "bigger.md")]) == 0.5   # 2 copies, 1 piece
+    assert share_found(K23, [chunk(0, 2000, "meta.md")]) == 0.5                                 # piece 2 only
+    assert share_found(K23, [chunk(0, 2000, "bigger.md"), chunk(0, 2000, "index.md")]) == 1.0
+    assert share_found(K23, [JUNK]) == 0.0
+
+
+def test_share_of_a_list_with_six_of_eight_items():
+    from evaluation.grader import share_found
+    row = {"gold_mode": "all", "gold": [{"doc": "t.md", "start": 100 * i, "end": 100 * i + 20, "piece": i + 1}
+                                        for i in range(8)]}
+    assert share_found(row, [chunk(0, 590, "t.md")]) == 6 / 8           # items at 0..520 hit, 600 and 700 not
+
+
+def test_share_of_an_any_row_is_one_or_zero():
+    from evaluation.grader import share_at_k
+    row = {"gold": [P1]}
+    assert share_at_k(row, [chunk(0, 2000, "oil.txt")], 10) == 1.0
+    assert share_at_k(row, [JUNK] * 10 + [chunk(0, 2000, "oil.txt")], 10) == 0.0               # rank 11: outside
+
+
+def test_share_at_k_refuses_unanswerable_rows():
+    from evaluation.grader import share_at_k
+    with pytest.raises(ValueError):
+        share_at_k({"id": "x", "gold": []}, [JUNK], 10)

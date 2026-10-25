@@ -58,11 +58,30 @@ def is_found(row, chunks, span_test=None):
     span_test = span_test or is_hit
     if mode == "any":
         return any(span_test(span, chunks) for span in pieces)          # OR: at least one copy is a hit
-    groups = {}
-    for i, span in enumerate(pieces):
-        groups.setdefault(span.get("piece", f"own-{i}"), []).append(span)
     return all(any(span_test(copy, chunks) for copy in copies)           # AND across pieces,
-               for copies in groups.values())                           # OR across the copies of each piece
+               for copies in _piece_groups(row).values())               # OR across the copies of each piece
+
+
+def _piece_groups(row):
+    """An "all" row's spans grouped by piece: spans with the same "piece" number are copies; a span without one is
+    its own piece."""
+    groups = {}
+    for i, span in enumerate(row["gold"]):
+        groups.setdefault(span.get("piece", f"own-{i}"), []).append(span)
+    return groups
+
+
+def share_found(row, chunks, span_test=None):
+    """The share of needed pieces that are hit (GRADING_RULES section 5): for an "all" row, pieces with at least one
+    copy hit / all pieces, e.g. 6 of 8 list items = 0.75 ("incomplete but not wrong"; Kanwal, 2026-10-07: 2 of 3
+    pieces is a better near-miss than 0 of 3). For an "any" row there is one piece, so it is 1.0 or 0.0."""
+    if len(row["gold"]) == 0:
+        return 0.0
+    span_test = span_test or is_hit
+    if row.get("gold_mode", "any").lower() != "all":
+        return 1.0 if is_found(row, chunks, span_test) else 0.0
+    groups = _piece_groups(row).values()
+    return sum(any(span_test(copy, chunks) for copy in copies) for copies in groups) / len(groups)
 
 
 def _must_be_answerable(row):
@@ -80,6 +99,12 @@ def found_at_k(row, ranked_chunks, k, span_test=None):
     """
     _must_be_answerable(row)
     return is_found(row, ranked_chunks[:k], span_test)
+
+
+def share_at_k(row, ranked_chunks, k, span_test=None):
+    """share_found using only the top k chunks."""
+    _must_be_answerable(row)
+    return share_found(row, ranked_chunks[:k], span_test)
 
 
 def reciprocal_rank(row, ranked_chunks, max_k=10):

@@ -32,6 +32,13 @@ def test_summary_averages_by_hand():
     assert s["top1"] == pytest.approx(1 / 3)
     assert s["top3"] == pytest.approx(2 / 3)
     assert s["mrr"] == pytest.approx(0.5)
+    assert s["pieces10"] == pytest.approx(2 / 3)                         # one-piece rows: 1, 1, 0
+
+
+def test_summary_pieces_gives_partial_credit_to_an_all_row():
+    two = {"id": "fa-x", "gold_mode": "all", "gold": [{**GOLD, "piece": 1}, {"doc": "N.txt", "start": 9000, "end": 9020, "piece": 2}]}
+    g = grade(two, [HIT] + [JUNK] * 9)                                   # piece 1 in HIT, piece 2 nowhere
+    assert g["top10"] is False and g["pieces10"] == 0.5
 
 
 def test_run_stops_with_a_message_when_there_is_nothing_to_score(monkeypatch):
