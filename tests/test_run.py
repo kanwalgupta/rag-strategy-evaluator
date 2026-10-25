@@ -77,6 +77,20 @@ def test_tag_slices_put_a_question_with_two_tags_in_both():
 
 def test_unanswerable_counted_per_group_and_tag():
     from evaluation.run import unanswerable_counts
-    qs = [{"id": "fa-1", "gold": [], "tags": ["false-premise"]}, {"id": "fa-2", "gold": [], "tags": None},
-          {"id": "hw-1", "gold": [], "tags": []}, {"id": "fa-3", "gold": [GOLD], "tags": ["false-premise"]}]
-    assert unanswerable_counts(qs) == {"FastAPI": 2, "hand-written": 1, "tag false-premise": 1}
+    qs = [{"id": "fa-1", "source": "llm-written", "gold": [], "tags": ["false-premise"]},
+          {"id": "fa-2", "source": "hand-written", "gold": [], "tags": None},
+          {"id": "hw-1", "source": "hand-written", "gold": [], "tags": []},
+          {"id": "fa-3", "source": "llm-written", "gold": [GOLD], "tags": ["false-premise"]}]
+    assert unanswerable_counts(qs) == {"FastAPI llm-written": 1, "FastAPI hand-written": 1, "hand-written": 1,
+                                       "tag false-premise": 1}
+
+
+def test_fastapi_questions_are_grouped_by_who_wrote_them():
+    from evaluation.run import group_of
+    assert group_of({"id": "fa-001", "source": "hand-written"}) == "FastAPI hand-written"
+    assert group_of({"id": "fa-041", "source": "llm-written"}) == "FastAPI llm-written"
+    assert group_of({"id": "hw-001", "source": "hand-written"}) == "hand-written"      # SQuAD files keep one group each
+    from evaluation.run import make_slices
+    rows = [{"id": "fa-1", "group": "FastAPI hand-written", "kind": "", "where": "", "tags": ""},
+            {"id": "fa-2", "group": "FastAPI llm-written", "kind": "", "where": "", "tags": ""}]
+    assert make_slices(rows) == [("group", "FastAPI hand-written"), ("group", "FastAPI llm-written")]

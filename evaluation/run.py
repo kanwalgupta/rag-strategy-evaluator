@@ -27,6 +27,7 @@ FASTAPI = ROOT / "evaluation" / "fastapi"
 QUESTION_FILES = ["questions.jsonl", "questions_handwritten.jsonl", "questions_edgecases.jsonl"]
 CORPORA = {"squad": (SQUAD, QUESTION_FILES), "fastapi": (FASTAPI, ["questions.jsonl"])}
 GROUPS = {"sq": "SQuAD", "hw": "hand-written", "ec": "edge-case", "fa": "FastAPI"}   # edge cases are kept apart
+SPLIT_BY_SOURCE = {"fa"}                              # one file, two writers: Kanwal's and LLM-written questions compared
 CHUNKINGS = {"size-500": ("size", 500), "size-200": ("size", 200), "structure": ("structure", 500)}
 METHODS = ["random", "BM25", "bge-small", "hybrid"]
 KS = [1, 3, 5, 10]
@@ -57,10 +58,16 @@ def grade(row, ranked, tokens=None):
     return out
 
 
+def group_of(q):
+    """The results group of a question: its file (id prefix), and for FastAPI also who wrote it."""
+    prefix = q["id"][:2]
+    return f"{GROUPS[prefix]} {q['source']}" if prefix in SPLIT_BY_SOURCE else GROUPS[prefix]
+
+
 def make_slices(rows):
     """The slices a table is printed for: every group, then every where / kind / tag value when there is more than one.
     A question has one kind but zero or more tags, so a question with two tags appears in both tag slices."""
-    slices = [("group", g) for g in GROUPS.values()]
+    slices = [("group", g) for g in sorted({r["group"] for r in rows})]
     for label in ("where", "kind"):
         values = sorted({r[label] for r in rows if r[label]})
         if len(values) > 1:
@@ -78,7 +85,7 @@ def unanswerable_counts(questions):
     counts = {}
     for q in questions:
         if not q["gold"]:
-            for key in [GROUPS[q["id"][:2]]] + [f"tag {t}" for t in q.get("tags") or []]:
+            for key in [group_of(q)] + [f"tag {t}" for t in q.get("tags") or []]:
                 counts[key] = counts.get(key, 0) + 1
     return counts
 
@@ -172,7 +179,7 @@ def main():
                     t0 = time.perf_counter()
                     ranked = searches[m](arg)
                     times[m].append(1000 * (time.perf_counter() - t0))
-                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": GROUPS[q["id"][:2]],
+                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
                                  "where": where[q["id"]], "method": m,
                                  "ms": round(times[m][-1], 2), **grade(q, ranked, gen)})

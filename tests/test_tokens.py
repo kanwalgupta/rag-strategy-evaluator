@@ -17,6 +17,7 @@ def test_counts_with_gpt_4o_mini_tokenizer(gen):
 @pytest.mark.parametrize("text", [
     "You can declare optional query parameters, by setting their default to None.",
     "Montréal, Zürich and São Paulo. Emoji 🙂 and 北京 too.",
+    "Waiting 🕙 again, then ⏸🔀⏯ code. 🚨 Keep in mind.",               # emoji of 2-3 tokens each (FastAPI pages)
     "```python\nasync def read_item(q: str | None = None):\n    return q\n```",
 ])
 def test_keep_end_is_always_an_exact_prefix_of_whole_tokens(gen, text):

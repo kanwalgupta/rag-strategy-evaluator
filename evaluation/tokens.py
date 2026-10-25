@@ -14,11 +14,15 @@ class GeneratorTokens:
 
     def keep_end(self, text, n):
         """Number of characters covered by the first n whole tokens: an exact prefix of `text`, taken from the
-        tokenizer's own offsets, never from re-decoded text. If a token splits a character, it is dropped."""
+        tokenizer's own offsets, never from re-decoded text. If a token splits a character (an emoji can be 2-3
+        tokens), it is dropped: tiktoken raises an error for a cut inside a character, so that is caught too."""
         ids = self.encoding.encode(text)[:n]
         while ids:
-            prefix, _ = self.encoding.decode_with_offsets(ids)
-            if text.startswith(prefix):
+            try:
+                prefix, _ = self.encoding.decode_with_offsets(ids)
+            except UnicodeDecodeError:
+                prefix = None
+            if prefix is not None and text.startswith(prefix):
                 return len(prefix)
             ids = ids[:-1]
         return 0

@@ -1,5 +1,7 @@
 # Check every test-set row against the rules in GRADING_RULES.md (sections 1 and 8). Exits with an error if any row breaks a rule.
 import json, os, string, sys
+
+sys.stdout.reconfigure(encoding="utf-8")              # the FastAPI pages contain emoji
 from collections import Counter
 
 CORPUS_DOCS = {"squad": "evaluation/squad/docs", "fastapi": "evaluation/fastapi/docs"}
@@ -26,12 +28,15 @@ for c, texts in corpus_texts.items():
             problems.append(f"{CORPUS_DOCS[c]}/{name}: contains \\r")
 
 def bad_ending(s):
-    # Rule 8.3: no leading/trailing spaces or punctuation, except a closing bracket/quote whose opening one is inside the text.
+    # Rule 8.3: no leading/trailing spaces or punctuation, except a closing mark whose opening one is inside the text:
+    # brackets, braces and quotes, and in Markdown a closing backtick, * or _ (emphasis) or the > of an HTML tag; and a % after a digit.
     if s != s.strip():
         return True
-    pairs = {")": "(", "]": "[", '"': '"', "'": "'", "”": "“", "’": "‘"}
+    pairs = {")": "(", "]": "[", '"': '"', "'": "'", "”": "“", "’": "‘", "}": "{", "`": "`", "*": "*", "_": "_", ">": "<"}
     if s[-1] in pairs:
         return pairs[s[-1]] not in s[:-1]
+    if s[-1] == "%" and len(s) > 1 and s[-2].isdigit():
+        return False
     return s[-1] in string.punctuation
 
 for path, (prefix, corpus) in FILES.items():
