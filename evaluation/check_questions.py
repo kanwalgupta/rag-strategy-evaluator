@@ -12,7 +12,7 @@ FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "ref
 KINDS = {"fact", "exact term", "how-to", "why", "yes/no", "list", "comparison", "chained"}   # DECISIONS 2026-10-21
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written"}
-TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology"}
+TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology", "paraphrase"}
 
 # Read files without line-ending translation, so a stray "\r" is caught instead of hidden.
 corpus_texts = {c: {name: open(f"{d}/{name}", encoding="utf-8", newline="").read() for name in os.listdir(d)}
@@ -66,7 +66,7 @@ for path, (prefix, corpus) in FILES.items():
         gold = r["gold"]
         if ("gold_mode" in r) != (len(gold) > 1) or str(r.get("gold_mode", "any")).lower() not in ("any", "all"):   # capitals ignored: "All" = "all"
             bad("gold_mode must be 'any' or 'all' (capitals ignored), and only on rows with more than one span")
-        # pieces (DECISIONS 2026-10-25): in an "all" row, spans with the same "piece" number are copies of one piece
+        # pieces (DECISIONS 2026-10-24): in an "all" row, spans with the same "piece" number are copies of one piece
         numbered = [g for g in gold if "piece" in g]
         if numbered:
             if r.get("gold_mode", "any").lower() != "all" or len(numbered) != len(gold):

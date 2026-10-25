@@ -42,7 +42,7 @@ def is_found(row, chunks, span_test=None):
     - "any" (the default): found when at least one span is a hit -- several copies, one is enough (e.g. ec-018).
     - "all": found only when every needed piece is a hit -- the answer needs passages from different places (e.g.
       ec-011). In an "all" row, spans may carry a "piece" number: spans with the same number are copies of one
-      piece, and any one copy is enough for that piece (AND across pieces, OR across copies; DECISIONS 2026-10-25).
+      piece, and any one copy is enough for that piece (AND across pieces, OR across copies; DECISIONS 2026-10-24).
       A span without a number is its own piece, so older rows work unchanged.
     Capitals are ignored ("All" = "all"); any other word is an error, never a quiet fallback to "any".
     A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.

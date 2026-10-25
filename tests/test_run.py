@@ -60,3 +60,23 @@ def test_sign_test_by_hand():
     assert sign_test(0, 0) == 1.0
     assert sign_test(5, 1) == pytest.approx(14 / 64)                     # 2 x (1 + 6) / 2^6 = 0.219
     assert sign_test(12, 3) == pytest.approx(2 * sum(math.comb(15, i) for i in range(4)) / 2 ** 15)
+
+
+def test_tag_slices_put_a_question_with_two_tags_in_both():
+    from evaluation.run import in_slice, make_slices
+    rows = [{"id": "fa-1", "group": "FastAPI", "kind": "list", "where": "code", "tags": "exclusion;paraphrase"},
+            {"id": "fa-2", "group": "FastAPI", "kind": "list", "where": "code", "tags": "paraphrase"},
+            {"id": "fa-3", "group": "FastAPI", "kind": "list", "where": "code", "tags": ""}]
+    slices = make_slices(rows)
+    assert ("tag", "exclusion") in slices and ("tag", "paraphrase") in slices
+    assert ("kind", "list") not in slices                                # one value only: no extra table
+    assert [r["id"] for r in rows if in_slice(r, "tag", "paraphrase")] == ["fa-1", "fa-2"]
+    assert [r["id"] for r in rows if in_slice(r, "tag", "exclusion")] == ["fa-1"]
+    assert not in_slice(rows[2], "tag", "")                              # untagged rows are in no tag slice
+
+
+def test_unanswerable_counted_per_group_and_tag():
+    from evaluation.run import unanswerable_counts
+    qs = [{"id": "fa-1", "gold": [], "tags": ["false-premise"]}, {"id": "fa-2", "gold": [], "tags": None},
+          {"id": "hw-1", "gold": [], "tags": []}, {"id": "fa-3", "gold": [GOLD], "tags": ["false-premise"]}]
+    assert unanswerable_counts(qs) == {"FastAPI": 2, "hand-written": 1, "tag false-premise": 1}

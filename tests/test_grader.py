@@ -423,7 +423,7 @@ def test_where_the_answer_sits_uses_the_element_holding_most_of_it():
     assert answer_location(two, elements) == "mixed"
     assert answer_location({"gold": []}, elements) is None
 
-# --- "all" with copies: AND across pieces, OR across the copies of each piece (DECISIONS 2026-10-25) ------------
+# --- "all" with copies: AND across pieces, OR across the copies of each piece (DECISIONS 2026-10-24) ------------
 # K23 "Are tags used in Swagger UI?": piece 1 (tags are used by the docs UI) has 2 copies, piece 2 (the docs UI is
 # Swagger UI) has 3; any copy of each piece together answers the question.
 K23 = {"gold_mode": "all", "gold": [

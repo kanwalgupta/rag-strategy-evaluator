@@ -3,8 +3,8 @@
 #   python -m evaluation.run --corpus squad --chunking size-500     a quicker partial run
 #   python -m evaluation.run --split holdout        holdout: once, at the end of a week that tuned settings on dev
 # For each corpus that has answerable questions and each chunking (500 tokens, 200 tokens, structure), it runs random /
-# BM25 / bge-small / hybrid, grades every ranked list, and prints tables split by group, by where the answer sits and by
-# question kind, with each method compared to BM25 question by question, and search speed. Results go to results/.
+# BM25 / bge-small / hybrid, grades every ranked list, and prints tables split by group, by where the answer sits, by
+# question kind and by tag, with each method compared to BM25 question by question, and search speed. Results go to results/.
 import argparse
 import csv
 import json
@@ -55,6 +55,32 @@ def grade(row, ranked, tokens=None):
         out["budget"] = found_within_budget(row, ranked, BUDGET, tokens.count, tokens.keep_end)
     out["rank"] = round(1 / out["rr"]) if out["rr"] else None          # 1..10, or None if not in the top 10
     return out
+
+
+def make_slices(rows):
+    """The slices a table is printed for: every group, then every where / kind / tag value when there is more than one.
+    A question has one kind but zero or more tags, so a question with two tags appears in both tag slices."""
+    slices = [("group", g) for g in GROUPS.values()]
+    for label in ("where", "kind"):
+        values = sorted({r[label] for r in rows if r[label]})
+        if len(values) > 1:
+            slices += [(label, v) for v in values]
+    slices += [("tag", t) for t in sorted({t for r in rows for t in r["tags"].split(";") if t})]
+    return slices
+
+
+def in_slice(row, label, value):
+    return bool(value) and value in row["tags"].split(";") if label == "tag" else row[label] == value
+
+
+def unanswerable_counts(questions):
+    """Unanswerable questions per group and per tag: they have no answer location, so they are counted, not scored."""
+    counts = {}
+    for q in questions:
+        if not q["gold"]:
+            for key in [GROUPS[q["id"][:2]]] + [f"tag {t}" for t in q.get("tags") or []]:
+                counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def summarize(results):
@@ -147,18 +173,15 @@ def main():
                     ranked = searches[m](arg)
                     times[m].append(1000 * (time.perf_counter() - t0))
                     rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": GROUPS[q["id"][:2]],
-                                 "kind": q.get("kind", ""), "where": where[q["id"]], "method": m,
+                                 "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
+                                 "where": where[q["id"]], "method": m,
                                  "ms": round(times[m][-1], 2), **grade(q, ranked, gen)})
             per_question += rows
+            skipped = ", ".join(f"{k} {v}" for k, v in sorted(unanswerable_counts(questions).items()))
             print(f"\n=== {corpus} / {chunking}: {len(chunks)} chunks, {len(answerable)} answerable questions, "
-                  f"{len(questions) - len(answerable)} unanswerable skipped")
-            slices = [("group", g) for g in GROUPS.values()]
-            for label in ("where", "kind"):
-                values = sorted({r[label] for r in rows if r[label]})
-                if len(values) > 1:
-                    slices += [(label, v) for v in values]
-            for label, value in slices:
-                part = [r for r in rows if r[label] == value]
+                  f"{len(questions) - len(answerable)} unanswerable skipped" + (f" ({skipped})" if skipped else ""))
+            for label, value in make_slices(rows):
+                part = [r for r in rows if in_slice(r, label, value)]
                 if part:
                     for s in print_table(f"{label} = {value}", part):
                         summary.append({"corpus": corpus, "chunking": chunking, **s})
