@@ -10,28 +10,44 @@ Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists a
 
 Week 1 (done): the test set and the grading rules.
 Week 2 (done, PR #2): grader, chunker, three searches (random, BM25, bge-small) and the run command.
-Week 3 (in progress): FastAPI corpus, chunking variants, hybrid search. The plan is in `docs/DECISIONS.md`.
+Week 3 (PR #3, due Oct 27): FastAPI corpus and 107 labeled questions, 200-token and structure chunking, hybrid search, the text budget, margins of error, and a recommendation per question group (REPORT.md). The plan is in `docs/DECISIONS.md`.
+
+## Results so far (directional: small groups)
+
+Main score: the share of questions whose answer is inside the first 2,000 tokens of search results (the same amount of text for every chunk size).
+
+| Question group | Answerable (dev) | Best setup on dev | Score | BM25, 500-token chunks | Holdout (scored once) |
+|---|---|---|---|---|---|
+| FastAPI, my questions | 20 | structure chunks + bge-small | 65% | 45% | 9 questions: all setups 56% except BM25 at 500 tokens (44%); too few to separate |
+| FastAPI, LLM-written | 39 | structure chunks + hybrid | 79% | 62% | 16 questions: best structure + bge-small 75%; the dev pick 69%, not clearly worse |
+| SQuAD | 28 | 500-token chunks + hybrid | 100% | 93% | 12 questions: 6 of 9 setups at 100%, the rest 92%; none clearly worse |
+
+FastAPI is much harder than SQuAD. There, smaller single-section chunks and search by meaning (alone or mixed with keywords) do best, and keyword search alone is clearly worse on the LLM-written questions. Each run writes `results/<date>_<split>/REPORT.md` (a plain-language summary) plus CSV files; `results/` is not pushed, so run the command to reproduce.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
 | `evaluation/GRADING_RULES.md` | How search results are graded: what counts as a hit, the metrics, edge cases, and how questions are labeled. Starts with a one-page summary. |
-| `evaluation/DATA_NOTES.md` | What's in the test set, how it was checked, hard cases, label fixes, what's missing. |
+| `evaluation/DATA_NOTES.md` | What's in both test sets, how they were made, labeled and checked, hard cases, label fixes, what's missing. |
 | `evaluation/squad/docs/` | The corpus: 32 Wikipedia articles from SQuAD v2, one file per article — 20 the questions come from, plus 12 close-topic distractor articles. |
-| `evaluation/squad/questions*.jsonl` | The test set: 87 questions, each with the file and character positions of its answer. |
+| `evaluation/squad/questions*.jsonl` | The SQuAD test set: 87 questions, each with the file and character positions of its answer. |
+| `evaluation/fastapi/questions.jsonl` | The FastAPI test set: 107 questions (40 written by me, 67 LLM-written in my style), each with its kind, answer positions and notes on how it was labeled. |
 | `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
 | `evaluation/grader.py` | The grader: compares returned chunk positions with answer positions (half rule, any/all, found in top k, reciprocal rank). |
 | `evaluation/parse.py` | Turns a document into typed pieces (heading, paragraph, code, list, table, box) with exact positions; plain text and Markdown. |
-| `evaluation/chunker.py` | Two ways to cut documents, both with exact character positions: by size (up to 500 bge tokens, 10% overlap, only between words) and by structure (sections and whole units: an intro paragraph stays with its code, list, table or box). |
+| `evaluation/chunker.py` | Two ways to cut documents, both with exact character positions: by size (500 or 200 bge tokens, 10% overlap, only between words) and by structure (sections and whole units: an intro paragraph stays with its code, list, table or box). |
 | `evaluation/search.py` | The searches: random order (ruler check), BM25 keyword search, bge-small search by meaning, and hybrid (both merged by reciprocal rank fusion). |
-| `evaluation/run.py` | One command: for each corpus and chunking (500, 200, structure), runs random / BM25 / bge-small / hybrid, grades, and prints tables split by group, where the answer sits and question kind, with comparisons to BM25 and search speed; saves results to `results/`. |
+| `evaluation/run.py` | One command: for each corpus and chunking (500, 200, structure), runs random / BM25 / bge-small / hybrid, grades, and prints tables split by group, answer shape, where the answer sits, question kind and tag, with comparisons to BM25 (sign test, bootstrap range) and search speed. Recommends a setup per question group and saves REPORT.md and CSV files to `results/` (not pushed). Files no parser reads are reported. |
 | `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
-| `tests/` | Unit tests for the grader, chunker, searches and table arithmetic. |
+| `tests/` | Unit tests for the grader, parser, chunker, searches, token counting, checker rules, tables and the recommendation (160 tests). |
+| `evaluation/tokens.py` | Counts tokens with gpt-4o-mini's tokenizer, for the text budget. |
+| `evaluation/splits.py` | The seeded dev/holdout split rule, checked by `check_questions.py`. |
+| `evaluation/rare_word_check.py` | Does BM25's lead on SQuAD come from rare-word questions? (reads the latest results run) |
 | `evaluation/fastapi/docs/` | The second corpus: 98 pages of the FastAPI docs (tutorial, advanced and the top-level overview pages), with the code examples inserted; FastAPI's MIT licence in `evaluation/fastapi/LICENSE`. |
 | `evaluation/build_fastapi_set.py` | Builds that corpus from one pinned FastAPI commit. |
-| `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph (rough leakage check). |
+| `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph, for SQuAD and FastAPI (rough leakage check; also checks the `paraphrase` tag). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
 
 ## Run
@@ -43,15 +59,16 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt     # Windows; on Mac/Linux use .venv/bin/python
 ```
 
-`check_questions.py` and `word_overlap.py` need only standard Python. The first test run downloads bge-small (pinned version, about 130 MB).
+`check_questions.py` and `word_overlap.py` need only standard Python. The first test run downloads bge-small (pinned version, about 130 MB) and gpt-4o-mini's tokenizer file (tiktoken). Use the venv's python (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere) or activate the venv first.
 
 ```
 python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)
 python evaluation/build_fastapi_set.py   # rebuild the FastAPI corpus from the pinned commit (needs git)
 python evaluation/check_questions.py     # check all questions; prints counts and "All rows pass."
-python evaluation/word_overlap.py        # question-vs-passage word overlap, SQuAD vs hand-written
-python -m pytest -q                      # all unit tests (grader, chunker, searches, table)
-python -m evaluation.run                 # every corpus x chunking x search on the dev questions: print and save the tables
+python evaluation/word_overlap.py        # question-vs-passage word overlap, SQuAD and FastAPI
+python -m pytest -q                      # all unit tests
+python -m evaluation.run                 # every corpus x chunking x search on the dev questions: tables, REPORT.md, CSVs
+python -m evaluation.run --split holdout # the held-back questions: once, at the end of a week that tuned on dev
 ```
 
 SQuAD v2 and the Wikipedia text are licensed CC BY-SA 4.0.
