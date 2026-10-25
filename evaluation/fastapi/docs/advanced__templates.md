@@ -79,7 +79,6 @@ You could also use `from starlette.templating import Jinja2Templates`.
 Then you can write a template at `templates/item.html` with, for example:
 
 ```jinja hl_lines="7"
-```html
 <html>
 <head>
     <title>Item Details</title>
@@ -89,7 +88,6 @@ Then you can write a template at `templates/item.html` with, for example:
     <h1><a href="{{ url_for('read_item', id=id) }}">Item ID: {{ id }}</a></h1>
 </body>
 </html>
-```
 ```
 
 ### Template Context Values
@@ -137,7 +135,6 @@ For example, if your application is served at `https://example.com`, with an ID 
 For links to the same site, you can use the `.path` attribute to get only the URL path, for example, in `templates/item_path.html`:
 
 ```jinja hl_lines="4 7"
-```html
 <html>
 <head>
     <title>Item Details</title>
@@ -147,7 +144,6 @@ For links to the same site, you can use the `.path` attribute to get only the UR
     <h1><a href="{{ url_for('read_item', id=id).path }}">Item ID: {{ id }}</a></h1>
 </body>
 </html>
-```
 ```
 
 Pass the template's name to `TemplateResponse`:
@@ -181,7 +177,6 @@ If your application is behind a proxy, configure forwarded headers and `root_pat
 You can also use `url_for()` inside of the template, and use it, for example, with the `StaticFiles` you mounted with the `name="static"`.
 
 ```jinja hl_lines="4"
-```html
 <html>
 <head>
     <title>Item Details</title>
@@ -192,16 +187,13 @@ You can also use `url_for()` inside of the template, and use it, for example, wi
 </body>
 </html>
 ```
-```
 
 In this example, it would link to a CSS file at `static/styles.css` with:
 
 ```CSS hl_lines="4"
-```css
 h1 {
     color: green;
 }
-```
 ```
 
 And because you are using `StaticFiles`, that CSS file would be served automatically by your **FastAPI** application at the URL `/static/styles.css`.

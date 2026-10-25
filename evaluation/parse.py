@@ -5,6 +5,14 @@
 import re
 
 LIST_ITEM = re.compile(r"^\s*([-*+]|\d+[.)])\s")
+FENCE = re.compile(r"^(`{3,}|~{3,})")                             # ``` or ~~~, three or more
+HEADING = re.compile(r"^ {0,3}#{1,6}(\s|$)")                     # "# Title"; not "#hashtag", not indented 4+ (code)
+
+
+def _closes(line, fence):
+    """A closing fence: the same character, at least as long, and nothing else (an inner ```html opens, never closes)."""
+    s = line.strip()
+    return s.startswith(fence) and set(s) == {fence[0]}
 
 
 def _lines(text):
@@ -47,24 +55,27 @@ def parse_markdown(text):
         if not s:
             i += 1
             continue
-        if s.startswith("```"):                                   # code: up to the closing fence
+        if FENCE.match(s):                                        # code: up to the matching closing fence
+            fence = FENCE.match(s).group(1)
             j = i + 1
-            while j < n and not lines[j][2].strip().startswith("```"):
+            while j < n and not _closes(lines[j][2], fence):
                 j += 1
             add("code", i, min(j, n - 1))
             i = j + 1
         elif re.match(r"^///\s*\w", s):                           # box: up to a line that is only ///
-            j, in_code = i + 1, False
+            j, fence = i + 1, None
             while j < n:
                 t = lines[j][2].strip()
-                if t.startswith("```"):
-                    in_code = not in_code
-                elif t == "///" and not in_code:
+                if fence is None and FENCE.match(t):
+                    fence = FENCE.match(t).group(1)
+                elif fence is not None and _closes(t, fence):
+                    fence = None
+                elif t == "///" and fence is None:
                     break
                 j += 1
             add("box", i, min(j, n - 1))
             i = j + 1
-        elif s.startswith("#"):
+        elif HEADING.match(lines[i][2]):
             add("heading", i, i)
             i += 1
         elif s.startswith("|"):
@@ -96,7 +107,8 @@ def parse_markdown(text):
             while j + 1 < n:
                 t = lines[j + 1][2]
                 ts = t.strip()
-                if not ts or ts.startswith(("```", "#", "|")) or re.match(r"^///\s*\w", ts) or LIST_ITEM.match(t):
+                if (not ts or FENCE.match(ts) or HEADING.match(t) or ts.startswith("|") or re.match(r"^///\s*\w", ts)
+                        or LIST_ITEM.match(t)):
                     break
                 j += 1
             add("paragraph", i, j)
@@ -104,6 +116,18 @@ def parse_markdown(text):
     return out
 
 
+READABLE = (".txt", ".md")                                      # formats with a parser today; PDF is planned next
+
+
 def parse(name, text):
     """Pick the parser by file extension."""
     return parse_markdown(text) if name.endswith(".md") else parse_text(text)
+
+
+def unreadable(folder):
+    """Files in a documents folder that no parser reads yet, counted by extension, so a run says what it skipped
+    instead of silently leaving documents out (DECISIONS 2026-10-24)."""
+    from collections import Counter
+    from pathlib import Path
+    return dict(Counter(p.suffix.lower() or "(no extension)" for p in sorted(Path(folder).iterdir())
+                        if p.is_file() and p.suffix.lower() not in READABLE))

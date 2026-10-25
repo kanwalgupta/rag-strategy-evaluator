@@ -13,9 +13,10 @@ class GeneratorTokens:
         return len(self.encoding.encode(text))
 
     def keep_end(self, text, n):
-        """Number of characters covered by the first n whole tokens: an exact prefix of `text`, taken from the
-        tokenizer's own offsets, never from re-decoded text. If a token splits a character (an emoji can be 2-3
-        tokens), it is dropped: tiktoken raises an error for a cut inside a character, so that is caught too."""
+        """Number of characters covered by the first n whole tokens: the first n tokens are decoded and the result is
+        accepted only if it is an exact prefix of `text`. If the last token splits a character (an emoji can be 2-3
+        tokens), it is dropped until the decoded text is a clean prefix (tiktoken raises an error for a cut inside a
+        character, which is caught too)."""
         ids = self.encoding.encode(text)[:n]
         while ids:
             try:

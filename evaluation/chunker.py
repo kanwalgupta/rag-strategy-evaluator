@@ -158,7 +158,8 @@ def chunk_corpus(docs_dir, tokenizer, size=500, overlap_ratio=0.10, method="size
     cut = {"size": chunk_text, "structure": chunk_structure}[method]
     file_texts = {}
     chunks = []
-    paths = sorted(list(Path(docs_dir).glob("*.txt")) + list(Path(docs_dir).glob("*.md")))
+    from evaluation.parse import READABLE
+    paths = sorted(p for p in Path(docs_dir).iterdir() if p.is_file() and p.suffix.lower() in READABLE)
     for path in paths:
         text = open(path, encoding="utf-8", newline="").read()       # newline="": keep positions exactly as on disk
         file_texts[path.name] = text

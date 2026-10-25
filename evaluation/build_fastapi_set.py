@@ -63,8 +63,11 @@ def convert(text):
     out = []
     in_tab_group = False                                      # inside a run of tabs, after the first one
     in_tab = skip = False
+    in_fence = False                                          # inside a ``` code block of the page itself
     for line in text.splitlines():
         s = line.strip()
+        if s.startswith("```") and not (skip and in_tab):
+            in_fence = not in_fence
         if s.startswith("//// tab"):                          # a tab opens
             skip = in_tab_group                               # keep only the first tab of a group
             in_tab = True
@@ -85,8 +88,10 @@ def convert(text):
         if m:
             indent, path = m.group(1), m.group(2)
             src = (CACHE / "docs" / "en" / path).resolve()
-            code = src.read_text(encoding="utf-8").splitlines()
-            out += [indent + "```" + LANGUAGE.get(src.suffix, "")] + [indent + l if l else "" for l in code] + [indent + "```"]
+            code = [indent + l if l else "" for l in src.read_text(encoding="utf-8").splitlines()]
+            # the page may already have opened a fence around the include (```jinja then {!...!}): add no second fence,
+            # or the parser closes the block at the inner one and reads the rest as prose (found by the 2026-10-24 review)
+            out += code if in_fence else [indent + "```" + LANGUAGE.get(src.suffix, "")] + code + [indent + "```"]
             continue
         out.append(ANCHOR.sub("", line) if s.startswith("#") else line)
     return "\n".join(out).rstrip("\n") + "\n"

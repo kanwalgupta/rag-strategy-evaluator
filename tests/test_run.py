@@ -97,6 +97,7 @@ def test_fastapi_questions_are_grouped_by_who_wrote_them():
     assert group_of({"id": "fa-001", "source": "hand-written"}) == "FastAPI hand-written"
     assert group_of({"id": "fa-041", "source": "llm-written"}) == "FastAPI llm-written"
     assert group_of({"id": "hw-001", "source": "hand-written"}) == "hand-written"      # SQuAD files keep one group each
+    assert group_of({"id": "zz-001", "source": "hand-written"}) == "zz"                # unknown file: its own group
     from evaluation.run import make_slices
     rows = [{"id": "fa-1", "group": "FastAPI hand-written", "kind": "", "where": "", "shape": "one place", "tags": ""},
             {"id": "fa-2", "group": "FastAPI llm-written", "kind": "", "where": "", "shape": "one place", "tags": ""}]
@@ -184,13 +185,15 @@ def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
                  {("structure", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [0] * 10})]]
     recs = [{"corpus": "fastapi", "group": "FastAPI hand-written", "n": 10, **o}
             for o in recommend(rows, {("structure", "hybrid"): 25.0, ("size-500", "BM25"): 3.0})]
-    write_report(tmp_path / "REPORT.md", "dev", rows, recs, {"fastapi": {"FastAPI hand-written": 4}})
+    write_report(tmp_path / "REPORT.md", "dev", rows, recs, {"fastapi": {"FastAPI hand-written": 4}}, {"fastapi": {".pdf": 3}})
     text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
-    assert "## FastAPI docs: FastAPI hand-written questions (10 answerable, 4 unanswerable not scored)" in text
+    assert "## FastAPI docs: hand-written questions (10 answerable, 4 unanswerable not scored; one question = 10.0 points)" in text
     assert "**Recommended: structure chunks + hybrid (keyword + meaning).** Found within budget for 90%" in text
     assert text.count("| structure chunks |") == 1 and text.count("| 500-token chunks |") == 1
     assert "| worse |" in text and "kind = how-to (10 questions): 90%" in text
+    assert "| 0 / 9 |" in text                                          # BM25 won 0, lost 9 against the best
     assert "answer = one place (10 questions): 90%" in text
+    assert "Not read: FastAPI docs has files no parser reads yet (3 x .pdf)" in text
 
 
 def test_recommend_breaks_an_equal_score_by_mrr_then_speed():

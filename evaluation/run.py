@@ -18,7 +18,7 @@ from pathlib import Path
 from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokenizer
 from evaluation.grader import (answer_location, found_at_k, found_within_budget, is_fully_covered, is_touched,
                                reciprocal_rank, share_at_k)
-from evaluation.parse import parse
+from evaluation.parse import READABLE, parse, unreadable
 from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, HybridSearch, random_search
 from evaluation.tokens import GeneratorTokens
 
@@ -67,9 +67,11 @@ def answer_shape(q):
 
 
 def group_of(q):
-    """The results group of a question: its file (id prefix), and for FastAPI also who wrote it."""
+    """The results group of a question: its file (id prefix), and for FastAPI also who wrote it. An unknown prefix is
+    its own group, so a new question file never stops the run."""
     prefix = q["id"][:2]
-    return f"{GROUPS[prefix]} {q['source']}" if prefix in SPLIT_BY_SOURCE else GROUPS[prefix]
+    name = GROUPS.get(prefix, prefix)
+    return f"{name} {q['source']}" if prefix in SPLIT_BY_SOURCE else name
 
 
 def make_slices(rows):
@@ -112,23 +114,31 @@ question counts as **found** when the returned text holds at least half of the m
 - **MRR**: how high the answer sits on average: 1.00 = always first, 0.50 = second on average, 0 = never in the top 10.
 - **Gap to best [range]**: how far behind the best setup, in the main score. The range is where the gap would
   likely fall with a different set of similar questions (95% paired bootstrap). A range that includes 0 means the
-  two can't be told apart: **tied**.
+  gap could be luck: **not clearly worse**. That is not the same as "as good".
+- **Won / lost**: questions this setup found within the budget and the best didn't, and the other way round.
 - **Recommended**: the setup with the best main score (then higher MRR, then faster).
-- **Cheaper alternative**: a setup at least twice as fast as the recommended one that can't be told apart from it on these
-  questions. Information only: "not provably worse" is not "as good". Search speeds here are a few to ~30 ms, small
-  next to an AI writing an answer (seconds). All methods run locally, cost $0.
+- **Cheaper alternative**: a setup at least twice as fast as the recommended one and not clearly worse. Information
+  only. Search speeds here are a few to ~30 ms, small next to an AI writing an answer (seconds), and they move by
+  10-30% between runs. All methods run locally, cost $0.
+- **Where the answer sits**: the document element holding the marked answer (text, code, list, table, box);
+  **mixed** = an answer whose pieces sit in different element types, e.g. a sentence and a code block.
 
-Unanswerable questions (no answer in the documents) are not scored here; they are graded when answers are written.
-Groups are small, so results are directional, not proof.
+Top 5 and MRR count chunks, not text, so they favour big chunks (5 big chunks hold more text than 5 small ones);
+that is why the main score is the budget. Unanswerable questions (no answer in the documents) are not scored here;
+they are graded when answers are written. Groups are small, so results are directional, not proof.
 """
 
 
-def write_report(path, split, per_question, recommendations, skipped_by_corpus):
+def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None):
     """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
     setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files."""
     corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
     lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
              HOW_TO_READ.format(budget=BUDGET)]
+    for corpus, unread in (unread_by_corpus or {}).items():
+        if unread:
+            lines += ["", f"**Not read: {corpus_names.get(corpus, corpus)} has files no parser reads yet ("
+                      + ", ".join(f"{n} x {ext}" for ext, n in unread.items()) + "); they are not part of these results.**"]
     for corpus in dict.fromkeys(r["corpus"] for r in recommendations):
         for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
@@ -139,24 +149,35 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus):
             worse = [r for r in recs if not r["tied_with_best"]]
             name = lambda r: f"{CHUNKING_NAMES[r['chunking']]} + {METHOD_NAMES[r['method']]}"
             skipped = skipped_by_corpus.get(corpus, {}).get(group, 0)
-            lines += ["", f"## {corpus_names.get(corpus, corpus)}: {group} questions "
-                          f"({best['n']} answerable{f', {skipped} unanswerable not scored' if skipped else ''})", "",
+            title = corpus_names.get(corpus, corpus)
+            label = "dataset" if group == title else group.removeprefix("FastAPI ").strip()
+            lines += ["", f"## {title}: {label} questions "
+                          f"({best['n']} answerable{f', {skipped} unanswerable not scored' if skipped else ''}; "
+                          f"one question = {100 / best['n']:.1f} points)", "",
                       f"**Recommended: {name(best)}.** Found within budget for {best['budget']:.0%} of questions, "
                       f"MRR {best['mrr']:.2f}, {best['median_ms']:.0f} ms per question. "
-                      f"{len(tied)} other setup{'s' if len(tied) != 1 else ''} tied with the best "
-                      f"(can't be told apart on these questions); {len(worse)} clearly worse."
-                      + ("".join(f" Cheaper alternative: {name(r)} ({r['budget']:.0%}, "
-                                 f"{best['median_ms'] / max(r['median_ms'], 0.1):.0f}x faster), not provably worse here."
-                                 for r in cheaper[:2]) if cheaper else ""), "",
-                      "| Chunking | Search | Found within budget | Top 5 | MRR | Speed | Gap to best [range] | Verdict |",
-                      "|---|---|---|---|---|---|---|---|"]
+                      f"{len(tied)} other setup{'s' if len(tied) != 1 else ''} not clearly worse "
+                      f"(can't be told apart from it on these questions); {len(worse)} clearly worse."
+                      + ("".join(f" Cheaper alternative: {name(r)}, {r['budget']:.0%} "
+                                 f"({100 * r['gap_to_best']:.0f} points behind), "
+                                 f"{best['median_ms'] / max(r['median_ms'], 0.1):.0f}x faster; not clearly worse here, "
+                                 f"not proven as good." for r in cheaper[:2]) if cheaper else ""), "",
+                      "| Chunking | Search | Found within budget | Top 5 | MRR | Speed | Won / lost vs best | "
+                      "Gap to best [range] | Verdict |",
+                      "|---|---|---|---|---|---|---|---|---|"]
+            found = {(x["id"], x["chunking"], x["method"]): float(x["budget"]) for x in rows}
+            ids = sorted({x["id"] for x in rows})
             for r in recs:
                 mine = [x for x in rows if (x["chunking"], x["method"]) == (r["chunking"], r["method"])]
                 top5 = statistics.mean(float(x["top5"]) for x in mine)
-                verdict = ("**recommended**" if r["recommended"] else "tied, cheaper" if r["cheaper_alternative"]
-                           else "tied with best" if r["tied_with_best"] else "worse")
+                me, top = (r["chunking"], r["method"]), (best["chunking"], best["method"])
+                won = sum(found[(i, *me)] > found[(i, *top)] for i in ids)
+                lost = sum(found[(i, *me)] < found[(i, *top)] for i in ids)
+                verdict = ("**recommended**" if r["recommended"] else "not clearly worse, cheaper" if r["cheaper_alternative"]
+                           else "not clearly worse" if r["tied_with_best"] else "worse")
                 lines.append(f"| {CHUNKING_NAMES[r['chunking']]} | {METHOD_NAMES[r['method']]} | {r['budget']:.0%} | "
                              f"{top5:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms | "
+                             f"{'-' if r['recommended'] else f'{won} / {lost}'} | "
                              f"{r['gap_to_best']:+.2f} [{r['gap_low']:+.2f}, {r['gap_high']:+.2f}] | {verdict} |")
             mine = [x for x in rows if (x["chunking"], x["method"]) == (best["chunking"], best["method"])]
             parts = []
@@ -167,12 +188,14 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus):
                 for v in sorted(values):
                     key = "shape" if label == "answer" else label
                     sel = [x for x in mine if (v in x["tags"].split(";") if label == "tag" else x[key] == v)]
-                    if len(sel) >= TOO_FEW:
-                        parts.append((statistics.mean(float(x["budget"]) for x in sel), label, v, len(sel)))
+                    parts.append((statistics.mean(float(x["budget"]) for x in sel), label, v, len(sel),
+                                  sum(float(x["budget"]) for x in sel)))
             if parts:
-                lines += ["", f"Where the recommended setup does best and worst (groups of {TOO_FEW}+ questions; "
-                              "found within budget):", ""]
-                lines += [f"- {label} = {v} ({n} questions): {s:.0%}" for s, label, v, n in sorted(parts)]
+                lines += ["", "Where the recommended setup does best and worst (found within budget; groups under "
+                              f"{TOO_FEW} questions are examples, too few to compare):", ""]
+                lines += [f"- {label} = {v} ({n} questions): {s:.0%}" if n >= TOO_FEW
+                          else f"- {label} = {v}: {k:.0f} of {n} (too few to compare)"
+                          for s, label, v, n, k in sorted(parts, key=lambda p: (p[3] < TOO_FEW, p[0]))]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -286,6 +309,7 @@ def main():
 
     tok, gen = load_tokenizer(), GeneratorTokens()
     per_question, summary, speed, settings_chunks, recommendations, skipped_by_corpus = [], [], [], {}, [], {}
+    unread_by_corpus = {}
     print(f"Results: {args.split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
           f" fully / touched = every needed piece fully / at least partly in the top 10; pieces = average share of needed"
           f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {BUDGET} {gen.name}"
@@ -297,10 +321,14 @@ def main():
             print(f"\n=== {corpus}: no answerable {args.split} questions yet, skipped")
             continue
         folder = CORPORA[corpus][0] / "docs"
-        texts = {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(folder.glob("*")) if p.suffix in (".txt", ".md")}
+        texts = {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(folder.glob("*")) if p.suffix.lower() in READABLE}
         elements = {name: parse(name, text) for name, text in texts.items()}
         where = {q["id"]: answer_location(q, elements) for q in answerable}
         skipped_by_corpus[corpus] = {k: v for k, v in unanswerable_counts(questions).items() if not k.startswith("tag ")}
+        unread_by_corpus[corpus] = unreadable(folder)
+        if unread_by_corpus[corpus]:
+            print(f"WARNING {corpus}: files no parser reads yet were left out: "
+                  + ", ".join(f"{n} x {ext}" for ext, n in unread_by_corpus[corpus].items()))
         for chunking in chunkings:
             method, size = CHUNKINGS[chunking]
             chunks, _ = chunk_corpus(folder, tok, size, OVERLAP, method=method)
@@ -361,7 +389,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=False)                       # never overwrite an earlier run
     for name, rows in [("summary.csv", summary), ("per_question.csv", per_question), ("speed.csv", speed),
                        ("recommendation.csv", recommendations)]:
-        keys = sorted({k for r in rows for k in r}, key=lambda k: list(rows[0]).index(k) if k in rows[0] else 99)
+        keys = list(dict.fromkeys(k for r in rows for k in r))         # first-seen order: the same every run
         with open(out_dir / name, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=keys)
             w.writeheader()
@@ -372,10 +400,10 @@ def main():
                 "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
                 "hybrid": "reciprocal rank fusion of BM25 and bge-small, k=60, equal say", "random_seed": 42,
                 "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
-                "recommendation": "main score = budget; tied = bootstrap range of the gap to the best holds 0; fastest tied",
+                "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; cheaper alternative = tied and at least 2x faster",
                 "list_length": LIST_LENGTH, "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    write_report(out_dir / "REPORT.md", args.split, per_question, recommendations, skipped_by_corpus)
+    write_report(out_dir / "REPORT.md", args.split, per_question, recommendations, skipped_by_corpus, unread_by_corpus)
     print(f"\nSaved: {out_dir.relative_to(ROOT)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json)")
 
 

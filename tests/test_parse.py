@@ -102,3 +102,30 @@ def test_a_box_end_marker_inside_code_does_not_end_the_box():
 def test_numbered_lists_are_lists():
     text = "Steps:\n\n1. Install\n2. Run\n3) Test"
     assert [e["type"] for e in parse_markdown(text)] == ["paragraph", "list"]
+
+
+# --- generic Markdown cases found by the 2026-10-24 review (none occur in the FastAPI pages) -------------------------
+def test_tilde_fences_and_longer_fences_are_code():
+    tilde = '~~~python' + chr(10) + 'x = 1' + chr(10) + '~~~'
+    assert [e['type'] for e in parse_markdown(tilde)] == ['code']
+    four = '````md' + chr(10) + '```python' + chr(10) + 'x = 1' + chr(10) + '```' + chr(10) + '````' + chr(10) + chr(10) + 'After.'
+    els = parse_markdown(four)
+    assert [e['type'] for e in els] == ['code', 'paragraph']                 # the inner ``` doesn't close the outer ````
+
+
+def test_a_fence_with_a_language_inside_code_opens_nothing_and_closes_nothing():
+    text = '```jinja' + chr(10) + '```html' + chr(10) + '<p>x</p>' + chr(10) + '```' + chr(10) + chr(10) + 'After.'
+    assert [e['type'] for e in parse_markdown(text)] == ['code', 'paragraph']
+
+
+def test_hashtags_and_indented_hash_lines_are_not_headings():
+    assert [e['type'] for e in parse_markdown('#hashtag is a word here')] == ['paragraph']
+    assert [e['type'] for e in parse_markdown('Text first' + chr(10) + '    # a comment in indented code')] == ['paragraph']
+    assert [e['type'] for e in parse_markdown('### Real heading')] == ['heading']
+
+
+def test_unreadable_counts_files_no_parser_reads(tmp_path):
+    from evaluation.parse import unreadable
+    for name in ['a.md', 'b.txt', 'c.pdf', 'd.PDF', 'e.docx']:
+        (tmp_path / name).write_text('x', encoding='utf-8')
+    assert unreadable(tmp_path) == {'.pdf': 2, '.docx': 1}
