@@ -108,7 +108,7 @@ question counts as **found** when the returned text holds at least half of the m
   likely fall with a different set of similar questions (95% paired bootstrap). A range that includes 0 means the
   two can't be told apart: **tied**.
 - **Recommended**: the setup with the best main score (then higher MRR, then faster).
-- **Cheaper alternative**: a setup that is faster than the recommended one and can't be told apart from it on these
+- **Cheaper alternative**: a setup at least twice as fast as the recommended one that can't be told apart from it on these
   questions. Information only: "not provably worse" is not "as good". Search speeds here are a few to ~30 ms, small
   next to an AI writing an answer (seconds). All methods run locally, cost $0.
 
@@ -212,7 +212,7 @@ def recommend(rows, speed_ms):
     2. recommend the best one: highest budget score, then higher MRR, then faster (DECISIONS 2026-10-24, revised:
        the first rule, "fastest of those tied with the best", recommended a setup 14 points worse to save 3 ms);
     3. every setup whose gap to the best could be luck (paired bootstrap range holds 0) is "tied with the best", and
-       a tied setup that is faster than the best is listed as a cheaper alternative: information, not the winner
+       a tied setup at least twice as fast as the best is listed as a cheaper alternative: information, not the winner
        ("not significantly worse" is not "as good"; speed gaps of a few ms are noise next to an AI answer).
     rows = per-question results of one group (all chunkings and methods); speed_ms[(chunking, method)] = median ms.
     Random order is a ruler check, never a candidate. Returns a list of dicts, best score first."""
@@ -229,7 +229,8 @@ def recommend(rows, speed_ms):
                     "gap_to_best": gap, "gap_low": low, "gap_high": high, "tied_with_best": c == best or low <= 0})
     for o in out:
         o["recommended"] = (o["chunking"], o["method"]) == best
-        o["cheaper_alternative"] = o["tied_with_best"] and not o["recommended"] and o["median_ms"] < speed_ms[best]
+        o["cheaper_alternative"] = (o["tied_with_best"] and not o["recommended"]
+                                    and 2 * o["median_ms"] <= speed_ms[best])                 # at least twice as fast
     return out
 
 

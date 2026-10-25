@@ -209,3 +209,10 @@ def test_a_tied_setup_slower_than_the_best_is_not_a_cheaper_alternative():
     rows = _rows({("size-500", "bge-small"): [1] * 9 + [0], ("structure", "hybrid"): [1] * 8 + [0, 0]})
     out = {o["method"]: o for o in recommend(rows, {("size-500", "bge-small"): 20.0, ("structure", "hybrid"): 30.0})}
     assert out["hybrid"]["tied_with_best"] and not out["hybrid"]["cheaper_alternative"]
+
+
+def test_a_tied_setup_only_slightly_faster_is_not_listed_as_cheaper():
+    from evaluation.run import recommend
+    rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("structure", "bge-small"): [1] * 8 + [0, 0]})
+    out = {o["method"]: o for o in recommend(rows, {("size-500", "hybrid"): 25.0, ("structure", "bge-small"): 20.0})}
+    assert out["bge-small"]["tied_with_best"] and not out["bge-small"]["cheaper_alternative"]   # 1.25x: noise
