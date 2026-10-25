@@ -31,6 +31,8 @@ Every row stores where its answer is: file name + start and end character positi
 2. Found within the same amount of text (2,000 tokens) — fair between big and small chunks. Built (column "budget").
 3. MRR — how high the first right result is (1st = 1, 2nd = 0.5, 3rd = 0.33 … not found = 0).
 
+**Which number picks the winner (2026-10-24).** For each group of questions, every setup (chunking × search method) is ranked by **found within the budget**, the fair score across chunk sizes. The best setup, and every setup whose gap to it could be luck (its 95% paired bootstrap range includes 0), are "tied with the best"; among those, the fastest is recommended (cost is the next tie-breaker once API models arrive). Top 1/3/5/10 and MRR explain the result; they don't pick the winner. Margins of error (Marina, PR #1: "so you can see which differences are real"): the win count with the sign test, and the paired bootstrap range of the gap (10,000 rounds, seed 42: the questions are redrawn with replacement and the average gap recomputed each round; the middle 95% of rounds is the range).
+
 Also reported, not used for ranking: "fully covered", "touched" and the share of pieces found (built, top 10), and search speed. Not built yet: "right file found", money cost for API models. Section 9 lists exactly what is built and what is not.
 
 **What these numbers can't tell me.** SQuAD has 40 answerable questions; at a 70% score that's roughly ±14 points of uncertainty, so a difference under about 15 points between two methods can be chance. The edge-case kinds have 2 to 7 examples each — they are examples that make the rules exact, not measurements. Measuring each kind properly would need about 30 questions per kind, which this cohort's plan doesn't include (Marina's revised timeline keeps the focus on the FastAPI corpus); per-kind results stay a "where does it fail" view.
@@ -254,6 +256,7 @@ As of 2026-10-24. Every code change updates this list in the same commit.
 
 **Built and tested** (`evaluation/grader.py`, `chunker.py`, `search.py`, `run.py`; tests in `tests/`):
 - covered characters, the half rule, fully covered (section 4)
+- margins of error: every method against BM25 per table (win count with the sign test, and the MRR gap with its 95% paired bootstrap range, `paired_bootstrap`); the recommendation per group across every chunking × method (`recommend`: ranked by the budget score, tied = bootstrap range of the gap to the best includes 0, fastest tied recommended), saved as recommendation.csv; a plain-language REPORT.md per run (`write_report`)
 - the share of needed pieces found in the top 10 for every answerable row (`share_found`, `share_at_k`; column "pieces"; section 5)
 - found with `any` / `all`, capitals in `gold_mode` ignored; copies inside `all` via `piece` numbers (section 5)
 - found in the top 1, 3, 5, 10 and MRR from the first 10 (section 6); fully covered in the top 10
@@ -269,7 +272,7 @@ As of 2026-10-24. Every code change updates this list in the same commit.
 **Not built yet** (defined above; most needed once chunk sizes differ, Oct 27):
 - fully covered and touched at k other than 10 and at the budget
 - the share of pieces at k other than 10 and at the budget (section 5)
-- "right file found"; money cost for API models (all methods are local today, $0); a "difference from BM25" column (section 6)
+- "right file found"; money cost for API models (all methods are local today, $0) (section 6)
 - time limit and failure count per method (section 2)
 - timing the unanswerable questions (speed is measured on the answerable ones; section 6)
 - the run command repeating the loading checks of section 1 (today `check_questions.py` does them)

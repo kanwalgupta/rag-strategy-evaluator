@@ -9,6 +9,7 @@ import argparse
 import csv
 import json
 import math
+import random
 import statistics
 import time
 from datetime import datetime
@@ -91,6 +92,74 @@ def unanswerable_counts(questions):
     return counts
 
 
+CHUNKING_NAMES = {"size-500": "500-token chunks", "size-200": "200-token chunks", "structure": "structure chunks"}
+METHOD_NAMES = {"BM25": "keyword (BM25)", "bge-small": "meaning (bge-small)", "hybrid": "hybrid (keyword + meaning)"}
+HOW_TO_READ = """## How to read this
+
+Each question has its answer marked in the documents. A search method returns a ranked list of text chunks; the
+question counts as **found** when the returned text holds at least half of the marked answer.
+
+- **Found within budget** (the main score): the share of questions whose answer is inside the first {budget} tokens of
+  search results, about what an AI answer-writer would read. Every chunking gets the same amount of text, so big and
+  small chunks are compared fairly.
+- **Top 5**: the share of questions whose answer is in the first 5 chunks.
+- **MRR**: how high the answer sits on average: 1.00 = always first, 0.50 = second on average, 0 = never in the top 10.
+- **Gap to best [range]**: how far behind the best setup, in the main score. The range is where the gap would
+  likely fall with a different set of similar questions (95% paired bootstrap). A range that includes 0 means the
+  two can't be told apart: **tied**.
+- **Recommended**: the fastest setup among those tied with the best (all methods here run locally, cost $0).
+
+Unanswerable questions (no answer in the documents) are not scored here; they are graded when answers are written.
+Groups are small, so results are directional, not proof.
+"""
+
+
+def write_report(path, split, per_question, recommendations, skipped_by_corpus):
+    """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
+    setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files."""
+    corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
+    lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
+             HOW_TO_READ.format(budget=BUDGET)]
+    for corpus in dict.fromkeys(r["corpus"] for r in recommendations):
+        for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
+            recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
+            rows = [r for r in per_question if r["corpus"] == corpus and r["group"] == group]
+            best, = [r for r in recs if r["recommended"]]
+            tied = [r for r in recs if r["tied_with_best"] and not r["recommended"]]
+            worse = [r for r in recs if not r["tied_with_best"]]
+            name = lambda r: f"{CHUNKING_NAMES[r['chunking']]} + {METHOD_NAMES[r['method']]}"
+            skipped = skipped_by_corpus.get(corpus, {}).get(group, 0)
+            lines += ["", f"## {corpus_names.get(corpus, corpus)}: {group} questions "
+                          f"({best['n']} answerable{f', {skipped} unanswerable not scored' if skipped else ''})", "",
+                      f"**Recommended: {name(best)}.** Found within budget for {best['budget']:.0%} of questions, "
+                      f"MRR {best['mrr']:.2f}, {best['median_ms']:.0f} ms per question. "
+                      f"{len(tied)} other setup{'s' if len(tied) != 1 else ''} tied with the best "
+                      f"(can't be told apart on these questions); {len(worse)} clearly worse.", "",
+                      "| Chunking | Search | Found within budget | Top 5 | MRR | Speed | Gap to best [range] | Verdict |",
+                      "|---|---|---|---|---|---|---|---|"]
+            for r in recs:
+                mine = [x for x in rows if (x["chunking"], x["method"]) == (r["chunking"], r["method"])]
+                top5 = statistics.mean(float(x["top5"]) for x in mine)
+                verdict = "**recommended**" if r["recommended"] else "tied with best" if r["tied_with_best"] else "worse"
+                lines.append(f"| {CHUNKING_NAMES[r['chunking']]} | {METHOD_NAMES[r['method']]} | {r['budget']:.0%} | "
+                             f"{top5:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms | "
+                             f"{r['gap_to_best']:+.2f} [{r['gap_low']:+.2f}, {r['gap_high']:+.2f}] | {verdict} |")
+            mine = [x for x in rows if (x["chunking"], x["method"]) == (best["chunking"], best["method"])]
+            parts = []
+            for label, values in (("kind", {x["kind"] for x in mine if x["kind"]}),
+                                  ("tag", {t for x in mine for t in x["tags"].split(";") if t}),
+                                  ("where", {x["where"] for x in mine if x["where"]})):
+                for v in sorted(values):
+                    sel = [x for x in mine if (v in x["tags"].split(";") if label == "tag" else x[label] == v)]
+                    if len(sel) >= TOO_FEW:
+                        parts.append((statistics.mean(float(x["budget"]) for x in sel), label, v, len(sel)))
+            if parts:
+                lines += ["", f"Where the recommended setup does best and worst (groups of {TOO_FEW}+ questions; "
+                              "found within budget):", ""]
+                lines += [f"- {label} = {v} ({n} questions): {s:.0%}" for s, label, v, n in sorted(parts)]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def summarize(results):
     n = len(results)
     s = {"n": n}
@@ -108,6 +177,50 @@ def sign_test(better, worse):
         return 1.0
     tail = sum(math.comb(n, i) for i in range(min(better, worse) + 1)) / 2 ** n
     return min(1.0, 2 * tail)
+
+
+ROUNDS = 10000                                        # bootstrap rounds; seeded, so a run repeats exactly
+
+
+def paired_bootstrap(a, b, rounds=ROUNDS, seed=42):
+    """How sure is the gap between two methods on the same questions? (Marina: "margins of error so you can see which
+    differences are real"; DECISIONS 2026-10-24.) a[i] and b[i] are the two methods' scores on question i.
+    Each round draws len(a) questions at random WITH replacement (a question can come twice, another not at all: a
+    slightly different question set we might have written) and averages the per-question differences a - b.
+    Returns (gap on the real questions, low, high): the middle 95% of the rounds' gaps. If low > 0, a is better
+    whatever the question mix; if the range holds 0, the gap could be luck."""
+    diffs = [x - y for x, y in zip(a, b, strict=True)]
+    n = len(diffs)
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    rng = random.Random(seed)
+    gaps = sorted(sum(diffs[rng.randrange(n)] for _ in range(n)) / n for _ in range(rounds))
+    return sum(diffs) / n, gaps[int(0.025 * rounds)], gaps[int(0.975 * rounds) - 1]
+
+
+def recommend(rows, speed_ms):
+    """Pick the configuration (chunking + method) for one group of questions (DECISIONS 2026-10-24):
+    1. main score = found within the text budget (the same amount of text from every chunking: fair);
+    2. the best configuration, and every one whose gap to it could be luck (paired bootstrap range holds 0), are
+       "tied with the best";
+    3. among those, recommend the fastest (cost is $0 for all local methods today).
+    rows = per-question results of one group (all chunkings and methods); speed_ms[(chunking, method)] = median ms.
+    Random order is a ruler check, never a candidate. Returns a list of dicts, best score first."""
+    configs = sorted({(r["chunking"], r["method"]) for r in rows if r["method"] != "random"})
+    score = {c: {r["id"]: float(r["budget"]) for r in rows if (r["chunking"], r["method"]) == c} for c in configs}
+    mrr = {c: statistics.mean(r["rr"] for r in rows if (r["chunking"], r["method"]) == c) for c in configs}
+    mean = {c: statistics.mean(score[c].values()) for c in configs}
+    best = max(configs, key=lambda c: (mean[c], mrr[c], -speed_ms[c]))
+    ids = sorted(score[best])
+    out = []
+    for c in sorted(configs, key=lambda c: (-mean[c], -mrr[c], speed_ms[c])):
+        gap, low, high = paired_bootstrap([score[best][i] for i in ids], [score[c][i] for i in ids])
+        out.append({"chunking": c[0], "method": c[1], "budget": mean[c], "mrr": mrr[c], "median_ms": speed_ms[c],
+                    "gap_to_best": gap, "gap_low": low, "gap_high": high, "tied_with_best": c == best or low <= 0})
+    fastest = min((o for o in out if o["tied_with_best"]), key=lambda o: o["median_ms"])
+    for o in out:
+        o["recommended"] = o is fastest
+    return out
 
 
 def print_table(title, rows):
@@ -128,8 +241,11 @@ def print_table(title, rows):
         if m != "BM25" and base:
             better = sum(r["rr"] > base[r["id"]] for r in mine)
             worse = sum(r["rr"] < base[r["id"]] for r in mine)
-            s.update(vs_bm25_better=better, vs_bm25_worse=worse, vs_bm25_p=sign_test(better, worse))
-            vs = f"   vs BM25: better {better}, worse {worse}, p = {s['vs_bm25_p']:.2f}"
+            gap, low, high = paired_bootstrap([r["rr"] for r in mine], [base[r["id"]] for r in mine])
+            s.update(vs_bm25_better=better, vs_bm25_worse=worse, vs_bm25_p=sign_test(better, worse),
+                     vs_bm25_mrr_gap=gap, vs_bm25_mrr_low=low, vs_bm25_mrr_high=high)
+            vs = (f"   vs BM25: better {better}, worse {worse}, p = {s['vs_bm25_p']:.2f}; "
+                  f"MRR {gap:+.2f} [{low:+.2f}, {high:+.2f}]")
         print(f"    {m:10} {s['top1']:6.0%} {s['top3']:6.0%} {s['top5']:6.0%} {s['top10']:7.0%} {s['mrr']:6.2f} "
               f"{s['fully10']:6.0%} {s['touched10']:8.0%} {s['pieces10']:7.0%} {s.get('budget', 0):7.0%}{vs}")
         out.append({"slice": title, "method": m, **s})
@@ -150,7 +266,7 @@ def main():
         raise SystemExit(f"No answerable questions in the {args.split} split: nothing to score.")
 
     tok, gen = load_tokenizer(), GeneratorTokens()
-    per_question, summary, speed, settings_chunks = [], [], [], {}
+    per_question, summary, speed, settings_chunks, recommendations, skipped_by_corpus = [], [], [], {}, [], {}
     print(f"Results: {args.split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
           f" fully / touched = every needed piece fully / at least partly in the top 10; pieces = average share of needed"
           f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {BUDGET} {gen.name}"
@@ -165,6 +281,7 @@ def main():
         texts = {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(folder.glob("*")) if p.suffix in (".txt", ".md")}
         elements = {name: parse(name, text) for name, text in texts.items()}
         where = {q["id"]: answer_location(q, elements) for q in answerable}
+        skipped_by_corpus[corpus] = {k: v for k, v in unanswerable_counts(questions).items() if not k.startswith("tag ")}
         for chunking in chunkings:
             method, size = CHUNKINGS[chunking]
             chunks, _ = chunk_corpus(folder, tok, size, OVERLAP, method=method)
@@ -200,9 +317,30 @@ def main():
             speed += [{"corpus": corpus, "chunking": chunking, "method": m, "median_ms": statistics.median(t),
                        "p99_ms": sorted(t)[max(0, math.ceil(0.99 * len(t)) - 1)]} for m, t in times.items()]
 
+        # recommendation per group, across every chunking x method (DECISIONS 2026-10-24)
+        mine = [r for r in per_question if r["corpus"] == corpus]
+        speed_ms = {(c, m): statistics.median(r["ms"] for r in mine if (r["chunking"], r["method"]) == (c, m))
+                    for c, m in {(r["chunking"], r["method"]) for r in mine}}
+        print(f"\n=== {corpus}: recommendation per group (main score = found within the {BUDGET}-token budget; "
+              f"[range] = 95% bootstrap range of the gap to the best; tied = the gap could be luck; fastest tied wins)")
+        for group in sorted({r["group"] for r in mine}):
+            part = [r for r in mine if r["group"] == group]
+            n = len({r["id"] for r in part})
+            if n < TOO_FEW:
+                print(f"  {group}: n = {n}, too few to compare")
+                continue
+            ranked = recommend(part, speed_ms)
+            print(f"\n  {group} (n = {n})")
+            for o in ranked:
+                mark = "  <- recommended" if o["recommended"] else ("  tied with best" if o["tied_with_best"] else "")
+                print(f"    {o['chunking']:9} {o['method']:10} budget {o['budget']:4.0%}  MRR {o['mrr']:.2f}  "
+                      f"{o['median_ms']:5.1f} ms  gap to best {o['gap_to_best']:+.2f} [{o['gap_low']:+.2f}, {o['gap_high']:+.2f}]{mark}")
+            recommendations += [{"corpus": corpus, "group": group, "n": n, **o} for o in ranked]
+
     out_dir = ROOT / "results" / f"{datetime.now():%Y-%m-%d_%H%M%S}_{args.split}"
     out_dir.mkdir(parents=True, exist_ok=False)                       # never overwrite an earlier run
-    for name, rows in [("summary.csv", summary), ("per_question.csv", per_question), ("speed.csv", speed)]:
+    for name, rows in [("summary.csv", summary), ("per_question.csv", per_question), ("speed.csv", speed),
+                       ("recommendation.csv", recommendations)]:
         keys = sorted({k for r in rows for k in r}, key=lambda k: list(rows[0]).index(k) if k in rows[0] else 99)
         with open(out_dir / name, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=keys)
@@ -213,9 +351,12 @@ def main():
                 "budget_tokenizer": gen.name, "embedding_model": MODEL, "model_revision": MODEL_REVISION,
                 "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
                 "hybrid": "reciprocal rank fusion of BM25 and bge-small, k=60, equal say", "random_seed": 42,
+                "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
+                "recommendation": "main score = budget; tied = bootstrap range of the gap to the best holds 0; fastest tied",
                 "list_length": LIST_LENGTH, "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    print(f"\nSaved: {out_dir.relative_to(ROOT)}  (summary.csv, per_question.csv, speed.csv, settings.json)")
+    write_report(out_dir / "REPORT.md", args.split, per_question, recommendations, skipped_by_corpus)
+    print(f"\nSaved: {out_dir.relative_to(ROOT)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json)")
 
 
 if __name__ == "__main__":

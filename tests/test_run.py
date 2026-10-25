@@ -101,3 +101,90 @@ def test_fastapi_questions_are_grouped_by_who_wrote_them():
     rows = [{"id": "fa-1", "group": "FastAPI hand-written", "kind": "", "where": "", "tags": ""},
             {"id": "fa-2", "group": "FastAPI llm-written", "kind": "", "where": "", "tags": ""}]
     assert make_slices(rows) == [("group", "FastAPI hand-written"), ("group", "FastAPI llm-written")]
+
+
+# --- margins of error: paired bootstrap; recommendation across chunkings x methods (DECISIONS 2026-10-24) ----------
+def test_bootstrap_of_identical_methods_is_zero_everywhere():
+    from evaluation.run import paired_bootstrap
+    assert paired_bootstrap([1, 0, 0.5, 1], [1, 0, 0.5, 1]) == (0.0, 0.0, 0.0)
+
+
+def test_bootstrap_when_every_question_differs_by_the_same_amount():
+    from evaluation.run import paired_bootstrap
+    gap, low, high = paired_bootstrap([1.0] * 5, [0.5] * 5)        # any draw averages +0.5
+    assert (gap, low, high) == (0.5, 0.5, 0.5)
+
+
+def test_bootstrap_range_holds_zero_for_one_lucky_question_and_not_for_a_steady_lead():
+    from evaluation.run import paired_bootstrap
+    lucky = paired_bootstrap([1, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0] * 10)   # one win out of ten
+    steady = paired_bootstrap([1] * 9 + [0], [0] * 10)                   # nine wins out of ten
+    assert lucky[0] == pytest.approx(0.1) and lucky[1] <= 0             # the range holds 0: could be luck
+    assert steady[0] == pytest.approx(0.9) and steady[1] > 0            # every resample still favours a
+    assert paired_bootstrap([1] * 9 + [0], [0] * 10) == steady          # seeded: repeats exactly
+
+
+def test_bootstrap_needs_pairs_of_equal_length():
+    from evaluation.run import paired_bootstrap
+    with pytest.raises(ValueError):
+        paired_bootstrap([1, 0], [1])
+
+
+def _rows(config_scores):
+    """config_scores = {(chunking, method): [budget per question]} -> per-question rows."""
+    return [{"id": f"q{i}", "chunking": c, "method": m, "budget": bool(v), "rr": float(v)}
+            for (c, m), scores in config_scores.items() for i, v in enumerate(scores)]
+
+
+def test_recommend_picks_the_fastest_of_the_configurations_tied_with_the_best():
+    from evaluation.run import recommend
+    rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [1] * 8 + [0, 0],
+                  ("size-200", "bge-small"): [0] * 10, ("size-500", "random"): [1] * 10})
+    speed = {("size-500", "hybrid"): 25.0, ("size-500", "BM25"): 3.0, ("size-200", "bge-small"): 20.0,
+             ("size-500", "random"): 0.1}
+    out = {(o["chunking"], o["method"]): o for o in recommend(rows, speed)}
+    assert ("size-500", "random") not in out                            # a ruler check, never a candidate
+    assert out[("size-500", "hybrid")]["budget"] == 0.9                 # the best score
+    assert out[("size-500", "BM25")]["tied_with_best"]                  # 1 question apart: could be luck
+    assert not out[("size-200", "bge-small")]["tied_with_best"]         # 9 apart: really worse
+    assert out[("size-500", "BM25")]["recommended"]                     # tied, and faster than hybrid
+    assert sum(o["recommended"] for o in out.values()) == 1
+
+
+def test_recommend_keeps_the_best_when_nothing_is_tied_with_it():
+    from evaluation.run import recommend
+    rows = _rows({("structure", "hybrid"): [1] * 10, ("size-500", "BM25"): [0] * 10})
+    out = recommend(rows, {("structure", "hybrid"): 25.0, ("size-500", "BM25"): 3.0})
+    assert [(o["chunking"], o["method"], o["recommended"]) for o in out] == [("structure", "hybrid", True),
+                                                                            ("size-500", "BM25", False)]
+
+
+def test_bootstrap_range_is_the_middle_95_percent_not_the_extremes():
+    from evaluation.run import paired_bootstrap
+    # one win in ten: a round's gap is k/10, k ~ Binomial(10, 0.1): P(k <= 2) = 0.93, P(k <= 3) = 0.987,
+    # so the 97.5% point is 0.3; the most extreme rounds reach 0.4 or more, which a min/max range would report
+    gap, low, high = paired_bootstrap([1] + [0] * 9, [0] * 10)
+    assert low == 0.0 and high == pytest.approx(0.3)
+
+
+def test_recommend_ranks_by_the_budget_score_not_by_mrr():
+    from evaluation.run import recommend
+    rows = ([{"id": f"q{i}", "chunking": "size-500", "method": "BM25", "budget": True, "rr": 0.1} for i in range(10)]
+            + [{"id": f"q{i}", "chunking": "size-200", "method": "hybrid", "budget": False, "rr": 1.0} for i in range(10)])
+    out = recommend(rows, {("size-500", "BM25"): 3.0, ("size-200", "hybrid"): 25.0})
+    assert out[0]["method"] == "BM25" and out[0]["recommended"]          # found in the budget beats a higher MRR
+
+
+def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
+    from evaluation.run import recommend, write_report
+    rows = [{"corpus": "fastapi", "group": "FastAPI hand-written", "kind": "how-to", "tags": "", "where": "code",
+             "top5": v, **r} for r, v in [(x, x["budget"]) for x in _rows(
+                 {("structure", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [0] * 10})]]
+    recs = [{"corpus": "fastapi", "group": "FastAPI hand-written", "n": 10, **o}
+            for o in recommend(rows, {("structure", "hybrid"): 25.0, ("size-500", "BM25"): 3.0})]
+    write_report(tmp_path / "REPORT.md", "dev", rows, recs, {"fastapi": {"FastAPI hand-written": 4}})
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    assert "## FastAPI docs: FastAPI hand-written questions (10 answerable, 4 unanswerable not scored)" in text
+    assert "**Recommended: structure chunks + hybrid (keyword + meaning).** Found within budget for 90%" in text
+    assert text.count("| structure chunks |") == 1 and text.count("| 500-token chunks |") == 1
+    assert "| worse |" in text and "kind = how-to (10 questions): 90%" in text
