@@ -23,6 +23,8 @@ CACHE = ROOT / ".cache" / "fastapi_src"                       # git-ignored
 OUT = ROOT / "evaluation" / "fastapi" / "docs"
 
 INCLUDE = re.compile(r"^(\s*)\{\*\s*(\S+)(.*?)\*\}\s*$")
+INCLUDE_RAW = re.compile(r"^(\s*)\{!\s*(\S+)\s*!\}\s*$")     # {!../../docs_src/x.html!}: a whole file, shown as-is
+LANGUAGE = {".py": "python", ".html": "html", ".css": "css", ".js": "javascript", ".json": "json"}
 ANCHOR = re.compile(r"\s*\{ #[^}]+\}")
 
 
@@ -78,6 +80,13 @@ def convert(text):
         m = INCLUDE.match(line)
         if m:
             out += insert_code(m.group(1), m.group(2), m.group(3))
+            continue
+        m = INCLUDE_RAW.match(line)
+        if m:
+            indent, path = m.group(1), m.group(2)
+            src = (CACHE / "docs" / "en" / path).resolve()
+            code = src.read_text(encoding="utf-8").splitlines()
+            out += [indent + "```" + LANGUAGE.get(src.suffix, "")] + [indent + l if l else "" for l in code] + [indent + "```"]
             continue
         out.append(ANCHOR.sub("", line) if s.startswith("#") else line)
     return "\n".join(out).rstrip("\n") + "\n"
