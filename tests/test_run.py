@@ -136,7 +136,7 @@ def _rows(config_scores):
             for (c, m), scores in config_scores.items() for i, v in enumerate(scores)]
 
 
-def test_recommend_picks_the_fastest_of_the_configurations_tied_with_the_best():
+def test_recommend_picks_the_best_score_and_lists_a_faster_tied_setup_as_an_alternative():
     from evaluation.run import recommend
     rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [1] * 8 + [0, 0],
                   ("size-200", "bge-small"): [0] * 10, ("size-500", "random"): [1] * 10})
@@ -147,7 +147,9 @@ def test_recommend_picks_the_fastest_of_the_configurations_tied_with_the_best():
     assert out[("size-500", "hybrid")]["budget"] == 0.9                 # the best score
     assert out[("size-500", "BM25")]["tied_with_best"]                  # 1 question apart: could be luck
     assert not out[("size-200", "bge-small")]["tied_with_best"]         # 9 apart: really worse
-    assert out[("size-500", "BM25")]["recommended"]                     # tied, and faster than hybrid
+    assert out[("size-500", "hybrid")]["recommended"]                   # the best score wins
+    assert out[("size-500", "BM25")]["cheaper_alternative"]             # tied and faster: listed, not chosen
+    assert not out[("size-200", "bge-small")]["cheaper_alternative"]    # faster than hybrid, but really worse
     assert sum(o["recommended"] for o in out.values()) == 1
 
 
@@ -188,3 +190,22 @@ def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
     assert "**Recommended: structure chunks + hybrid (keyword + meaning).** Found within budget for 90%" in text
     assert text.count("| structure chunks |") == 1 and text.count("| 500-token chunks |") == 1
     assert "| worse |" in text and "kind = how-to (10 questions): 90%" in text
+
+
+def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
+    from evaluation.run import recommend
+    rows = ([{"id": f"q{i}", "chunking": "structure", "method": "hybrid", "budget": True, "rr": 0.5} for i in range(5)]
+            + [{"id": f"q{i}", "chunking": "structure", "method": "bge-small", "budget": True, "rr": 0.5} for i in range(5)]
+            + [{"id": f"q{i}", "chunking": "size-500", "method": "BM25", "budget": True, "rr": 1.0} for i in range(5)])
+    out = recommend(rows, {("structure", "hybrid"): 30.0, ("structure", "bge-small"): 20.0, ("size-500", "BM25"): 40.0})
+    assert [(o["method"], o["recommended"]) for o in out][0] == ("BM25", True)        # same score, higher MRR, though slowest
+    rows = [r for r in rows if r["method"] != "BM25"]
+    out = recommend(rows, {("structure", "hybrid"): 30.0, ("structure", "bge-small"): 20.0})
+    assert out[0]["method"] == "bge-small" and out[0]["recommended"]                   # same score and MRR: faster
+
+
+def test_a_tied_setup_slower_than_the_best_is_not_a_cheaper_alternative():
+    from evaluation.run import recommend
+    rows = _rows({("size-500", "bge-small"): [1] * 9 + [0], ("structure", "hybrid"): [1] * 8 + [0, 0]})
+    out = {o["method"]: o for o in recommend(rows, {("size-500", "bge-small"): 20.0, ("structure", "hybrid"): 30.0})}
+    assert out["hybrid"]["tied_with_best"] and not out["hybrid"]["cheaper_alternative"]
