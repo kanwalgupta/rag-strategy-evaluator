@@ -59,7 +59,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - The grader never reads or matches words. It only compares positions. This makes it simple, fast, and the same every time.
 
 **Checks on the test set when loading.** The test set is my own data, so if any of these fail the grader stops with an error, rather than guessing:
-- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags`, `note` and `kind`. Anything else is an error.
+- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags`, `note`, `kind`, `evidence` (verified passages behind a false premise or trap) and `question_as_typed` (the original wording before spelling fixes). Anything else is an error.
 - `split` is `dev` or `holdout` on every row.
 - Every row has a non-empty `expected_answer`.
 - `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`; a `kind` is one of `fact`, `exact term`, `how-to`, `why`, `yes/no`, `list`, `comparison`, `chained`.
@@ -110,9 +110,9 @@ Why half and not "any overlap": a chunk that only touches the edge of the answer
 A row can have more than one gold span. The row's `gold_mode` says what that means:
 
 - `"any"` (the default when not written): the answer is in more than one place, and any one is enough. The question is **found** when at least one of its spans is hit.
-- `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. For these rows the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only, is planned — because "found 2 of 3" is different from "found 0 of 3". *Not built yet* (3 `"all"` rows in dev today).
+- `"all"`: the question needs every span (for example, the facts are in one paragraph and the conclusion in another). The question is **found** only when every span is hit. **Copies inside "all" (AND across pieces, OR across copies; 2026-10-25).** A needed piece can be written in several places. In an "all" row, each span may carry a `piece` number; spans with the same number are copies of one piece, and finding any one copy is enough for that piece. The question is found when every piece has at least one copy hit. Example: K23 "Are tags used in Swagger UI?" needs piece 1 (tags are used by the docs UI; 2 copies) and piece 2 (the docs UI is Swagger UI; 3 copies), so any of the 6 combinations counts. **Every copy must be complete on its own**: a careful reader shown only that span must be able to get the piece from it (a span whose "They" refers to an earlier sentence is widened to include that sentence, or not used). Rows without piece numbers work as before (each span its own piece). For these rows the **fraction** of spans hit (2 of 3 = 0.67), at each k and at the budget, averaged over the `"all"` rows only, is planned — because "found 2 of 3" is different from "found 0 of 3". *Not built yet* (3 `"all"` rows in dev today).
 
-Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, hw-006, hw-007, hw-011, hw-018, hw-019, ec-003, ec-009, ec-016, ec-018) and five use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013). Known limit: a row can't say "for each needed passage, any one of its copies" (any inside all); for those rows only one copy per needed passage is marked, and the others are listed in the note. More `"all"` rows may come with the FastAPI questions (week 3), where some answers need two sections of the docs.
+Today fifteen rows use `"any"` (sq-007, sq-012, sq-013, sq-035, sq-039, hw-001, hw-006, hw-007, hw-011, hw-018, hw-019, ec-003, ec-009, ec-016, ec-018) and five use `"all"` (ec-007, ec-008, ec-011, ec-012, ec-013). Before 2026-10-25 a row couldn't say "for each needed passage, any one of its copies"; those rows listed the other copies in their note, and they are now marked as numbered pieces. More `"all"` rows may come with the FastAPI questions (week 3), where some answers need two sections of the docs.
 
 ## 6. The numbers I measure
 
@@ -254,7 +254,7 @@ As of 2026-10-24. Every code change updates this list in the same commit.
 
 **Built and tested** (`evaluation/grader.py`, `chunker.py`, `search.py`, `run.py`; tests in `tests/`):
 - covered characters, the half rule, fully covered (section 4)
-- found with `any` / `all`, capitals in `gold_mode` ignored (section 5)
+- found with `any` / `all`, capitals in `gold_mode` ignored; copies inside `all` via `piece` numbers (section 5)
 - found in the top 1, 3, 5, 10 and MRR from the first 10 (section 6); fully covered in the top 10
 - unanswerable rows skipped for search and counted (one total per run); the run stops if one reaches the search scores
 - the run command: dev split by default, one table per source group with n, random / BM25 / bge-small / hybrid on the same chunks (ties broken by chunk id), results saved to `results/`

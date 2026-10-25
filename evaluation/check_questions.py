@@ -8,7 +8,7 @@ FILES = {"evaluation/squad/questions.jsonl": ("sq-", "squad"),
          "evaluation/squad/questions_edgecases.jsonl": ("ec-", "squad"),
          "evaluation/fastapi/questions.jsonl": ("fa-", "fastapi")}          # checked once it exists
 FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "reference_answer", "expected_answer", "tags",
-          "note", "kind"}
+          "note", "kind", "evidence", "question_as_typed"}
 KINDS = {"fact", "exact term", "how-to", "why", "yes/no", "list", "comparison", "chained"}   # DECISIONS 2026-10-21
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written"}
@@ -66,6 +66,13 @@ for path, (prefix, corpus) in FILES.items():
         gold = r["gold"]
         if ("gold_mode" in r) != (len(gold) > 1) or str(r.get("gold_mode", "any")).lower() not in ("any", "all"):   # capitals ignored: "All" = "all"
             bad("gold_mode must be 'any' or 'all' (capitals ignored), and only on rows with more than one span")
+        # pieces (DECISIONS 2026-10-25): in an "all" row, spans with the same "piece" number are copies of one piece
+        numbered = [g for g in gold if "piece" in g]
+        if numbered:
+            if r.get("gold_mode", "any").lower() != "all" or len(numbered) != len(gold):
+                bad("piece numbers: only in 'all' rows, and then on every span")
+            elif not all(isinstance(g["piece"], int) and g["piece"] >= 1 for g in gold) or len({g["piece"] for g in gold}) < 2:
+                bad("piece numbers must be whole numbers from 1, with at least two different pieces")
         spans = sorted((g["doc"], g["start"], g["end"]) for g in gold)
         for a, b in zip(spans, spans[1:]):
             if a[0] == b[0] and b[1] < a[2]:
@@ -87,6 +94,10 @@ for path, (prefix, corpus) in FILES.items():
                 bad(f"text[{g['start']}:{g['end']}] = {text[g['start']:g['end']]!r}, expected {expected!r}")
             if r["source"] != "squad_v2" and bad_ending(expected):   # SQuAD's own answer text is kept as given
                 bad(f"marked text has leading/trailing space or punctuation: {expected!r}")
+        for ev in r.get("evidence", []):                      # verified passages behind a false premise or a trap
+            text = texts.get(ev["doc"])
+            if text is None or not (0 <= ev["start"] < ev["end"] <= len(text)) or text[ev["start"]:ev["end"]] != ev.get("text"):
+                bad(f"evidence span does not match the file: {ev.get('doc')} {ev.get('start')}-{ev.get('end')}")
         if len(gold) > 1 and r["reference_answer"] != gold[0].get("text"):
             bad("reference_answer must equal the first span's text")
 

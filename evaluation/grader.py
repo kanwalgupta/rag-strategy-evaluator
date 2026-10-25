@@ -40,7 +40,10 @@ def is_found(row, chunks, span_test=None):
 
     row = one test-set row (dict with "gold" and, when it has several spans, "gold_mode").
     - "any" (the default): found when at least one span is a hit -- several copies, one is enough (e.g. ec-018).
-    - "all": found only when every span is a hit -- the answer needs passages from different places (e.g. ec-011).
+    - "all": found only when every needed piece is a hit -- the answer needs passages from different places (e.g.
+      ec-011). In an "all" row, spans may carry a "piece" number: spans with the same number are copies of one
+      piece, and any one copy is enough for that piece (AND across pieces, OR across copies; DECISIONS 2026-10-25).
+      A span without a number is its own piece, so older rows work unchanged.
     Capitals are ignored ("All" = "all"); any other word is an error, never a quiet fallback to "any".
     A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.
     span_test = how one span is judged: is_hit (the default, the main rule) or is_fully_covered (the strict column,
@@ -53,10 +56,13 @@ def is_found(row, chunks, span_test=None):
     if mode not in ("any", "all"):
         raise ValueError(f"unknown gold_mode {row.get('gold_mode')!r}: must be 'any' or 'all'")
     span_test = span_test or is_hit
-    hits = [span_test(piece, chunks) for piece in pieces]  # one True/False per piece
     if mode == "any":
-        return True in hits                           # OR: at least one piece is a hit
-    return False not in hits                          # AND: no piece is a miss
+        return any(span_test(span, chunks) for span in pieces)          # OR: at least one copy is a hit
+    groups = {}
+    for i, span in enumerate(pieces):
+        groups.setdefault(span.get("piece", f"own-{i}"), []).append(span)
+    return all(any(span_test(copy, chunks) for copy in copies)           # AND across pieces,
+               for copies in groups.values())                           # OR across the copies of each piece
 
 
 def _must_be_answerable(row):

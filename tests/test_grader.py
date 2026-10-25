@@ -422,3 +422,36 @@ def test_where_the_answer_sits_uses_the_element_holding_most_of_it():
     two = {"gold": [{"doc": "p.md", "start": 10, "end": 20}, {"doc": "p.md", "start": 130, "end": 140}]}
     assert answer_location(two, elements) == "mixed"
     assert answer_location({"gold": []}, elements) is None
+
+# --- "all" with copies: AND across pieces, OR across the copies of each piece (DECISIONS 2026-10-25) ------------
+# K23 "Are tags used in Swagger UI?": piece 1 (tags are used by the docs UI) has 2 copies, piece 2 (the docs UI is
+# Swagger UI) has 3; any copy of each piece together answers the question.
+K23 = {"gold_mode": "all", "gold": [
+    {"doc": "config.md", "start": 100, "end": 190, "piece": 1},          # copy A1
+    {"doc": "bigger.md", "start": 200, "end": 290, "piece": 1},          # copy A2
+    {"doc": "first.md", "start": 300, "end": 400, "piece": 2},           # copy B1
+    {"doc": "index.md", "start": 500, "end": 600, "piece": 2},           # copy B2
+    {"doc": "meta.md", "start": 700, "end": 730, "piece": 2},            # copy B3
+]}
+
+
+def test_any_copy_of_each_piece_together_is_found():
+    for a in (chunk(0, 2000, "config.md"), chunk(0, 2000, "bigger.md")):
+        for b in (chunk(0, 2000, "first.md"), chunk(0, 2000, "index.md"), chunk(0, 2000, "meta.md")):
+            assert is_found(K23, [a, b])                                  # all 6 combinations count
+
+
+def test_copies_of_one_piece_alone_are_not_found():
+    assert not is_found(K23, [chunk(0, 2000, "config.md"), chunk(0, 2000, "bigger.md")])   # two copies of piece 1 only
+    assert not is_found(K23, [chunk(0, 2000, "index.md")])                                  # piece 2 only
+
+
+def test_all_rows_without_piece_numbers_work_as_before():
+    row = {"gold": [P1, P2], "gold_mode": "all"}                         # no "piece": each span its own piece
+    assert not is_found(row, [chunk(0, 2000, "oil.txt")])
+    assert is_found(row, [chunk(0, 2000, "oil.txt"), chunk(8000, 10000, "oil.txt")])
+
+
+def test_reciprocal_rank_counts_the_rank_where_the_last_piece_arrives_with_any_copy():
+    lst = [chunk(0, 2000, "bigger.md")] + [JUNK] * 3 + [chunk(0, 2000, "meta.md")] + [JUNK] * 5
+    assert reciprocal_rank(K23, lst) == 1 / 5                           # copy A2 at rank 1, copy B3 at rank 5

@@ -7,3 +7,4 @@ results/
 CLAUDE.md
 docs/*
 !docs/DECISIONS.md
+.claude/
