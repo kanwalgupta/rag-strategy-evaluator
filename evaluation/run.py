@@ -60,6 +60,12 @@ def grade(row, ranked, tokens=None):
     return out
 
 
+def answer_shape(q):
+    """"one place" when any one marked passage answers the question; "several pieces" when it needs pieces from
+    different places (gold_mode all). Kanwal, 2026-10-24: does chunk size matter differently for the two?"""
+    return "several pieces" if q.get("gold_mode", "any").lower() == "all" else "one place"
+
+
 def group_of(q):
     """The results group of a question: its file (id prefix), and for FastAPI also who wrote it."""
     prefix = q["id"][:2]
@@ -70,7 +76,7 @@ def make_slices(rows):
     """The slices a table is printed for: every group, then every where / kind / tag value when there is more than one.
     A question has one kind but zero or more tags, so a question with two tags appears in both tag slices."""
     slices = [("group", g) for g in sorted({r["group"] for r in rows})]
-    for label in ("where", "kind"):
+    for label in ("shape", "where", "kind"):
         values = sorted({r[label] for r in rows if r[label]})
         if len(values) > 1:
             slices += [(label, v) for v in values]
@@ -154,11 +160,13 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus):
                              f"{r['gap_to_best']:+.2f} [{r['gap_low']:+.2f}, {r['gap_high']:+.2f}] | {verdict} |")
             mine = [x for x in rows if (x["chunking"], x["method"]) == (best["chunking"], best["method"])]
             parts = []
-            for label, values in (("kind", {x["kind"] for x in mine if x["kind"]}),
+            for label, values in (("answer", {x["shape"] for x in mine}),
+                                  ("kind", {x["kind"] for x in mine if x["kind"]}),
                                   ("tag", {t for x in mine for t in x["tags"].split(";") if t}),
                                   ("where", {x["where"] for x in mine if x["where"]})):
                 for v in sorted(values):
-                    sel = [x for x in mine if (v in x["tags"].split(";") if label == "tag" else x[label] == v)]
+                    key = "shape" if label == "answer" else label
+                    sel = [x for x in mine if (v in x["tags"].split(";") if label == "tag" else x[key] == v)]
                     if len(sel) >= TOO_FEW:
                         parts.append((statistics.mean(float(x["budget"]) for x in sel), label, v, len(sel)))
             if parts:
@@ -311,7 +319,7 @@ def main():
                     times[m].append(1000 * (time.perf_counter() - t0))
                     rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
-                                 "where": where[q["id"]], "method": m,
+                                 "shape": answer_shape(q), "where": where[q["id"]], "method": m,
                                  "ms": round(times[m][-1], 2), **grade(q, ranked, gen)})
             per_question += rows
             skipped = ", ".join(f"{k} {v}" for k, v in sorted(unanswerable_counts(questions).items()))

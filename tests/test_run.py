@@ -71,9 +71,9 @@ def test_sign_test_by_hand():
 
 def test_tag_slices_put_a_question_with_two_tags_in_both():
     from evaluation.run import in_slice, make_slices
-    rows = [{"id": "fa-1", "group": "FastAPI", "kind": "list", "where": "code", "tags": "exclusion;paraphrase"},
-            {"id": "fa-2", "group": "FastAPI", "kind": "list", "where": "code", "tags": "paraphrase"},
-            {"id": "fa-3", "group": "FastAPI", "kind": "list", "where": "code", "tags": ""}]
+    rows = [{"id": "fa-1", "group": "FastAPI", "kind": "list", "where": "code", "shape": "one place", "tags": "exclusion;paraphrase"},
+            {"id": "fa-2", "group": "FastAPI", "kind": "list", "where": "code", "shape": "one place", "tags": "paraphrase"},
+            {"id": "fa-3", "group": "FastAPI", "kind": "list", "where": "code", "shape": "one place", "tags": ""}]
     slices = make_slices(rows)
     assert ("tag", "exclusion") in slices and ("tag", "paraphrase") in slices
     assert ("kind", "list") not in slices                                # one value only: no extra table
@@ -98,8 +98,8 @@ def test_fastapi_questions_are_grouped_by_who_wrote_them():
     assert group_of({"id": "fa-041", "source": "llm-written"}) == "FastAPI llm-written"
     assert group_of({"id": "hw-001", "source": "hand-written"}) == "hand-written"      # SQuAD files keep one group each
     from evaluation.run import make_slices
-    rows = [{"id": "fa-1", "group": "FastAPI hand-written", "kind": "", "where": "", "tags": ""},
-            {"id": "fa-2", "group": "FastAPI llm-written", "kind": "", "where": "", "tags": ""}]
+    rows = [{"id": "fa-1", "group": "FastAPI hand-written", "kind": "", "where": "", "shape": "one place", "tags": ""},
+            {"id": "fa-2", "group": "FastAPI llm-written", "kind": "", "where": "", "shape": "one place", "tags": ""}]
     assert make_slices(rows) == [("group", "FastAPI hand-written"), ("group", "FastAPI llm-written")]
 
 
@@ -179,7 +179,7 @@ def test_recommend_ranks_by_the_budget_score_not_by_mrr():
 
 def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
     from evaluation.run import recommend, write_report
-    rows = [{"corpus": "fastapi", "group": "FastAPI hand-written", "kind": "how-to", "tags": "", "where": "code",
+    rows = [{"corpus": "fastapi", "group": "FastAPI hand-written", "kind": "how-to", "tags": "", "where": "code", "shape": "one place",
              "top5": v, **r} for r, v in [(x, x["budget"]) for x in _rows(
                  {("structure", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [0] * 10})]]
     recs = [{"corpus": "fastapi", "group": "FastAPI hand-written", "n": 10, **o}
@@ -190,6 +190,7 @@ def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
     assert "**Recommended: structure chunks + hybrid (keyword + meaning).** Found within budget for 90%" in text
     assert text.count("| structure chunks |") == 1 and text.count("| 500-token chunks |") == 1
     assert "| worse |" in text and "kind = how-to (10 questions): 90%" in text
+    assert "answer = one place (10 questions): 90%" in text
 
 
 def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
@@ -216,3 +217,13 @@ def test_a_tied_setup_only_slightly_faster_is_not_listed_as_cheaper():
     rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("structure", "bge-small"): [1] * 8 + [0, 0]})
     out = {o["method"]: o for o in recommend(rows, {("size-500", "hybrid"): 25.0, ("structure", "bge-small"): 20.0})}
     assert out["bge-small"]["tied_with_best"] and not out["bge-small"]["cheaper_alternative"]   # 1.25x: noise
+
+
+def test_answer_shape_separates_one_place_from_several_pieces():
+    from evaluation.run import answer_shape, make_slices
+    assert answer_shape({"gold": [1, 2], "gold_mode": "any"}) == "one place"           # copies: any one is enough
+    assert answer_shape({"gold": [1]}) == "one place"
+    assert answer_shape({"gold": [1, 2], "gold_mode": "All"}) == "several pieces"
+    rows = [{"id": "a", "group": "g", "kind": "", "where": "", "tags": "", "shape": "one place"},
+            {"id": "b", "group": "g", "kind": "", "where": "", "tags": "", "shape": "several pieces"}]
+    assert ("shape", "one place") in make_slices(rows) and ("shape", "several pieces") in make_slices(rows)
