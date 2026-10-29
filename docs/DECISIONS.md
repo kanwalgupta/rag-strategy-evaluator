@@ -138,6 +138,8 @@ This file is the source of truth for the project plan and for every decision, wi
 - 2026-10-28 — Speed and cost targets (fast under 5 minutes; full under 30 minutes and $15 per corpus; search under 300 ms) are reported against, never tuned toward: nothing in the study is changed to meet them (Marina, PR #3; Kanwal agreed). The final README says which were met.
 - 2026-10-28 — Winning-configuration export: needed, before Nov 10 (Marina, PR #3: "should be pretty fast to do"; Kanwal agreed; already planned).
 - 2026-10-28 — The test-question writer replaces contextual retrieval in the cohort plan (Marina, PR #3: "it makes sense to build the question writer now and move the contextual retriever to a later addition"; Kanwal agreed). This amends the 2026-10-24 strategy lock: contextual retrieval leaves the final study and is named in the README paragraph on strategies not tested, and why. Design: 2026-10-25 entries above.
+- 2026-10-28 — Paid API use (Kanwal): an OpenAI key for gpt-4o-mini (the generator chosen 2026-10-21), capped at about $20–30 for the cohort; it is a learning project, so the cap guards against surprises rather than limiting the work. Every run logs its cost.
+- 2026-10-28 — Kanwal's ~60 hand labels stay on Nov 3, as in Marina's milestone (Kanwal), instead of Claude's draft of starting Nov 3 and finishing Nov 10. The answers for the top two setups are written first so he can label them.
 
 ### The SQuAD test set
 - 2026-10-10 — SQuAD v2 subset, one file per article: its labels are character spans and it has unanswerable questions. Known weakness: questions reuse the passage's wording, which helps keyword search. Used to prove the grader, not to pick a winner.
