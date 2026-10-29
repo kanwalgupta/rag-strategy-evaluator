@@ -59,24 +59,22 @@ This file is the source of truth for the project plan and for every decision, wi
 
 **Answer step.** Nov 3: generate answers for the top two strategies; Kanwal hand-labels ~60 (faithful yes/no; correct / partial / wrong), trap rows over-represented. Nov 10: an LLM judge, trusted only with ≥80% agreement, recall on unfaithful answers and Cohen's kappa; a low recall on unfaithful fails the judge even at ≥80% agreement. Users without an answer key can still get the faithfulness check (the judge compares the answer with the chunks it was given); correctness needs sample questions with known answers.
 
-**This week (Oct 27), agreed 2026-10-24.**
+**This week (Nov 3, PR #4), from the 2026-10-28 decisions; the Nov 3 / Nov 10 split of the question writer is to be agreed with the design document.**
 | Priority | Item | Who |
 |---|---|---|
-| must | FastAPI corpus prepared (code inserted, one Python version); element counts; topic summaries | Claude |
-| must | Kanwal's FastAPI questions (8 kinds covered; some answered by code, lists or tables); answer positions found and checked by script, reviewed by Kanwal | Kanwal, Claude |
-| must | Markdown parser into typed elements; structure chunking; chunk size 200 next to 500 | Claude |
-| must | Hybrid search (standard recipe) | Claude |
-| must | Text budget column (needed once 200- and 500-token chunks are compared) and the "touched" column | Claude |
-| must | "Where the answer sits" label (sentence, code, list, table, from the answer's position among the parser's elements) and results split by any label | Claude |
-| must | Cost and speed columns; margins of error as paired counts with the sign test (Marina: "so you can see which differences are real"; section 4) | Claude |
-| must | Run both corpora; update DECISIONS and GRADING_RULES; PR #3 | Claude, Kanwal |
-| cut first if short | structure chunking shrinks to code blocks only; then about 30 FastAPI questions with every kind still covered | |
+| must | Question-writer design document (every kind, answer type and trap; hard cases; costs; checks; the minimum version for Nov 10), then the RAGAS test on ~10 FastAPI files | Claude; Kanwal reviews ~20 questions |
+| must | Question-writer core, tested against the 107 checked FastAPI keys | Claude |
+| must | Answers for the top two setups (gpt-4o-mini; key capped ~$20–30) | Claude |
+| must | ~60 hand labels on those answers | Kanwal |
+| must | Docker + GitHub Actions (tests and a small eval on every push) | Claude |
+| must | Speed in a warm-up + 5 rounds; SQuAD shown as a grading check; prompts as versioned files | Claude |
+| shrink first if short | agentic retrieval (simpler version); the second embedding model (Nov 10, then "if time") | Claude |
 
 **Later weeks.**
 | Date | Work |
 |---|---|
 | Nov 3 | agentic retrieval (and the test: structure chunking vs agent-reads-neighbours on code answers, cost included); the test-question writer (replaces contextual retrieval; split with Nov 10 to be agreed); second embedding model; answer generation for the top two strategies; ~60 hand labels; Docker + GitHub Actions. If it overflows, the second embedding model moves to Nov 10 |
-| Nov 10 | LLM judge + agreement; parent-child; final runs on both corpora; results page on GitHub Pages; feature freeze |
+| Nov 10 | LLM judge + agreement, with fast and full mode; the rest of the question writer (per the design document); the config file, one's own folder and questions file, the winning-configuration export; the second embedding model if not done; parent-child if time; final runs on both corpora; results page on GitHub Pages; feature freeze |
 | Nov 17 | README with findings, charts, limits (formats and content types not measured, strategies not tested and why), demo video, repo public |
 | Nov 19 | final presentation |
 | after the cohort | PDF parser and the Markdown-vs-PDF comparison, if not done in the last week; Word and HTML parsers |
@@ -86,7 +84,7 @@ This file is the source of truth for the project plan and for every decision, wi
 |---|---|---|
 | Oct 13 | test set, grading rules, data notes | done (PR #1) |
 | Oct 20 | one command runs grader + chunker + BM25 + one local embedding model + random on SQuAD, prints a table | done (PR #2) |
-| Oct 27 | FastAPI corpus + own questions (some held back before tuning); chunk sizes; keyword + embedding mix; second embedding model; cost and speed; margins of error; lock the strategy list | in progress: all built except the second embedding model (moved to Nov 3, Marina allowed); strategy list locked 2026-10-24 |
+| Oct 27 | FastAPI corpus + own questions (some held back before tuning); chunk sizes; keyword + embedding mix; second embedding model; cost and speed; margins of error; lock the strategy list | done (PR #3, merged 2026-10-28) except the second embedding model (moved, Marina allowed) |
 | Nov 3 | agentic retrieval; answers for the top two strategies; ~60 hand labels; Docker + GitHub Actions running tests and a small eval on every push | |
 | Nov 10 | LLM judge + agreement; final runs on both corpora; results page on GitHub Pages; no new features after | |
 | Nov 17 | README with findings and charts (and a paragraph on strategies not tested, and why), demo video, repo public, talk rehearsed | |
@@ -97,6 +95,7 @@ This file is the source of truth for the project plan and for every decision, wi
 - **Week 2 done and merged** (PR #2, approved). `python -m evaluation.run` chunks the 32 files (457 chunks of up to 500 bge tokens, 10% overlap, cut only between words), runs random / BM25 / bge-small on the 46 answerable dev questions and prints one table per group.
 - **Week 3 done and merged** (PR #3, approved by Marina 2026-10-28, merged the same day). Built and tested: the FastAPI corpus (98 pages) and its 107 labeled questions (40 Kanwal's, 67 LLM-written; labeled by two labelers, reconciled, checked three times in full), the Markdown parser, structure chunking, 200-token chunks, hybrid search, the text budget, "touched", the share of pieces, where the answer sits, answer shape, speed, margins of error (sign test and bootstrap ranges), the recommendation per question group and REPORT.md, reporting of unreadable files. Strategy list locked. 160 unit tests pass.
 - **Results** (found within the 2,000-token budget; dev results/2026-10-25_011601_dev, holdout results/2026-10-25_010756_holdout, scored once): FastAPI, Kanwal's questions: dev (n = 20) structure chunks + bge-small 65%, BM25 at 500-token chunks 45%; holdout (n = 9) every setup 56% except BM25 at 500 tokens 44%, too few to separate. FastAPI, LLM-written: dev (n = 39) structure chunks + hybrid 79%, five setups clearly worse incl. every BM25 one; holdout (n = 16) 500-token chunks + hybrid 75%, the dev pick 69% and not clearly worse, two BM25 setups clearly worse. SQuAD: dev (n = 28) 500-token chunks + hybrid 100%, BM25 93%. Directional.
+- **Week 4 (PR #4, due Tue Nov 3)** on branch `week-04-question-writer`: plan in section 1; nothing built yet (2026-10-28).
 - **Not done yet:** before Nov 10: a config file, naming one's own documents folder and questions file, the winning-configuration file; Kanwal's hand-check of about 20 FastAPI keys, done as the question writer's human sample.
 
 ## 3. Marina's answers
