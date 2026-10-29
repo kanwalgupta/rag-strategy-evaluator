@@ -40,7 +40,10 @@ def is_found(row, chunks, span_test=None):
 
     row = one test-set row (dict with "gold" and, when it has several spans, "gold_mode").
     - "any" (the default): found when at least one span is a hit -- several copies, one is enough (e.g. ec-018).
-    - "all": found only when every span is a hit -- the answer needs passages from different places (e.g. ec-011).
+    - "all": found only when every needed piece is a hit -- the answer needs passages from different places (e.g.
+      ec-011). In an "all" row, spans may carry a "piece" number: spans with the same number are copies of one
+      piece, and any one copy is enough for that piece (AND across pieces, OR across copies; DECISIONS 2026-10-24).
+      A span without a number is its own piece, so older rows work unchanged.
     Capitals are ignored ("All" = "all"); any other word is an error, never a quiet fallback to "any".
     A row with no gold spans (unanswerable) is never "found"; those rows are not scored for search at all.
     span_test = how one span is judged: is_hit (the default, the main rule) or is_fully_covered (the strict column,
@@ -53,10 +56,32 @@ def is_found(row, chunks, span_test=None):
     if mode not in ("any", "all"):
         raise ValueError(f"unknown gold_mode {row.get('gold_mode')!r}: must be 'any' or 'all'")
     span_test = span_test or is_hit
-    hits = [span_test(piece, chunks) for piece in pieces]  # one True/False per piece
     if mode == "any":
-        return True in hits                           # OR: at least one piece is a hit
-    return False not in hits                          # AND: no piece is a miss
+        return any(span_test(span, chunks) for span in pieces)          # OR: at least one copy is a hit
+    return all(any(span_test(copy, chunks) for copy in copies)           # AND across pieces,
+               for copies in _piece_groups(row).values())               # OR across the copies of each piece
+
+
+def _piece_groups(row):
+    """An "all" row's spans grouped by piece: spans with the same "piece" number are copies; a span without one is
+    its own piece."""
+    groups = {}
+    for i, span in enumerate(row["gold"]):
+        groups.setdefault(span.get("piece", f"own-{i}"), []).append(span)
+    return groups
+
+
+def share_found(row, chunks, span_test=None):
+    """The share of needed pieces that are hit (GRADING_RULES section 5): for an "all" row, pieces with at least one
+    copy hit / all pieces, e.g. 6 of 8 list items = 0.75 ("incomplete but not wrong"; Kanwal, 2026-10-07: 2 of 3
+    pieces is a better near-miss than 0 of 3). For an "any" row there is one piece, so it is 1.0 or 0.0."""
+    if len(row["gold"]) == 0:
+        return 0.0
+    span_test = span_test or is_hit
+    if row.get("gold_mode", "any").lower() != "all":
+        return 1.0 if is_found(row, chunks, span_test) else 0.0
+    groups = _piece_groups(row).values()
+    return sum(any(span_test(copy, chunks) for copy in copies) for copies in groups) / len(groups)
 
 
 def _must_be_answerable(row):
@@ -76,6 +101,12 @@ def found_at_k(row, ranked_chunks, k, span_test=None):
     return is_found(row, ranked_chunks[:k], span_test)
 
 
+def share_at_k(row, ranked_chunks, k, span_test=None):
+    """share_found using only the top k chunks."""
+    _must_be_answerable(row)
+    return share_found(row, ranked_chunks[:k], span_test)
+
+
 def reciprocal_rank(row, ranked_chunks, max_k=10):
     """1 / (smallest k at which the question is found), looking at most at the top max_k chunks; 0 if not found.
     Found at 1 -> 1.0, at 2 -> 0.5, at 3 -> 0.333..., not within 10 -> 0. MRR = the average of this over questions.
@@ -87,6 +118,61 @@ def reciprocal_rank(row, ranked_chunks, max_k=10):
         if found_at_k(row, ranked_chunks, k):
             return 1 / k
     return 0.0
+
+
+def is_touched(gold, chunks):
+    """True when at least one character of the gold span is covered (GRADING_RULES section 6). Reported, not ranked."""
+    return covered_characters(gold, chunks) > 0
+
+
+def within_budget(ranked_chunks, budget, count, keep_end, list_length=50):
+    """The chunks the generator would read with a budget of `budget` tokens (GRADING_RULES section 6, text budget).
+
+    Goes down the list (at most `list_length` chunks), adding each chunk's own token count; the chunk that crosses the
+    limit is cut after its last whole token that still fits. count(text) gives a text's token count; keep_end(text, n)
+    gives the character where its first n whole tokens end (from the tokenizer's offsets, an exact prefix).
+    Repeated text counts every time it is sent.
+    """
+    taken, left = [], budget
+    for c in ranked_chunks[:list_length]:
+        n = count(c["text"])
+        if n <= left:
+            taken.append(c)
+            left -= n
+        else:
+            end = c["start"] + keep_end(c["text"], left)
+            if end > c["start"]:
+                taken.append({**c, "end": end, "text": c["text"][:end - c["start"]]})
+            break
+        if left == 0:
+            break
+    return taken
+
+
+def found_within_budget(row, ranked_chunks, budget, count, keep_end, span_test=None):
+    """Is the question found using only the text that fits in the budget? (GRADING_RULES section 6)"""
+    _must_be_answerable(row)
+    return is_found(row, within_budget(ranked_chunks, budget, count, keep_end), span_test)
+
+
+TEXT_TYPES = {"paragraph": "text", "heading": "text"}
+
+
+def answer_location(row, elements_by_doc):
+    """Where the answer sits: the type of document element holding most of each gold span ("text", "code", "list",
+    "table", "box"); "mixed" when a row's spans sit in different types; None for an unanswerable row.
+    elements_by_doc maps a file name to the parser's elements (evaluation/parse.py), so this works for any format."""
+    kinds = set()
+    for g in row["gold"]:
+        best, most = "text", 0
+        for e in elements_by_doc[g["doc"]]:
+            overlap = min(e["end"], g["end"]) - max(e["start"], g["start"])
+            if overlap > most:
+                best, most = TEXT_TYPES.get(e["type"], e["type"]), overlap
+        kinds.add(best)
+    if not kinds:
+        return None
+    return kinds.pop() if len(kinds) == 1 else "mixed"
 
 
 def is_fully_covered(gold, chunks):

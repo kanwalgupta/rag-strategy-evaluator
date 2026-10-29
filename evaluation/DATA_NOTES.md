@@ -1,10 +1,12 @@
-# Data notes — week 1
+# Data notes
 
-What I looked at in the week-1 test set: what's in it, how it was checked, what's hard, what I fixed, and what's missing. The rules for grading it are in `GRADING_RULES.md`.
+What I looked at in the two test sets: what's in them, how they were checked, what's hard, what I fixed, and what's missing. The rules for grading them are in `GRADING_RULES.md`. The SQuAD set (week 1) comes first; the FastAPI set (week 3) is at the end.
+
+# SQuAD set (week 1)
 
 ## What's in the set
 
-**Corpus.** 32 Wikipedia articles in `evaluation/squad/docs/`, one file per article with its paragraphs joined, 989,162 characters in total — 457 chunks at 500 tokens with 10% overlap, counted with bge-small's tokenizer (measured in week 2; the week-1 estimate was about 490). Built by `evaluation/build_squad_set.py` from `rajpurkar/squad_v2` with a fixed random seed, so a re-run gives the same files.
+**Corpus.** 32 Wikipedia articles in `evaluation/squad/docs/`, one file per article with its paragraphs joined, 989,162 characters in total — 457 chunks at 500 tokens with 10% overlap, counted with bge-small's tokenizer. Built by `evaluation/build_squad_set.py` from `rajpurkar/squad_v2` with a fixed random seed, so a re-run gives the same files.
 - **20 question articles** from the SQuAD v2 validation set — all questions come from these. 566,563 characters.
 - **12 distractor articles** from the SQuAD v2 train split, picked because their topic is close to a question article: Seven Years' War (French and Indian War is part of it), Protestantism (Huguenot), Northwestern University (University of Chicago), San Diego and Santa Monica (Southern California, Fresno), Florida (Jacksonville), Alps (Rhine), Geological history of Earth (Geology), British Empire (Imperialism), European Central Bank (EU law), Electric motor (Steam engine), Internet service provider (Packet switching). They have no questions; they give the search similar text to get wrong. Same 2016 Wikipedia text and cleaning as the rest. Adding them changed nothing in the existing files or questions (checked byte for byte).
 
@@ -29,7 +31,7 @@ What I looked at in the week-1 test set: what's in it, how it was checked, what'
 
 ## How it was checked
 
-- `evaluation/check_questions.py` checks every row against the rules in GRADING_RULES.md: the text at each marked position matches the stored answer exactly, positions are inside the file, fields and tags are valid, ids are unique, files have plain `\n` line endings. It covers all 114 marked answer places in the 66 answerable rows — every one, not a sample — and all pass. (As a one-off manual test, I broke one position on purpose; it caught it.)
+- `evaluation/check_questions.py` checks every row against the rules in GRADING_RULES.md: the text at each marked position matches the stored answer exactly, positions are inside the file, fields and tags are valid, ids are unique, files have plain `\n` line endings. It covers all 118 marked answer places in the 66 answerable rows (114 until 2026-10-24, when unmarked copies in ec-008, ec-011 and ec-012 were marked) — every one, not a sample — and all pass. (As a one-off manual test, I broke one position on purpose; it caught it.)
 - Whether the unanswerable rows are really unanswerable can't be checked by a script: that was a keyword search plus LLM helpers reading every hit, then checked by me.
 - The 10 SQuAD unanswerable questions were checked against all 20 question articles, not only the paragraph SQuAD wrote them from (SQuAD only promises the answer isn't in that one paragraph).
 - After adding the 12 distractor articles, every question was re-checked against them (an exact-text script plus three LLM helpers reading every plausible hit, then checked by me): all unanswerable questions were still unanswered, no partly answerable question gained its missing part, and none of the answers had another copy in the new files (checked 2026-10-12, when the set had 65 answerable rows).
@@ -65,28 +67,74 @@ The first version of the script wrote each line break on Windows as two characte
 ## A first look at word overlap
 
 A simple count, done by `evaluation/word_overlap.py`: what share of each question's words (letters only, longer than 3 letters) also appear as whole words in the paragraph that holds its answer.
-- SQuAD questions: 59% on average (40 questions).
-- My hand-written questions: 39% on average (12 questions).
+- SQuAD questions: 60% on average (40 questions).
+- My hand-written questions: 41% on average (12 questions).
 
-So SQuAD questions repeat the passage's wording much more than mine do. That's the effect that makes keyword search look strong on SQuAD. This is a rough first read — a plain word count on 12 hand-written questions — not a measurement. The real test comes in week 2: do search methods score lower on the hand-written questions? (Week 2: BM25 does, bge-small doesn't, but with 8 dev questions that isn't shown, and the groups differ in more than wording; see DECISIONS 2026-10-18.)
+(First counted as 59% and 39% with only the first marked place; since 2026-10-24 a question with several marked places counts its best-matching one.)
+
+So SQuAD questions repeat the passage's wording much more than mine do. That's the effect that makes keyword search look strong on SQuAD. This is a rough first read — a plain word count on 12 hand-written questions — not a measurement. In week 2, BM25 scored lower on the hand-written questions and bge-small didn't, but with 8 dev questions that isn't shown, and the groups differ in more than wording (DECISIONS, section 2).
 
 ## What's missing
 
 - **Question variety in the main set.** SQuAD has only short lookups and unanswerables. The harder kinds (exclusion, conflicting facts, chronology, false premise, partly answerable) have 2–7 worked examples each — enough to make the rules exact, not enough to measure. Marina's revised timeline (Oct 15) drops CRAG and HotpotQA and keeps the focus on the FastAPI docs with my own questions (Oct 27), so per-kind numbers stay illustrations in this cohort; candidate datasets per kind are listed in DECISIONS.md for later.
-- **Size.** SQuAD has 40 answerable questions (66 across all three files). At a 70% score, 40 questions give roughly ±14 points of uncertainty (±11 for 66), so a difference under about 15 points between two search methods can be chance.
-- **Real-user questions at scale.** Only 12 answerable hand-written questions. More come with the FastAPI docs corpus in week 3, where I write my own questions.
-- **Other copies of SQuAD answers.** SQuAD marks one place per answer; I haven't searched its 40 answerable rows for other copies inside the 20 question articles (the 12 distractor articles were checked: no copies). Safeguard in week 2: any SQuAD question graded "not found" whose answer text appears in a returned chunk gets checked by hand.
-- **Corpus size.** 457 chunks at 500 tokens after adding the distractors — at the low end of the 500–2,000 chunks per corpus planned in the scoping doc. The week-3 corpora should be bigger.
+- **Size.** SQuAD has 40 answerable questions (66 across all three files). At a 70% score, 66 questions give roughly ±11 points of uncertainty (±14 for SQuAD's 40, GRADING_RULES), so small differences between two methods can be chance.
+- **Real-user questions at scale.** Only 12 answerable hand-written questions here; the FastAPI set (week 3, below) adds 29.
+- **Other copies of SQuAD answers.** SQuAD marks one place per answer; I haven't searched its 40 answerable rows for other copies inside the 20 question articles (the 12 distractor articles were checked: no copies). Safeguard: any SQuAD question graded "not found" whose answer text appears in a returned chunk gets checked by hand.
+- **Corpus size.** 457 chunks at 500 tokens after adding the distractors — at the low end of the 500–2,000 chunks per corpus planned in the scoping doc. The FastAPI corpus is bigger: 592 chunks at 500 tokens, 1,430 at 200, 1,091 structure chunks.
 
 ## Baseline
 
-The line every method has to beat is **BM25**, plain keyword search: it reads the question and picks the chunks that contain its words (rare words count more). It is free, instant and has no AI in it, so it is the simplest method that actually works. Week 2 measures it first, and every other method is reported as the difference from it.
+The line every method has to beat is **BM25**, plain keyword search: it reads the question and picks the chunks that contain its words (rare words count more). It is free, instant and has no AI in it, so it is the simplest method that actually works. Every table shows BM25 as a row, and each other method's MRR gap to BM25 with its bootstrap range and better/worse count (GRADING_RULES section 6).
 
-A **random-order** run (all chunks in a random order, seeded per question, ignoring the question; the top 10 are graded) is also graded, but only as a check that the hit rule isn't too loose: with 457 chunks of 500 tokens it should find the answer in a random top 10 only around 2% of the time (a little more for questions with several marked places). Week 2: 0-4%. If it scores high, the rule is too generous. It is not a baseline — everything beats it, so "better than random" says nothing (Marina's review, comment 13).
+A **random-order** run is graded only as a ruler check (GRADING_RULES section 6): expected about 2%, week 2 gave 0–4%. It is not a baseline — everything beats it (Marina's review, comment 13).
 
 ## Do the scoping-doc targets still make sense?
 
-- **No recall target is set yet** (the scoping doc says TBD). That's on purpose: Marina's advice is to find the baseline before setting a target. It gets set after the week-2 BM25 numbers. (Week 2: not set yet; it waits for the FastAPI baseline, since SQuAD is too easy for keyword search to set a useful target.)
-- **"100–150 questions"**: 87 now (66 answerable). Fine for week 1; more come in week 3.
+- **No recall target is set yet** (the scoping doc says TBD): Marina's advice is to find the baseline first, and SQuAD is too easy for keyword search to set a useful one, so it waited for the FastAPI baseline, which now exists (see the FastAPI section): a target can be discussed, or left unset on purpose.
+- **"100–150 questions"**: 194 now (150 answerable): 87 SQuAD, 107 FastAPI.
 - **"500–2,000 chunks per corpus"**: 457 with the distractor articles — just at the low end (see above).
 - **One line in the scoping doc needs updating:** it says the hand-written questions are written "after reading the documents". In week 1 they were written from summaries without reading the text, so they give a cleaner word-overlap comparison.
+
+# FastAPI set (week 3)
+
+## What's in the set
+
+**Corpus.** 98 pages of the FastAPI documentation in `evaluation/fastapi/docs/` (tutorial, advanced guide, and 12 top-level pages where FastAPI explains itself), from FastAPI commit 7a0a3f0, about 107,000 words and 242,000 bge tokens, with 721 code blocks and 421 tip/warning boxes. Built by `evaluation/build_fastapi_set.py`: include lines replaced by the code they point to (as a reader sees the page), only the first tab of each version group kept, heading anchors removed, and no second fence added when a page already opens one around an include (fixed 2026-10-24). MIT licence, kept in `evaluation/fastapi/LICENSE`. Tables are nearly absent (17 table lines), so answers in tables can't be measured here. Chunks: 592 at 500 tokens, 1,430 at 200, 1,091 by structure.
+
+**Questions.** 107 rows in `evaluation/fastapi/questions.jsonl` (ids `fa-001` to `fa-107`):
+
+| Source | Answerable | Unanswerable | Total |
+|---|---|---|---|
+| Hand-written by me (`fa-001` to `fa-040`) | 29 | 11 | 40 |
+| LLM-written in my style (`fa-041` to `fa-100`) | 48 | 12 | 60 |
+| LLM-written exact-term questions (`fa-101` to `fa-107`) | 7 | 0 | 7 |
+| **Total** | **84** | **23** | **107** |
+
+- **How my questions were written.** Topic by topic, from short summaries, plain technical briefings or the real pages; the hard and trick ones from the real pages. My original typing is kept in `question_as_typed` (24 rows). Not recorded per row: which of the three each question came from.
+- **How the LLM-written questions were written.** In my style and with my kind of thinking, approved by me before labeling, written without typos. They include 12 deliberately reworded questions (tag `paraphrase`; measured below), exclusion and chronology questions, and no "conflicting" ones (no two pages actually disagree). The 7 exact-term questions were added after the review found none of that kind; two were meant to need linking two passages, but both labelers found a single passage that answers each.
+- **Kinds:** how-to 27, yes/no 19, why 17, fact 15, list 12, exact term 7, comparison 5, chained 5. **Tags:** partly-answerable 16, false-premise 13, paraphrase 12, exclusion 6, chronology 4.
+- **Answer shape:** 39 rows need several pieces (`all`, every one with piece numbers: same number = copies of one piece), 27 have several alternative places (`any`), 18 have one place, 23 have none. 421 marked places in all.
+- **Dev / holdout split:** 30% of each source held out by a seeded shuffle (`evaluation/splits.py`); the 7 exact-term questions were split on their own, so adding them moved no earlier question. Dev: 59 answerable (20 mine, 39 LLM-written) + 16 unanswerable. Holdout: 25 answerable (9 mine, 16 LLM-written) + 7 unanswerable. `check_questions.py` verifies the split.
+
+## How it was labeled and checked
+
+1. Two labelers (AI helpers) marked every question independently, from the 98 pages only, under written rules: every copy of an answer in every file; each copy understandable on its own; for answers that need several pieces, a piece number per span (AND across pieces, OR across copies); proof of absence (the searches and their hit counts) for unanswerable rows; the contradicting passage for false premises.
+2. I compared them question by question and settled every difference from the page text (56 of the first 100 differed; 12 only by a missing field). Rule used: a piece is one fact the answer needs; facts in one passage are one piece; list items one span each; a copy that needs a bridge is rejected.
+3. Two more independent checks: shown only the question and the marked text, can it be answered? And is every claim in the expected answer in the marked text? (21 answers trimmed, 3 rows retagged partly-answerable, some spans widened or dropped.)
+4. I reviewed and accepted the set ("I am ok with the question set").
+5. **A second full check** before PR #3 (five checkers, every row, all 98 pages), after a spot check found real problems in 3 of 17 rows. 58 of 100 were fine; 42 needed a fix: about half were notes that contradicted their data, the rest real (copies inside one piece that said different things, missing copies or alternatives, spans that didn't stand alone, answers claiming more than the marked text). All fixed and re-checked by script.
+6. `check_questions.py` checks every marked place against the file (character for character), the start and end of each marked text, piece numbers, evidence spans and the split; all pass.
+
+## Word overlap
+
+`evaluation/word_overlap.py`: my FastAPI questions share 31% of their words with the paragraph holding the answer, the LLM-written ones 29%; the 12 `paraphrase` questions share 20%, the others 32%. So the paraphrase tag is confirmed by measurement, and both writers' FastAPI questions are far from SQuAD's 60%.
+
+## Results
+
+Found within the 2,000-token budget (dev results/2026-10-25_011601_dev; holdout results/2026-10-25_010756_holdout, scored once): my questions, dev (20) best structure chunks + bge-small 65%, BM25 at 500 tokens 45%; holdout (9) all setups 56% except BM25 at 500 tokens 44%, too few to separate. LLM-written, dev (39) best structure chunks + hybrid 79%, every BM25 setup clearly worse; holdout (16) best 500-token chunks + hybrid 75%, the dev pick (structure + hybrid) 69% and not clearly worse. Lists are rarely complete in the top 10 (an "all" row needs every item; the share of pieces column shows the near misses), and many answers sit across element types ("mixed").
+
+## What's missing
+
+- **A human second labeler.** Both labelers and both checkers were AI helpers; they can share a blind spot. The second full check found that the first round missed things, so a human check of a sample is still worth doing.
+- **Kinds with few questions:** comparison and chained have 5 each, exact term 7; per-kind results for them are examples, not measurements. No answer sits in a table.
+- **Size.** 59 answerable dev questions (20 mine, 39 LLM-written): at about 60% found, roughly ±21 and ±15 points of uncertainty per group, so results are directional (Marina: "fine to just point out that the results are directional").

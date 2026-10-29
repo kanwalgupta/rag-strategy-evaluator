@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from evaluation.search import LIST_LENGTH, BM25Search, EmbeddingSearch, random_search, words
+from evaluation.search import BM25Search, EmbeddingSearch, random_search, words
 
 
 def make_chunks(texts):
@@ -37,8 +37,8 @@ def test_bm25_ties_keep_corpus_order():
 def test_bm25_list_is_cut_at_50_and_has_no_repeats():
     many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
     result = BM25Search(many).search("rivers")
-    assert len(result) == LIST_LENGTH
-    assert len({c["id"] for c in result}) == LIST_LENGTH
+    assert len(result) == 50                                            # the number itself, not the constant
+    assert len({c["id"] for c in result}) == 50
 
 
 # --- random order ----------------------------------------------------------------------------------------
@@ -54,13 +54,18 @@ def test_random_differs_between_questions():
 def test_random_returns_each_chunk_at_most_once():
     many = make_chunks([f"c{i}" for i in range(60)])
     result = random_search("sq-001", many)
-    assert len(result) == LIST_LENGTH and len({c["id"] for c in result}) == LIST_LENGTH
+    assert len(result) == 50 and len({c["id"] for c in result}) == 50
 
 
 # --- bge-small (loads the real model; the first run downloads it) ----------------------------------------
 @pytest.fixture(scope="module")
-def bge(tmp_path_factory):
-    return EmbeddingSearch(CHUNKS, cache_dir=tmp_path_factory.mktemp("cache"))
+def bge_cache(tmp_path_factory):
+    return tmp_path_factory.mktemp("cache")
+
+
+@pytest.fixture(scope="module")
+def bge(bge_cache):
+    return EmbeddingSearch(CHUNKS, cache_dir=bge_cache)
 
 
 def test_bge_finds_the_chunk_by_meaning_without_shared_words(bge):
@@ -68,23 +73,16 @@ def test_bge_finds_the_chunk_by_meaning_without_shared_words(bge):
     assert bge.search("Which people settled in northern Frankish territory?")[0]["id"] == 1
 
 
-def test_bge_saved_vectors_are_reused_and_identical(bge, tmp_path_factory):
-    cache = tmp_path_factory.getbasetemp()
-    files = list(cache.rglob("bge_small_*.npy"))
+def test_bge_saved_vectors_are_reused_and_identical(bge, bge_cache):
+    files = list(bge_cache.glob("bge_small_*.npy"))
     assert len(files) == 1                                              # saved once
-    again = EmbeddingSearch(CHUNKS, cache_dir=files[0].parent)          # loads from the file
+    again = EmbeddingSearch(CHUNKS, cache_dir=bge_cache)                # loads from the file
     assert np.array_equal(again.vectors, bge.vectors)
 
 
 def test_bge_same_question_same_order(bge):
     q = "rivers in Europe"
     assert [c["id"] for c in bge.search(q)] == [c["id"] for c in bge.search(q)]
-
-
-# --- added after the deliberate-bug check (2026-10-18) -------------------------------------------------------
-def test_list_length_is_50():
-    many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
-    assert len(BM25Search(many).search("rivers")) == 50                 # the number itself, not the constant
 
 
 def test_bm25_score_matches_the_textbook_formula_by_hand():
@@ -117,3 +115,37 @@ def test_bge_question_gets_the_model_card_instruction(bge):
     finally:
         bge.model.encode = real_encode
     assert seen == ["Represent this sentence for searching relevant passages: Where did the Normans live?"]
+
+# --- hybrid: reciprocal rank fusion (the worked example from the explanation) -----------------------------
+from evaluation.search import HybridSearch, rrf
+
+
+def test_rrf_matches_the_worked_example_by_hand():
+    A, B, C, D = ({"id": i} for i in range(4))
+    bm25_list, bge_list = [A, B, C], [C, A, D]
+    merged = rrf([bm25_list, bge_list])
+    assert [c["id"] for c, _ in merged] == [0, 2, 1, 3]                  # A, C, B, D
+    points = dict((c["id"], p) for c, p in merged)
+    assert points[0] == pytest.approx(1 / 61 + 1 / 62)                   # A: rank 1 + rank 2 = 0.03252
+    assert points[2] == pytest.approx(1 / 63 + 1 / 61)                   # C: rank 3 + rank 1 = 0.03226
+    assert points[1] == pytest.approx(1 / 62)                            # B: only in the BM25 list
+    assert points[3] == pytest.approx(1 / 63)                            # D: only in the bge list
+
+
+def test_rrf_gives_both_lists_equal_say_and_breaks_ties_by_id():
+    X, Y = {"id": 5}, {"id": 2}
+    merged = rrf([[X, Y], [Y, X]])                                       # each first in one list: equal points
+    assert [c["id"] for c, _ in merged] == [2, 5]
+
+
+def test_hybrid_finds_both_the_keyword_match_and_the_meaning_match(bge):
+    hybrid = HybridSearch(BM25Search(CHUNKS), bge)
+    top2 = [c["id"] for c in hybrid.search("Which people settled in Normandy?")[:2]]
+    assert 1 in top2                                                     # the Normans chunk comes first or second
+
+
+def test_hybrid_list_is_at_most_50_with_no_repeats(bge_cache):
+    many = make_chunks([f"chunk number {i} about rivers" for i in range(80)])
+    hybrid = HybridSearch(BM25Search(many), EmbeddingSearch(many, cache_dir=bge_cache))
+    result = hybrid.search("rivers")
+    assert len(result) == 50 and len({c["id"] for c in result}) == 50
