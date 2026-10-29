@@ -16,7 +16,7 @@ This file is the source of truth for the project plan and for every decision, wi
 | Layer | Generic design | Built | Next |
 |---|---|---|---|
 | 1. Ingest | a parser per file format turns a document into text plus typed elements (heading, paragraph, code, table, list, caption, ...) with character positions | plain text, Markdown; unreadable files reported | PDF next; HTML and Word later |
-| 2. Chunk | strategies work on elements, not on format marks | fixed size (500, 200), cut between words; structure chunking | structure maximum 256 / 512 / 1,024 (Nov 3); contextual notes; parent-child if time |
+| 2. Chunk | strategies work on elements, not on format marks | fixed size (500, 200), cut between words; structure chunking | structure maximum 256 / 512 / 1,024 (Nov 3); parent-child if time; contextual notes moved to a later addition (2026-10-28) |
 | 3. Search | interchangeable searchers, each returning one ranked list | random, BM25, bge-small, hybrid | API embedding model; agentic loop (Nov 3) |
 | 4. Grade | character-span answer keys; strategy-blind | top k, MRR, fully covered, touched, text budget, share of pieces | right file; touched / fully / pieces at the budget |
 | 5. Report | results split by any label (group, question kind, where the answer sits, trap tag); groups under about 5 questions marked "too few to compare" | split by group, answer shape, where, kind, tag; margins of error; recommendation and REPORT.md | winning-configuration file (before Nov 10) |
@@ -34,7 +34,7 @@ This file is the source of truth for the project plan and for every decision, wi
 | Hybrid BM25 + meaning, the standard recipe (reciprocal rank fusion, equal say, 60) | Oct 27 | built |
 | Structure chunking on typed elements: never split an element; glue an intro paragraph to the code, table or list after it (and a short explaining paragraph after it); a heading starts a chunk; split an element only if it alone is too long; its maximum tested at 256 / 512 / 1,024 with the API model | Oct 27 (maximum: Nov 3) | built |
 | A second, API embedding model (text-embedding-3-small; voyage-code-3, trained on code) | Nov 3 (Marina allowed the slip) | planned |
-| Contextual retrieval: an AI-written note placing each chunk in its document, used for search only | Nov 3 | planned |
+| Contextual retrieval: an AI-written note placing each chunk in its document, used for search only | later addition | moved out of the cohort plan (Marina, PR #3; Kanwal agreed 2026-10-28): the test-question writer takes its place |
 | Agentic retrieval: normal search, then an AI reads the returned text and may ask for up to 2 more searches or the neighbouring chunk, following written rules; it uses only the returned text, never outside knowledge | Nov 3 | planned |
 | Parent-child: search small pieces, return the whole section | by Nov 10, if time | planned |
 | Code kept in separate files, linked to its page | — | out (strategy list locked 2026-10-24) |
@@ -75,7 +75,7 @@ This file is the source of truth for the project plan and for every decision, wi
 **Later weeks.**
 | Date | Work |
 |---|---|
-| Nov 3 | agentic retrieval (and the test: structure chunking vs agent-reads-neighbours on code answers, cost included); contextual retrieval; second embedding model; answer generation for the top two strategies; ~60 hand labels; Docker + GitHub Actions. If it overflows, contextual retrieval and the second embedding model move to Nov 10 |
+| Nov 3 | agentic retrieval (and the test: structure chunking vs agent-reads-neighbours on code answers, cost included); the test-question writer (replaces contextual retrieval; split with Nov 10 to be agreed); second embedding model; answer generation for the top two strategies; ~60 hand labels; Docker + GitHub Actions. If it overflows, the second embedding model moves to Nov 10 |
 | Nov 10 | LLM judge + agreement; parent-child; final runs on both corpora; results page on GitHub Pages; feature freeze |
 | Nov 17 | README with findings, charts, limits (formats and content types not measured, strategies not tested and why), demo video, repo public |
 | Nov 19 | final presentation |
@@ -97,11 +97,11 @@ This file is the source of truth for the project plan and for every decision, wi
 - **Week 2 done and merged** (PR #2, approved). `python -m evaluation.run` chunks the 32 files (457 chunks of up to 500 bge tokens, 10% overlap, cut only between words), runs random / BM25 / bge-small on the 46 answerable dev questions and prints one table per group.
 - **Week 3 done and merged** (PR #3, approved by Marina 2026-10-28, merged the same day). Built and tested: the FastAPI corpus (98 pages) and its 107 labeled questions (40 Kanwal's, 67 LLM-written; labeled by two labelers, reconciled, checked three times in full), the Markdown parser, structure chunking, 200-token chunks, hybrid search, the text budget, "touched", the share of pieces, where the answer sits, answer shape, speed, margins of error (sign test and bootstrap ranges), the recommendation per question group and REPORT.md, reporting of unreadable files. Strategy list locked. 160 unit tests pass.
 - **Results** (found within the 2,000-token budget; dev results/2026-10-25_011601_dev, holdout results/2026-10-25_010756_holdout, scored once): FastAPI, Kanwal's questions: dev (n = 20) structure chunks + bge-small 65%, BM25 at 500-token chunks 45%; holdout (n = 9) every setup 56% except BM25 at 500 tokens 44%, too few to separate. FastAPI, LLM-written: dev (n = 39) structure chunks + hybrid 79%, five setups clearly worse incl. every BM25 one; holdout (n = 16) 500-token chunks + hybrid 75%, the dev pick 69% and not clearly worse, two BM25 setups clearly worse. SQuAD: dev (n = 28) 500-token chunks + hybrid 100%, BM25 93%. Directional.
-- **Not done yet:** before Nov 10: a config file, naming one's own documents folder and questions file, the winning-configuration file; a human second labeler for a sample of the FastAPI keys.
+- **Not done yet:** before Nov 10: a config file, naming one's own documents folder and questions file, the winning-configuration file; Kanwal's hand-check of about 20 FastAPI keys, done as the question writer's human sample.
 
 ## 3. Marina's answers
 
-**PR #1 (2026-10-12):** keep SQuAD for now, FastAPI will be better later; text budget + k = 1/3/5/10 confirmed; no extra datasets for hard kinds (scope creep), FastAPI instead; answer rubric fine, add recall on unfaithful or kappa. 13 of her 14 comments are done (log below); comment 12, a second labeler, is open (section 4).
+**PR #1 (2026-10-12):** keep SQuAD for now, FastAPI will be better later; text budget + k = 1/3/5/10 confirmed; no extra datasets for hard kinds (scope creep), FastAPI instead; answer rubric fine, add recall on unfaithful or kappa. 13 of her 14 comments are done (log below); comment 12, a second labeler, closed 2026-10-28 (log, Labeling rules).
 
 **PR #2 (2026-10-21), approved:** question count — coverage over a number, results are directional; API embedding model — worth adding, may slip a week. Her other comments (generator, AutoRAG, the Google doc, the chunker, a lean repo) are answered in the log, 2026-10-21.
 
@@ -109,11 +109,10 @@ This file is the source of truth for the project plan and for every decision, wi
 
 ## 4. Open items
 
-- Second labeler for pack 01: volunteer not found yet. Kanwal's own blind pack 02: postponed (Kanwal, 2026-10-21). Before doing it: its intro says "questions whose marked answers I have never looked at", but three of its ten (sq-006, sq-007, sq-024) had their labels changed in reviews Kanwal saw: reword the intro or swap those three (Kanwal to decide; found by the 2026-10-21 review).
 - Update the Google scoping doc from section 1 (Kanwal; suggested wording kept locally).
 - Margins of error: answered. Marina, PR #1, 2026-10-15: "Log cost and speed, and add margins of error so you can see which differences are real."; PR #2, 2026-10-21: "I wouldn't worry about trying to get enough questions to assure statistical significance right now. I think it's fine to just point out that the results are directional." Built 2026-10-24: the win count with the sign test and the paired bootstrap range (section 5). Hybrid tuning: Marina, PR #3, 2026-10-28: "I think we decided on equal weights for now" — what is built (reciprocal rank fusion, equal say).
 - **Second embedding model (Nov 3; in the locked strategy list, slip allowed by Marina): which model is not chosen yet.** Candidates: OpenAI text-embedding-3-small (general, reads 8,191 tokens) and voyage-code-3 (trained on code, reads 32,000 tokens). Decide before Nov 3. (Replaces the 2026-10-24 proposal to make it "if time", which the strategy lock superseded: the API embedding model is in; parent-child is "if time".)
-- **The tool writing its own test questions (and rewordings of questions), with the gap between those and hand-written questions measured: kept (Kanwal, 2026-10-25, log). Marina, PR #3: build it now, contextual retrieval moves to a later addition. Kanwal to decide the Nov 3 / Nov 10 split.**
+- **The tool writing its own test questions (and rewordings of questions), with the gap between those and hand-written questions measured: kept (Kanwal, 2026-10-25, log); built now in place of contextual retrieval (Marina, PR #3; Kanwal agreed 2026-10-28). Open: the Nov 3 / Nov 10 split (Claude to draft, Kanwal to decide).**
 - **From the scoping doc, decided 2026-10-28 (log):** fast and full mode built with the judge (Nov 10); the latency and cost targets reported, not tuned against; the winning-configuration export before Nov 10. PDF input: planned as the next parser (section 1).
 - **Needed from Nov 3, from the scoping doc:** prompts stored as versioned files in `prompts/`, with the versions recorded in each results file.
 
@@ -138,6 +137,7 @@ This file is the source of truth for the project plan and for every decision, wi
 - 2026-10-28 — Fast and full mode (Marina, PR #3: "necessary for the judge"; Kanwal agreed): fast mode runs only the retrieval scores (minutes, no cost); full mode adds answer writing and the judge. Built together with the judge (Nov 10), because the judge is what makes a run slow and paid. A cheap decision model such as JEV may serve as a first-pass grader with escalation to a full model, measured against Kanwal's hand labels before use (Kanwal, linking it to the 2026-10-25 JEV entry).
 - 2026-10-28 — Speed and cost targets (fast under 5 minutes; full under 30 minutes and $15 per corpus; search under 300 ms) are reported against, never tuned toward: nothing in the study is changed to meet them (Marina, PR #3; Kanwal agreed). The final README says which were met.
 - 2026-10-28 — Winning-configuration export: needed, before Nov 10 (Marina, PR #3: "should be pretty fast to do"; Kanwal agreed; already planned).
+- 2026-10-28 — The test-question writer replaces contextual retrieval in the cohort plan (Marina, PR #3: "it makes sense to build the question writer now and move the contextual retriever to a later addition"; Kanwal agreed). This amends the 2026-10-24 strategy lock: contextual retrieval leaves the final study and is named in the README paragraph on strategies not tested, and why. Design: 2026-10-25 entries above.
 
 ### The SQuAD test set
 - 2026-10-10 — SQuAD v2 subset, one file per article: its labels are character spans and it has unanswerable questions. Known weakness: questions reuse the passage's wording, which helps keyword search. Used to prove the grader, not to pick a winner.
@@ -153,6 +153,7 @@ This file is the source of truth for the project plan and for every decision, wi
 - 2026-10-14 — Dev / holdout: 30% of every source × type group held out, seeded (Marina asked for a holdout; Claude proposed every group, Kanwal agreed).
 - 2026-10-18 — Edge-case rows split by tag instead (Kanwal noticed dev had no chronology rows), before any search had run.
 - 2026-10-18 — Holdout is scored once at the end of each week that tunes settings on dev, not every week (Kanwal; Marina: "a hold out set for tuning"). Week 2 tuned nothing; first run in week 3.
+- 2026-10-28 — SQuAD's role (Marina, PR #3; Kanwal agreed): SQuAD is kept as a check that the grading works and for the "who wrote the question" finding (keyword search wins on SQuAD's own questions, meaning search on Kanwal's); the strategy comparison and recommendations come from FastAPI. REPORT.md stops printing a recommendation for the SQuAD groups and labels them "grading check, not used to pick a strategy" (code change in week 4). Scoring SQuAD with a smaller budget, asked in PR #3 question 2, is dropped.
 
 ### Labeling rules
 - 2026-10-11 — Rules in GRADING_RULES §8: search all files; group A answered / B half answered / C not in the files / D left out; mark the shortest text that fully answers; mark every copy; no trailing punctuation.
@@ -161,6 +162,7 @@ This file is the source of truth for the project plan and for every decision, wi
 - 2026-10-18 — List answers get one span per item, every span counting equally (Kanwal, from hw-016). For new questions from Oct 27.
 - 2026-10-18 — Every FastAPI question gets a kind label (Kanwal), so results can be split by kind.
 - 2026-10-21 — The kinds (Kanwal agreed): fact; exact term (a name, function, parameter or error); how-to; why; yes/no; list; comparison; chained (one fact leads to another, HotpotQA's "bridge"; gold_mode "all"). One kind per question, by what it asks. Wording ("rare word", "reworded") is not a kind: word_overlap.py and a rarity check measure it automatically. The existing tags still apply on top; chronology (facts linked by time order) stays a tag, rare in documentation. The 87 SQuAD rows are not tagged: nearly all would be "fact", so the split would say nothing (Claude recommended, Kanwal agreed).
+- 2026-10-28 — Agreement between labelers is unmeasured (Marina, PR #3: a hand check, or skip it if the log shows the awareness; Kanwal agreed): every answer key in this project was marked and checked by AI labelers (FastAPI: two labelers, reconciliation, three full checks; SQuAD: borrowed labels plus Claude's checks). No independent human labeler has marked the same questions, so inter-annotator agreement is not known: keys may carry errors that the AI labelers share and a person would catch, and the scores inherit them. Kanwal's hand check of about 20 random FastAPI keys is done later as the question writer's human sample (same procedure, its result printed). This closes the second-labeler item (Marina's PR #1 comment 12) and the packs 01 / 02 of 2026-10-15; the pack files stay as they are, unused.
 
 ### Metrics and the hit rule
 - 2026-10-07 — Answers are stored as file + character span, so one test set works for every chunking (Marina's suggestion).
