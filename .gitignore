@@ -11,3 +11,6 @@ docs/*
 
 # API keys, never pushed
 .env
+
+# question writer working files
+evaluation/fastapi/generated/
