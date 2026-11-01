@@ -19,7 +19,7 @@ from evaluation import check_questions
 from evaluation.parse import parse
 from evaluation.splits import assign_splits
 from evaluation.writer.recipes import RECIPES
-from evaluation.writer.spans import locate, sections
+from evaluation.writer.spans import clean_span, exact_copies, locate, says_silent, sections, writer_voice
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
@@ -28,7 +28,7 @@ JUDGE = "claude-sonnet-5-5"
 CUTOFF = 0.3                                          # JEV score a section needs to reach Sonnet
 MAX_PAGES = 40                                        # at most this many sections per question reach Sonnet
 MAX_QUOTE = 300                                       # a writer's quote longer than this goes back to be shortened
-WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "exact term"}   # kinds JEV can read from the wording (65 of 75 on dev)
+WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact"}   # kinds JEV can read from the wording (65 of 75 on dev)
 READER_STANDARD = """You judge as a smart, careful reader with the general background the documents expect of their audience (here, a developer who reads code). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
 ASK = ("Does the passage answer the question, fully or in part? Yes only if a careful reader could take at least part of "
        "the answer from this passage alone.")
@@ -70,8 +70,10 @@ def ask(system, user, schema):
     return None if r.stop_reason == "refusal" else r.parsed_output
 
 
-class Pieces(BaseModel):
-    pieces: list[str]
+class Solved(BaseModel):
+    answer: str
+    parts: list[str]
+    missing: str
 
 
 class Verdict(BaseModel):
@@ -131,28 +133,21 @@ def kind_of(question):
 
 def span_at(sec, quote, corpus):
     pos = locate(quote, corpus[sec["doc"]], sec["start"], sec["end"])
-    return {"doc": sec["doc"], "start": pos[0], "end": pos[1], "text": corpus[sec["doc"]][pos[0]:pos[1]]} if pos else None
+    if not pos:
+        return None
+    a, b = clean_span(corpus[sec["doc"]], *pos)
+    return {"doc": sec["doc"], "start": a, "end": b, "text": corpus[sec["doc"]][a:b]} if a < b else None
 
 
-def shorten(row, sec):
-    """Back to Sonnet only when the writer's quote is too long or isn't in the file."""
-    r = ask(READER_STANDARD + "\nCopy text exactly, character for character, from the passage. Nothing else.",
-            f"Question: {row['query']}\nAnswer: {row['answer']}\n\nPassage:\n{sec['text']}\n\nGive the shortest exact text from the "
-            "passage that fully answers it. If separate parts are all needed, give one entry per part; a list's lead-in joins "
-            "the first item. Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to.",
-            Pieces)
-    return r.pieces if r else []
-
-
-def answer_spans(row, used, corpus):
-    """Exact spans for the answer: the writer's quotes when they are found and short, otherwise a shorter quote from Sonnet."""
-    spans = []
-    for quote in row["quote"].split("||"):
-        hit = next((s for s in (span_at(sec, quote, corpus) for sec in used) if s), None)
-        if not hit or len(hit["text"]) > MAX_QUOTE:
-            return [s for sec in used for q in shorten(row, sec) for s in [span_at(sec, q, corpus)] if s]
-        spans.append(hit)
-    return spans
+def solve(row, used):
+    """The answer and its marked parts, written from the whole sections, so nothing beside a quote is missed (finding: qw-003)."""
+    text = "\n\n---\n\n".join(s["text"] for s in used)
+    return ask(READER_STANDARD + "\nWrite plainly and directly. Never say 'the text', 'the passage' or 'according to'.",
+               f"Question: {row['query']}\n\nPassages:\n{text}\n\nanswer: the ideal short answer, from these passages only. "
+               "parts: for each separate fact the answer needs, the shortest exact text copied character for character. "
+               "Every part of the question needs its own text. Leave out anything the answer doesn't need, such as status messages. "
+               "Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to. A list's lead-in "
+               "joins the first item. missing: any part of the question these passages do not answer; empty if none.", Solved)
 
 
 @timed("find copies, including its scan")
@@ -182,13 +177,16 @@ def find_copies(row, spans, used, secs, corpus, pool):
 @timed("proof of absence, including its scan")
 def absent(what, row, secs, pool, prompt):
     """Proof of absence: every section read by JEV, the likely ones judged. Any yes with a real quote fails."""
+    words = sorted({w.lower() for t_ in (row.get("search_terms") or []) for w in t_.split() if len(w) > 2})
+    if not words:
+        return False, "no search words"
     pages, passed = jev_pages(what, secs, pool)
 
     def check(sec):
         r = ask(READER_STANDARD, f"{prompt}: {what}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\nQuote the exact words if yes. If not, answer no.", Verdict)
         return bool(r and r.yes and r.quote and r.quote in sec["text"])
     hits = sum(pool.map(check, pages))
-    counts = {t.lower(): sum(t.lower() in s["text"].lower() for s in secs) for t in (row.get("search_terms") or [])[:8]}
+    counts = {w: sum(w in s["text"].lower() for s in secs) for w in words[:12]}
     return not hits, f"Search terms and sections matched: {counts}. JEV passed {passed} of {len(secs)} sections, {len(pages)} judged, {hits} answered it."
 
 
@@ -239,34 +237,81 @@ def unanswerable_row(row, recipe, used, secs, corpus, pool, base):
     return {**base, "type": "unanswerable", "gold": [], "reference_answer": "NOT IN CORPUS", "expected_answer": answer, "note": note}, "kept"
 
 
+def trap_proof(row, recipe, used, by_doc):
+    """A trap tag must show its trap. Returns (ok, note text)."""
+    tag = recipe.tags[0] if recipe.tags else ""
+    if tag not in ("exclusion", "chronology"):
+        return True, ""
+    quote = (row.get("trap_quote") or "").strip()
+    if not quote or not any(quote in s["text"] for s in used):
+        return False, ""
+    if tag == "exclusion":
+        excluded = (row.get("excluded") or "").strip()
+        ok = bool(excluded) and excluded.lower() in row["query"].lower()
+        return ok, f"Excluded: {excluded}. Trap passage: {quote[:160]}"
+    if recipe.pair:
+        return True, f"Depends on: {quote[:160]}"
+    r = ask(READER_STANDARD, f"Text: {quote}\n\nDoes this state that an old way was replaced or deprecated by a new one? Quote it if yes.", Verdict)
+    return bool(r and r.yes), f"Change stated: {quote[:160]}"
+
+
+def real_link(row, used):
+    """Two sections must share a real subject: one quote from each, each found in its section."""
+    quotes = row.get("link_quotes") or []
+    return len(quotes) >= 2 and all(any(q.strip() and q.strip() in s["text"] for q in quotes) for s in used)
+
+
 def build_row(row, recipe, secs, corpus, pool):
-    """One written row to one checked row, or (None, reason). The cheap checks run first."""
+    """One written row to one checked row, or (None, reason). Free checks first, then the paid ones."""
     if row.get("failed"):
         return None, "writer failed"
     if row.get("skip") or not row.get("query"):
         return None, "writer skipped"
-    if recipe.kind in WORDING_KINDS and "partly-answerable" not in recipe.tags:
-        said = kind_of(row["query"])
-        if said != recipe.kind:
-            return None, f"kind check: asked for {recipe.kind}, JEV read {said}"
     by_text = {s["text"]: s for s in secs}
     used = [by_text.get(c) for c in row["contexts"]]
     if not all(used):
         return None, "section not matched"
-    base = {"question": row["query"], "source": "ragas-written", "kind": recipe.kind, "tags": list(recipe.tags), "evidence": []}
+    kind = recipe.kind
+    if recipe.name == "exact term":
+        if row.get("term", "").lower() not in row["query"].lower():
+            return None, "exact term: the name is not in the question"
+    elif recipe.kind in WORDING_KINDS:
+        said = kind_of(row["query"])
+        if recipe.tags or recipe.outcome != "answer":
+            kind = said if said in WORDING_KINDS else kind      # a trap sits on whatever kind the question really is
+        elif said != recipe.kind:
+            return None, f"kind check: asked for {recipe.kind}, JEV read {said}"
+    base = {"question": row["query"], "source": "ragas-written", "kind": kind, "tags": list(recipe.tags), "evidence": []}
+    proved, trap_note = trap_proof(row, recipe, used, corpus)
+    if not proved:
+        return None, "trap not shown"
     if recipe.outcome in ("unanswerable", "false-premise"):
+        if writer_voice(row["answer"]):
+            return None, "writer voice in the answer"
         return unanswerable_row(row, recipe, used, secs, corpus, pool, base)
-
-    home = used[-1:] if recipe.name == "exclusion-elsewhere" else used
-    spans = answer_spans(row, home, corpus)
-    if not spans:
-        return None, "no answer text in the file"
-    if recipe.pair and recipe.name != "exclusion-elsewhere":
-        if len(spans) < 2 or len({s["doc"] for s in spans}) < 2:
-            return None, "not really two pieces: quotes from one place"
+    two = recipe.pair and recipe.name != "exclusion-elsewhere"
+    if two and recipe.name != "conflicting":
+        if not real_link(row, used):
+            return None, "not really two pieces: no shared subject shown"
         if alone_answers(row, used):
             return None, "not really two pieces: one section answers it"
-    notes = []
+    home = used[-1:] if recipe.name == "exclusion-elsewhere" else used
+    solved = solve(row, home)
+    if not solved or not solved.parts:
+        return None, "no answer text in the file"
+    if solved.missing.strip() and recipe.outcome == "answer":
+        return None, f"part of the question unanswered: {solved.missing[:70]}"
+    spans, seen = [], set()
+    for quote in solved.parts:
+        hit = next((s for s in (span_at(sec, quote, corpus) for sec in home) if s), None)
+        if not hit:
+            return None, "marked text not in the file"
+        if hit["text"] not in seen:
+            seen.add(hit["text"])
+            spans.append(hit)
+    if two and len({s["doc"] for s in spans}) < 2:
+        return None, "not really two pieces: quotes from one place"
+    notes = [trap_note] if trap_note else []
     if recipe.outcome == "partly":
         ok, note = absent(row.get("absent_part") or row["query"], row, secs, pool, "Does this passage answer this, fully or in part")
         if not ok:
@@ -274,16 +319,19 @@ def build_row(row, recipe, secs, corpus, pool):
         notes.append(f"Not in the documents: {row.get('absent_part')} {note}")
         answer = row["answer"]
     else:
-        answer = expected(row, spans)
-    if not answer:
-        return None, "no expected answer"
+        answer = solved.answer
+        if says_silent(answer):
+            return None, "says the documents are silent, without proof"
+    if writer_voice(answer):
+        return None, "writer voice in the answer"
     verdict, why = reader_check(row["query"], answer, spans)
     if verdict == "FALSE" or (verdict != "TRUE" and recipe.outcome == "answer"):
         return None, f"reader check {verdict}: {why[:80]}"
     copies, note = find_copies(row, spans, home, secs, corpus, pool)
     notes.append(note)
     many = len(spans) > 1
-    gold = [{**g, "piece": i} if many else g for i, (s, extra) in enumerate(zip(spans, copies), 1) for g in [s] + extra]
+    gold = [{**g, "piece": i} if many else g for i, (s, extra) in enumerate(zip(spans, copies), 1)
+            for g in [s] + extra + exact_copies(s["text"], corpus)]
     gold = dedupe(gold)
     if many and len({g["piece"] for g in gold}) < 2:
         return None, "pieces collapsed into one"

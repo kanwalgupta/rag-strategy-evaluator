@@ -1,6 +1,6 @@
 from evaluation.check_questions import KINDS, TAGS
 from evaluation.writer.recipes import RECIPES
-from evaluation.writer.spans import key_terms, locate, sections, trim
+from evaluation.writer.spans import clean_span, exact_copies, key_terms, locate, says_silent, sections, trim, writer_voice
 
 
 def test_sections_run_heading_to_heading_and_cover_the_whole_file():
@@ -33,6 +33,25 @@ def test_trim_applies_the_marked_text_rule():
 def test_key_terms_keep_code_names_and_long_words():
     terms = key_terms("Set `status_code` on the decorator with HTTPException")
     assert "status_code" in terms and "decorator" in terms and "httpexception" in terms and "set" not in terms
+
+
+def test_silence_claims_and_writer_voice_are_caught():
+    assert says_silent("The docs do not say how") and says_silent("Nothing more is said about it")
+    assert says_silent("This is not mentioned") and not says_silent("Do not use it here")
+    assert writer_voice("The text shows this") and writer_voice("According to the passage, yes")
+    assert not writer_voice("Add status_code to the decorator")
+
+
+def test_clean_span_drops_bullets_and_fences_from_the_edges():
+    text = "* **Swagger UI**: at `/docs`"
+    assert text[slice(*clean_span(text, 0, len(text)))] == "**Swagger UI**: at `/docs`"
+    code = "```python\nx = 1\n```"
+    assert code[slice(*clean_span(code, 0, len(code)))] == "x = 1"
+
+
+def test_exact_copies_finds_every_place():
+    got = exact_copies("uv add x", {"a.md": "uv add x and uv add x", "b.md": "no", "c.md": "run uv add x"})
+    assert [(g["doc"], g["start"]) for g in got] == [("a.md", 0), ("a.md", 13), ("c.md", 4)]
 
 
 def test_every_kind_and_trap_has_a_recipe():

@@ -55,6 +55,44 @@ def locate(quote, text, low=0, high=None):
     return (start, end) if start < end else None
 
 
+SILENT = re.compile(r"(?i)\b(does not|doesn't|do not|don't) (say|state|cover|mention|describe|explain|specify|address)\b"
+                    r"|\bnot (mentioned|described|stated|covered|specified|given|explained)\b|\bnothing (more )?(is )?said\b")
+VOICE = re.compile(r"(?i)\bthe (text|passage|snippet|quote|excerpt|sequence given|section)\b|\baccording to\b|\bI can(no|')t\b")
+
+
+def says_silent(answer):
+    """True when an answer claims the documents are silent. Allowed only where absence was proved."""
+    return bool(SILENT.search(answer))
+
+
+def writer_voice(answer):
+    """True when an answer talks about the text it was shown instead of answering."""
+    return bool(VOICE.search(answer))
+
+
+def clean_span(text, start, end):
+    """Drop list bullets and fence lines from the edges of a marked span, then apply rule 8.3."""
+    start, end = trim(text, start, end)
+    while True:
+        head = re.match(r"(?:[-*+]\s+|\d+[.)]\s+|```\w*\n)", text[start:end])
+        if not head:
+            break
+        start, end = trim(text, start + head.end(), end)
+    tail = re.search(r"\n```$", text[start:end])
+    return trim(text, start, end - len(tail.group())) if tail else (start, end)
+
+
+def exact_copies(span_text, corpus):
+    """Every place the same text appears, across all files. Free, and it finds what a judge can miss."""
+    out = []
+    for doc, text in corpus.items():
+        i = text.find(span_text)
+        while i >= 0:
+            out.append({"doc": doc, "start": i, "end": i + len(span_text), "text": span_text})
+            i = text.find(span_text, i + len(span_text))
+    return out
+
+
 def key_terms(*texts):
     """The words a copy search looks for: code names and capitalised names, then longer ordinary words."""
     terms = set()

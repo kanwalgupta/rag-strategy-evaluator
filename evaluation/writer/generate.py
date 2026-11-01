@@ -7,6 +7,7 @@ import functools
 import json
 import os
 import random
+import re
 import typing as t
 from collections import Counter
 from dataclasses import dataclass
@@ -46,6 +47,8 @@ READER, WRITER = "gpt-6-luna", "gpt-6.1-sol"
 SEED = 42
 HUB_SHARE = 0.03                                      # a name in more than 3% of sections links too much to mean anything
 MAX_STYLE = 6
+CHANGE = re.compile(r"(?i)\b(deprecated|replaced|no longer|previously|used to|was changed|older versions?)\b")
+RARE_SECTIONS = 5                                     # an exact-term name appears in at most this many sections
 PERSONA = Persona(name="Developer", role_description="Builds APIs with FastAPI and has practical questions.")
 
 
@@ -190,6 +193,9 @@ class Written(BaseModel):
     quote: str
     absent_part: str
     search_terms: list[str]
+    excluded: str
+    trap_quote: str
+    link_quotes: list[str]
 
 
 COMMON = """Write one test question and its answer from the passage or passages.
@@ -199,6 +205,7 @@ COMMON = """Write one test question and its answer from the passage or passages.
 - The question must make sense alone: never say "this passage", "the docs" or "the above".
 - If the text cannot support a good question of this kind, set skip to true and leave the rest empty.
 - query is the question. answer is its answer. quote is exact words copied from the text, character for character.
+- In answer, never write "the text" or "the passage": answer directly, or say "the documents". Leave fields you don't need empty.
 Write questions the way this person asks them, long or short, plain and direct:
 {style}"""
 
@@ -233,6 +240,8 @@ def fits(node, recipe):
     meta = node.get_property("document_metadata") or {}
     if recipe.needs == "list":
         return bool(meta.get("has_list"))
+    if recipe.needs == "change":                      # a narrowing only: the writer still decides, and may skip
+        return bool(CHANGE.search(node.get_property("page_content")))
     return not recipe.needs or (node.get_property("supports") or {}).get(recipe.needs) is True
 
 
@@ -274,10 +283,12 @@ class SingleCopy(SingleHopSpecificQuerySynthesizer):
     async def _generate_scenarios(self, n, knowledge_graph, persona_list, callbacks):
         out = []
         rng = random.Random(f"{self.seed}{self.recipe.name}terms")
+        texts = [n.get_property("page_content") for n in knowledge_graph.nodes]
         for node in self.get_node_clusters(knowledge_graph):
             terms = [str(x) for x in (node.get_property("entities") or []) if str(x).strip()]
             if self.recipe.name == "exact term":
-                terms = [x for x in terms if "_" in x or x != x.lower()]
+                terms = [x for x in terms if " " not in x.strip() and ("_" in x or "." in x or x != x.lower())
+                         and sum(x.lower() in s.lower() for s in texts) <= RARE_SECTIONS]
             if not terms:
                 continue
             out.append(SingleHopScenario(term=rng.choice(terms), nodes=[node], persona=PERSONA, style=QueryStyle.PERFECT_GRAMMAR,
@@ -293,7 +304,7 @@ class SingleCopy(SingleHopSpecificQuerySynthesizer):
             data=QueryCondition(persona=scenario.persona, term=scenario.term, context=ctx, query_length=scenario.length.value,
                                 query_style=scenario.style.value), llm=self.llm, callbacks=callbacks)
         return SingleTurnSample(user_input=r.query or "SKIP", reference=r.answer, reference_contexts=[ctx], rubrics={
-            "written": r.model_dump_json()})
+            "written": r.model_dump_json(), "term": scenario.term})
 
 
 @dataclass
@@ -373,7 +384,7 @@ def cmd_write(args):
             if "written" not in (e.rubrics or {}):
                 rows.append({"recipe": recipe.name, "failed": True, "why": (e.rubrics or {}).get("failed", "")})
                 continue
-            rows.append({"recipe": recipe.name, **json.loads(e.rubrics["written"]),
+            rows.append({"recipe": recipe.name, "term": e.rubrics.get("term", ""), **json.loads(e.rubrics["written"]),
                          "contexts": [c.split("\n\n", 1)[1] if c.startswith("<") else c for c in e.reference_contexts]})
         print(recipe.name, Counter("failed" if r.get("failed") else "skip" if r.get("skip") else "written"
                                    for r in rows if r["recipe"] == recipe.name))
