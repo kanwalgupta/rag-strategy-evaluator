@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -42,7 +43,21 @@ KIND = Choice(instructions="What kind of question is this? Judge how it asks, no
     "chained": "Needs one step's result to answer the next, a link across facts."})
 
 usage = Counter()
+times = Counter()
 client, jev = None, None
+
+
+def timed(stage):
+    """Add a stage's seconds to the run's time record (Kanwal, 2026-11-01: time is recorded for every stage)."""
+    def wrap(f):
+        def run(*a, **k):
+            t0 = time.perf_counter()
+            try:
+                return f(*a, **k)
+            finally:
+                times[stage] += time.perf_counter() - t0
+        return run
+    return wrap
 
 
 def ask(system, user, schema):
@@ -91,6 +106,7 @@ def load_corpus():
     return corpus, secs
 
 
+@timed("jev scan")
 def jev_pages(question, secs, pool, skip=()):
     """Read every section for this question. Returns the likely ones, best first, and how many passed before the limit.
     A failed call is passed on, never dropped."""
@@ -139,6 +155,7 @@ def answer_spans(row, used, corpus):
     return spans
 
 
+@timed("find copies, including its scan")
 def find_copies(row, spans, used, secs, corpus, pool):
     """Other places stating the same pieces. JEV narrows all sections down; Sonnet judges each, one call per section."""
     home = {(s["doc"], s["start"]) for s in used}
@@ -162,6 +179,7 @@ def find_copies(row, spans, used, secs, corpus, pool):
     return found, f"JEV passed {passed} of {len(secs)} sections, {len(pages)} judged, {sum(map(len, found))} copies, {bad} bad quotes"
 
 
+@timed("proof of absence, including its scan")
 def absent(what, row, secs, pool, prompt):
     """Proof of absence: every section read by JEV, the likely ones judged. Any yes with a real quote fails."""
     pages, passed = jev_pages(what, secs, pool)
@@ -304,6 +322,7 @@ def review_page(rows, log, path):
 
 def main():
     global client, jev
+    started = time.perf_counter()
     for line in open(ROOT / ".env", encoding="utf-8"):
         if "=" in line:
             k, v = line.strip().split("=", 1)
@@ -340,6 +359,10 @@ def main():
     (WORK / "mark_log.json").write_text(json.dumps(log, indent=1, ensure_ascii=False), encoding="utf-8")
     review_page(ids, log, ROOT / "docs" / "GATE1_REVIEW.md")
     print(Counter(re.sub(r":.*", "", x["outcome"]) for x in log))
+    (WORK / "run_log.json").write_text(json.dumps({"seconds_by_stage": {k: round(v, 1) for k, v in times.items()},
+                                                   "seconds_total": round(time.perf_counter() - started, 1), "usage": usage,
+                                                   "kept": len(ids), "processed": len(log)}, indent=1), encoding="utf-8")
+    print({k: round(v) for k, v in times.items()}, f"total {time.perf_counter() - started:.0f}s")
     print(dict(usage), f"Sonnet ${usage['in'] * 2 / 1e6 + usage['out'] * 10 / 1e6:.2f}, JEV ${usage['jev_in'] * 0.042 / 1e6:.2f}")
     check_questions.FILES = {str(path.relative_to(ROOT)).replace(os.sep, "/"): ("qw-", "fastapi")}
     check_questions.main()
