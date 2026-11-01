@@ -141,8 +141,8 @@ def test_recommend_picks_the_best_score_and_lists_a_faster_tied_setup_as_an_alte
     from evaluation.run import recommend
     rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [1] * 8 + [0, 0],
                   ("size-200", "bge-small"): [0] * 10, ("size-500", "random"): [1] * 10})
-    speed = {("size-500", "hybrid"): 25.0, ("size-500", "BM25"): 3.0, ("size-200", "bge-small"): 20.0,
-             ("size-500", "random"): 0.1}
+    speed = {("size-500", "hybrid"): [25.0], ("size-500", "BM25"): [3.0], ("size-200", "bge-small"): [20.0],
+             ("size-500", "random"): [0.1]}
     out = {(o["chunking"], o["method"]): o for o in recommend(rows, speed)}
     assert ("size-500", "random") not in out                            # a ruler check, never a candidate
     assert out[("size-500", "hybrid")]["budget"] == 0.9                 # the best score
@@ -157,7 +157,7 @@ def test_recommend_picks_the_best_score_and_lists_a_faster_tied_setup_as_an_alte
 def test_recommend_keeps_the_best_when_nothing_is_tied_with_it():
     from evaluation.run import recommend
     rows = _rows({("structure", "hybrid"): [1] * 10, ("size-500", "BM25"): [0] * 10})
-    out = recommend(rows, {("structure", "hybrid"): 25.0, ("size-500", "BM25"): 3.0})
+    out = recommend(rows, {("structure", "hybrid"): [25.0], ("size-500", "BM25"): [3.0]})
     assert [(o["chunking"], o["method"], o["recommended"]) for o in out] == [("structure", "hybrid", True),
                                                                             ("size-500", "BM25", False)]
 
@@ -174,7 +174,7 @@ def test_recommend_ranks_by_the_budget_score_not_by_mrr():
     from evaluation.run import recommend
     rows = ([{"id": f"q{i}", "chunking": "size-500", "method": "BM25", "budget": True, "rr": 0.1} for i in range(10)]
             + [{"id": f"q{i}", "chunking": "size-200", "method": "hybrid", "budget": False, "rr": 1.0} for i in range(10)])
-    out = recommend(rows, {("size-500", "BM25"): 3.0, ("size-200", "hybrid"): 25.0})
+    out = recommend(rows, {("size-500", "BM25"): [3.0], ("size-200", "hybrid"): [25.0]})
     assert out[0]["method"] == "BM25" and out[0]["recommended"]          # found in the budget beats a higher MRR
 
 
@@ -184,7 +184,7 @@ def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
              "top5": v, **r} for r, v in [(x, x["budget"]) for x in _rows(
                  {("structure", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [0] * 10})]]
     recs = [{"corpus": "fastapi", "group": "FastAPI hand-written", "n": 10, **o}
-            for o in recommend(rows, {("structure", "hybrid"): 25.0, ("size-500", "BM25"): 3.0})]
+            for o in recommend(rows, {("structure", "hybrid"): [25.0], ("size-500", "BM25"): [3.0]})]
     write_report(tmp_path / "REPORT.md", "dev", rows, recs, {"fastapi": {"FastAPI hand-written": 4}}, {"fastapi": {".pdf": 3}})
     text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
     assert "## FastAPI docs: hand-written questions (10 answerable, 4 unanswerable not scored; one question = 10.0 points)" in text
@@ -201,24 +201,24 @@ def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
     rows = ([{"id": f"q{i}", "chunking": "structure", "method": "hybrid", "budget": True, "rr": 0.5} for i in range(5)]
             + [{"id": f"q{i}", "chunking": "structure", "method": "bge-small", "budget": True, "rr": 0.5} for i in range(5)]
             + [{"id": f"q{i}", "chunking": "size-500", "method": "BM25", "budget": True, "rr": 1.0} for i in range(5)])
-    out = recommend(rows, {("structure", "hybrid"): 30.0, ("structure", "bge-small"): 20.0, ("size-500", "BM25"): 40.0})
+    out = recommend(rows, {("structure", "hybrid"): [30.0], ("structure", "bge-small"): [20.0], ("size-500", "BM25"): [40.0]})
     assert [(o["method"], o["recommended"]) for o in out][0] == ("BM25", True)        # same score, higher MRR, though slowest
     rows = [r for r in rows if r["method"] != "BM25"]
-    out = recommend(rows, {("structure", "hybrid"): 30.0, ("structure", "bge-small"): 20.0})
+    out = recommend(rows, {("structure", "hybrid"): [30.0], ("structure", "bge-small"): [20.0]})
     assert out[0]["method"] == "bge-small" and out[0]["recommended"]                   # same score and MRR: faster
 
 
 def test_a_tied_setup_slower_than_the_best_is_not_a_cheaper_alternative():
     from evaluation.run import recommend
     rows = _rows({("size-500", "bge-small"): [1] * 9 + [0], ("structure", "hybrid"): [1] * 8 + [0, 0]})
-    out = {o["method"]: o for o in recommend(rows, {("size-500", "bge-small"): 20.0, ("structure", "hybrid"): 30.0})}
+    out = {o["method"]: o for o in recommend(rows, {("size-500", "bge-small"): [20.0], ("structure", "hybrid"): [30.0]})}
     assert out["hybrid"]["tied_with_best"] and not out["hybrid"]["cheaper_alternative"]
 
 
 def test_a_tied_setup_only_slightly_faster_is_not_listed_as_cheaper():
     from evaluation.run import recommend
     rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("structure", "bge-small"): [1] * 8 + [0, 0]})
-    out = {o["method"]: o for o in recommend(rows, {("size-500", "hybrid"): 25.0, ("structure", "bge-small"): 20.0})}
+    out = {o["method"]: o for o in recommend(rows, {("size-500", "hybrid"): [25.0], ("structure", "bge-small"): [20.0]})}
     assert out["bge-small"]["tied_with_best"] and not out["bge-small"]["cheaper_alternative"]   # 1.25x: noise
 
 
@@ -230,3 +230,33 @@ def test_answer_shape_separates_one_place_from_several_pieces():
     rows = [{"id": "a", "group": "g", "kind": "", "where": "", "tags": "", "shape": "one place"},
             {"id": "b", "group": "g", "kind": "", "where": "", "tags": "", "shape": "several pieces"}]
     assert ("shape", "one place") in make_slices(rows) and ("shape", "several pieces") in make_slices(rows)
+
+
+def test_time_searches_discards_the_warm_up_round_and_keeps_every_timed_round():
+    from evaluation.run import time_searches
+    calls = []
+    out = time_searches({"a": calls.append, "b": lambda q: None}, {"a": [1, 2, 3], "b": [1, 2, 3]}, rounds=2)
+    assert calls == [1, 2, 3] * 3                                       # one warm-up + two timed rounds
+    assert len(out["a"]) == 2 and all(len(r) == 3 for r in out["a"])    # the warm-up is not returned
+
+
+def test_a_cheaper_alternative_must_be_twice_as_fast_in_every_round():
+    from evaluation.run import recommend
+    rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [1] * 8 + [0, 0]})
+    steady = {("size-500", "hybrid"): [8.0, 8.0, 8.0], ("size-500", "BM25"): [3.0, 3.0, 3.0]}
+    out = {o["method"]: o for o in recommend(rows, steady)}
+    assert out["BM25"]["cheaper_alternative"] and out["BM25"]["times_faster"] == pytest.approx(8 / 3)
+    one_slow_round = {("size-500", "hybrid"): [8.0, 8.0, 8.0], ("size-500", "BM25"): [3.0, 4.1, 3.0]}
+    out = {o["method"]: o for o in recommend(rows, one_slow_round)}
+    assert out["BM25"]["median_ms"] == 3.0 and not out["BM25"]["cheaper_alternative"]   # 2.67x on the median, 1.95x once
+
+
+def test_report_shows_a_grading_check_corpus_without_a_recommendation(tmp_path):
+    from evaluation.run import write_report
+    rows = [{"corpus": "squad", "group": "SQuAD", "top5": v, **r} for r, v in
+            [(x, x["budget"]) for x in _rows({("size-500", "BM25"): [1] * 9 + [0], ("size-500", "random"): [0] * 10})]]
+    write_report(tmp_path / "REPORT.md", "dev", rows, [], {}, {})
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    assert "## SQuAD: grading check, not used to pick a strategy" in text
+    assert "| SQuAD (10) | 500-token chunks | keyword (BM25) | 90% | 90% | 0.90 |" in text
+    assert "Recommended: " not in text.split("## SQuAD")[1] and "random" not in text.split("## SQuAD")[1]

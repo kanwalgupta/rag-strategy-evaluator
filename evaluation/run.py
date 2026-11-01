@@ -35,6 +35,8 @@ KS = [1, 3, 5, 10]
 OVERLAP = 0.10
 BUDGET = 2000                                         # tokens the generator reads (GRADING_RULES section 6)
 TOO_FEW = 5                                           # groups smaller than this are shown as "too few to compare"
+SPEED_ROUNDS = 5                                      # timed rounds after one discarded warm-up (Marina, PR #3)
+GRADING_CHECK = {"squad"}                             # proves the grading, never picks a strategy (Marina, PR #3)
 
 
 def load_questions(split, corpus="squad"):
@@ -117,9 +119,11 @@ question counts as **found** when the returned text holds at least half of the m
   gap could be luck: **not clearly worse**. That is not the same as "as good".
 - **Won / lost**: questions this setup found within the budget and the best didn't, and the other way round.
 - **Recommended**: the setup with the best main score (then higher MRR, then faster).
-- **Cheaper alternative**: a setup at least twice as fast as the recommended one and not clearly worse. Information
-  only. Search speeds here are a few to ~30 ms, small next to an AI writing an answer (seconds), and they move by
-  10-30% between runs. All methods run locally, cost $0.
+- **Speed**: the median search time across {rounds} timed rounds after a discarded warm-up round, with the fastest and
+  slowest round in brackets.
+- **Cheaper alternative**: a setup not clearly worse than the recommended one and at least twice as fast in every
+  round. Information only. Search speeds here are a few to ~30 ms, small next to an AI writing an answer (seconds).
+  All methods run locally, cost $0.
 - **Where the answer sits**: the document element holding the marked answer (text, code, list, table, box);
   **mixed** = an answer whose pieces sit in different element types, e.g. a sentence and a code block.
 
@@ -129,17 +133,43 @@ they are graded when answers are written. Groups are small, so results are direc
 """
 
 
+def grading_check_section(title, rows):
+    """A corpus that only proves the grading works: its scores per group, with no recommendation or verdict."""
+    lines = ["", f"## {title}: grading check, not used to pick a strategy", "",
+             "These rows show the grading behaves as expected and how the person who wrote a question changes the scores; the "
+             "strategy comparison comes from the other corpus.", "",
+             "| Questions | Chunking | Search | Found within budget | Top 5 | MRR |", "|---|---|---|---|---|---|"]
+    for group in dict.fromkeys(r["group"] for r in rows):
+        mine = [r for r in rows if r["group"] == group]
+        n = len({r["id"] for r in mine})
+        if n < TOO_FEW:
+            lines.append(f"| {group} ({n}) | too few to compare | | | | |")
+            continue
+        configs = dict.fromkeys((r["chunking"], r["method"]) for r in mine if r["method"] != "random")
+        for c, m in configs:
+            sel = [r for r in mine if (r["chunking"], r["method"]) == (c, m)]
+            lines.append(f"| {group} ({n}) | {CHUNKING_NAMES[c]} | {METHOD_NAMES[m]} | "
+                         f"{statistics.mean(float(r['budget']) for r in sel):.0%} | "
+                         f"{statistics.mean(float(r['top5']) for r in sel):.0%} | "
+                         f"{statistics.mean(r['rr'] for r in sel):.2f} |")
+    return lines
+
+
 def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None):
     """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
     setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files."""
     corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
     lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
-             HOW_TO_READ.format(budget=BUDGET)]
+             HOW_TO_READ.format(budget=BUDGET, rounds=SPEED_ROUNDS)]
     for corpus, unread in (unread_by_corpus or {}).items():
         if unread:
             lines += ["", f"**Not read: {corpus_names.get(corpus, corpus)} has files no parser reads yet ("
                       + ", ".join(f"{n} x {ext}" for ext, n in unread.items()) + "); they are not part of these results.**"]
-    for corpus in dict.fromkeys(r["corpus"] for r in recommendations):
+    for corpus in dict.fromkeys(r["corpus"] for r in per_question):
+        if corpus in GRADING_CHECK:
+            lines += grading_check_section(corpus_names.get(corpus, corpus),
+                                           [r for r in per_question if r["corpus"] == corpus])
+            continue
         for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
             rows = [r for r in per_question if r["corpus"] == corpus and r["group"] == group]
@@ -160,7 +190,7 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                       f"(can't be told apart from it on these questions); {len(worse)} clearly worse."
                       + ("".join(f" Cheaper alternative: {name(r)}, {r['budget']:.0%} "
                                  f"({100 * r['gap_to_best']:.0f} points behind), "
-                                 f"{best['median_ms'] / max(r['median_ms'], 0.1):.0f}x faster; not clearly worse here, "
+                                 f"{r['times_faster']:.0f}x faster or more in every round; not clearly worse here, "
                                  f"not proven as good." for r in cheaper[:2]) if cheaper else ""), "",
                       "| Chunking | Search | Found within budget | Top 5 | MRR | Speed | Won / lost vs best | "
                       "Gap to best [range] | Verdict |",
@@ -176,7 +206,7 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                 verdict = ("**recommended**" if r["recommended"] else "not clearly worse, cheaper" if r["cheaper_alternative"]
                            else "not clearly worse" if r["tied_with_best"] else "worse")
                 lines.append(f"| {CHUNKING_NAMES[r['chunking']]} | {METHOD_NAMES[r['method']]} | {r['budget']:.0%} | "
-                             f"{top5:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms | "
+                             f"{top5:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms ({r['ms_low']:.0f}-{r['ms_high']:.0f}) | "
                              f"{'-' if r['recommended'] else f'{won} / {lost}'} | "
                              f"{r['gap_to_best']:+.2f} [{r['gap_low']:+.2f}, {r['gap_high']:+.2f}] | {verdict} |")
             mine = [x for x in rows if (x["chunking"], x["method"]) == (best["chunking"], best["method"])]
@@ -237,17 +267,39 @@ def paired_bootstrap(a, b, rounds=ROUNDS, seed=42):
     return sum(diffs) / n, gaps[int(0.025 * rounds)], gaps[int(0.975 * rounds) - 1]
 
 
-def recommend(rows, speed_ms):
+def time_searches(searches, args, rounds=SPEED_ROUNDS):
+    """Search speed over repeated rounds (Marina, PR #3: "Something could be 2x as fast on a single run but not over
+    repeated runs"; DECISIONS 2026-10-28). searches = {method: function}; args = {method: [its input per question]}.
+    Every method runs on every question in turn, so background load hits them alike. The first round warms up and is
+    discarded. Returns {method: [[ms per question] per round]}."""
+    kept = {m: [] for m in searches}
+    for r in range(rounds + 1):
+        this = {m: [] for m in searches}
+        for i in range(len(next(iter(args.values())))):
+            for m, search in searches.items():
+                t0 = time.perf_counter()
+                search(args[m][i])
+                this[m].append(1000 * (time.perf_counter() - t0))
+        if r:
+            for m in searches:
+                kept[m].append(this[m])
+    return kept
+
+
+def recommend(rows, speed_rounds):
     """Pick the configuration (chunking + method) for one group of questions (DECISIONS 2026-10-24):
     1. main score = found within the text budget (the same amount of text from every chunking: fair);
     2. recommend the best one: highest budget score, then higher MRR, then faster (DECISIONS 2026-10-24, revised:
        the first rule, "fastest of those tied with the best", recommended a setup 14 points worse to save 3 ms);
     3. every setup whose gap to the best could be luck (paired bootstrap range holds 0) is "tied with the best", and
-       a tied setup at least twice as fast as the best is listed as a cheaper alternative: information, not the winner
-       ("not significantly worse" is not "as good"; speed gaps of a few ms are noise next to an AI answer).
-    rows = per-question results of one group (all chunkings and methods); speed_ms[(chunking, method)] = median ms.
+       a tied setup at least twice as fast as the best in every timed round is listed as a cheaper alternative:
+       information, not the winner ("not significantly worse" is not "as good"; speed gaps of a few ms are noise next
+       to an AI answer).
+    rows = per-question results of one group (all chunkings and methods); speed_rounds[(chunking, method)] = median ms
+    per timed round, in round order, so two setups are compared within the same round.
     Random order is a ruler check, never a candidate. Returns a list of dicts, best score first."""
     configs = sorted({(r["chunking"], r["method"]) for r in rows if r["method"] != "random"})
+    speed_ms = {c: statistics.median(speed_rounds[c]) for c in configs}
     score = {c: {r["id"]: float(r["budget"]) for r in rows if (r["chunking"], r["method"]) == c} for c in configs}
     mrr = {c: statistics.mean(r["rr"] for r in rows if (r["chunking"], r["method"]) == c) for c in configs}
     mean = {c: statistics.mean(score[c].values()) for c in configs}
@@ -256,12 +308,13 @@ def recommend(rows, speed_ms):
     out = []
     for c in sorted(configs, key=lambda c: (-mean[c], -mrr[c], speed_ms[c])):
         gap, low, high = paired_bootstrap([score[best][i] for i in ids], [score[c][i] for i in ids])
+        ratio = min(b / max(m, 0.1) for b, m in zip(speed_rounds[best], speed_rounds[c], strict=True))
         out.append({"chunking": c[0], "method": c[1], "budget": mean[c], "mrr": mrr[c], "median_ms": speed_ms[c],
+                    "ms_low": min(speed_rounds[c]), "ms_high": max(speed_rounds[c]), "times_faster": ratio,
                     "gap_to_best": gap, "gap_low": low, "gap_high": high, "tied_with_best": c == best or low <= 0})
     for o in out:
         o["recommended"] = (o["chunking"], o["method"]) == best
-        o["cheaper_alternative"] = (o["tied_with_best"] and not o["recommended"]
-                                    and 2 * o["median_ms"] <= speed_ms[best])                 # at least twice as fast
+        o["cheaper_alternative"] = (o["tied_with_best"] and not o["recommended"] and o["times_faster"] >= 2)
     return out
 
 
@@ -329,6 +382,7 @@ def main():
         if unread_by_corpus[corpus]:
             print(f"WARNING {corpus}: files no parser reads yet were left out: "
                   + ", ".join(f"{n} x {ext}" for ext, n in unread_by_corpus[corpus].items()))
+        speed_rounds = {}
         for chunking in chunkings:
             method, size = CHUNKINGS[chunking]
             chunks, _ = chunk_corpus(folder, tok, size, OVERLAP, method=method)
@@ -338,17 +392,16 @@ def main():
             searches = {"random": lambda q: random_search(q["id"], chunks), "BM25": lambda q: bm25.search(q["question"]),
                         "bge-small": lambda q: bge.search(q["question"]),
                         "hybrid": HybridSearch(bm25, bge).search}
-            rows, times = [], {m: [] for m in METHODS}
-            for q in answerable:
+            inputs = {m: [q if m in ("random", "BM25", "bge-small") else q["question"] for q in answerable] for m in METHODS}
+            times = time_searches(searches, inputs)
+            rows = []
+            for i, q in enumerate(answerable):
                 for m in METHODS:
-                    arg = q if m in ("random", "BM25", "bge-small") else q["question"]
-                    t0 = time.perf_counter()
-                    ranked = searches[m](arg)
-                    times[m].append(1000 * (time.perf_counter() - t0))
+                    ranked = searches[m](inputs[m][i])
                     rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
                                  "shape": answer_shape(q), "where": where[q["id"]], "method": m,
-                                 "ms": round(times[m][-1], 2), **grade(q, ranked, gen)})
+                                 "ms": round(statistics.median(r[i] for r in times[m]), 2), **grade(q, ranked, gen)})
             per_question += rows
             skipped = ", ".join(f"{k} {v}" for k, v in sorted(unanswerable_counts(questions).items()))
             print(f"\n=== {corpus} / {chunking}: {len(chunks)} chunks, {len(answerable)} answerable questions, "
@@ -358,16 +411,22 @@ def main():
                 if part:
                     for s in print_table(f"{label} = {value}", part):
                         summary.append({"corpus": corpus, "chunking": chunking, **s})
-            line = ", ".join(f"{m} {statistics.median(t):.1f} ms (p99 {sorted(t)[max(0, math.ceil(0.99 * len(t)) - 1)]:.1f})"
-                             for m, t in times.items())
-            print(f"  search time per question, median (p99): {line}; cost $0 (all local)")
-            speed += [{"corpus": corpus, "chunking": chunking, "method": m, "median_ms": statistics.median(t),
-                       "p99_ms": sorted(t)[max(0, math.ceil(0.99 * len(t)) - 1)]} for m, t in times.items()]
+            per_round = {m: [statistics.median(r) for r in rounds] for m, rounds in times.items()}
+            pooled = {m: sorted(x for r in rounds for x in r) for m, rounds in times.items()}
+            line = ", ".join(f"{m} {statistics.median(per_round[m]):.1f} ms (p99 {t[max(0, math.ceil(0.99 * len(t)) - 1)]:.1f})"
+                             for m, t in pooled.items())
+            print(f"  search time per question, median over {SPEED_ROUNDS} rounds (p99): {line}; cost $0 (all local)")
+            speed += [{"corpus": corpus, "chunking": chunking, "method": m, "median_ms": statistics.median(per_round[m]),
+                       "fastest_round_ms": min(per_round[m]), "slowest_round_ms": max(per_round[m]),
+                       "p99_ms": t[max(0, math.ceil(0.99 * len(t)) - 1)], "rounds": SPEED_ROUNDS}
+                      for m, t in pooled.items()]
+            speed_rounds.update({(chunking, m): v for m, v in per_round.items()})
 
         # recommendation per group, across every chunking x method (DECISIONS 2026-10-24)
+        if corpus in GRADING_CHECK:
+            print(f"\n=== {corpus}: grading check, no recommendation (the strategy comparison comes from FastAPI)")
+            continue
         mine = [r for r in per_question if r["corpus"] == corpus]
-        speed_ms = {(c, m): statistics.median(r["ms"] for r in mine if (r["chunking"], r["method"]) == (c, m))
-                    for c, m in {(r["chunking"], r["method"]) for r in mine}}
         print(f"\n=== {corpus}: recommendation per group (main score = found within the {BUDGET}-token budget; "
               f"[range] = 95% bootstrap range of the gap to the best; best score wins; tied = the gap could be luck)")
         for group in sorted({r["group"] for r in mine}):
@@ -376,7 +435,7 @@ def main():
             if n < TOO_FEW:
                 print(f"  {group}: n = {n}, too few to compare")
                 continue
-            ranked = recommend(part, speed_ms)
+            ranked = recommend(part, speed_rounds)
             print(f"\n  {group} (n = {n})")
             for o in ranked:
                 mark = ("  <- recommended" if o["recommended"] else "  tied, cheaper alternative" if o["cheaper_alternative"]
@@ -400,7 +459,9 @@ def main():
                 "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
                 "hybrid": "reciprocal rank fusion of BM25 and bge-small, k=60, equal say", "random_seed": 42,
                 "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
-                "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; cheaper alternative = tied and at least 2x faster",
+                "speed": f"1 warm-up round discarded, {SPEED_ROUNDS} timed rounds, median per round",
+                "grading_check_corpora": sorted(GRADING_CHECK),
+                "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; cheaper alternative = tied and at least 2x faster in every timed round",
                 "list_length": LIST_LENGTH, "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     write_report(out_dir / "REPORT.md", args.split, per_question, recommendations, skipped_by_corpus, unread_by_corpus)
