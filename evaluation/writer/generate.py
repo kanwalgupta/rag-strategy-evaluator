@@ -143,6 +143,28 @@ def link_shared_names(kg):
     return len(pairs)
 
 
+def cmd_link(args):
+    """Multi-hop abstract: link sections on a similar subject though they share no name. The embedding model reads the
+    reader's short notes on each section, and is outside the comparison (DECISIONS 2026-10-31)."""
+    from sentence_transformers import SentenceTransformer
+    kg = KnowledgeGraph.load(WORK / "graph.json")
+    kg.relationships = [r for r in kg.relationships if r.type != "subject_similar"]
+    notes = [" ".join([(n.get_property("supports") or {}).get("about", "")] + [str(x) for x in n.get_property("themes") or []])
+             for n in kg.nodes]
+    v = SentenceTransformer("sentence-transformers/all-mpnet-base-v2").encode(notes, normalize_embeddings=True)
+    sims = v @ v.T
+    count = 0
+    for i, a in enumerate(kg.nodes):
+        others = [j for j in sims[i].argsort()[::-1] if doc_of(kg.nodes[j]) != doc_of(a) and j > i][:2]
+        for j in others:
+            if sims[i, j] >= args.similar:
+                kg.relationships.append(Relationship(source=a, target=kg.nodes[j], type="subject_similar",
+                                                     properties={"overlapped_items": [(a.get_property("supports") or {}).get("about", "")]}))
+                count += 1
+    kg.save(WORK / "graph.json")
+    print("subject links", count)
+
+
 def cmd_read(args):
     secs = corpus_sections()
     if args.limit:
@@ -280,8 +302,9 @@ class PairCopy(MultiHopSpecificQuerySynthesizer):
     seed: int = SEED
 
     def get_node_clusters(self, knowledge_graph):
+        wanted = "subject_similar" if self.recipe.link == "subject" else self.relation_type
         pairs = [(r.source, r, r.target) for r in knowledge_graph.relationships
-                 if r.type == self.relation_type and doc_of(r.source) != doc_of(r.target)]
+                 if r.type == wanted and doc_of(r.source) != doc_of(r.target)]
         return spread(pairs, lambda p: doc_of(p[0]), random.Random(f"{self.seed}{self.recipe.name}"))
 
     async def _generate_scenarios(self, n, knowledge_graph, persona_list, callbacks):
@@ -367,9 +390,11 @@ def main():
     w = sub.add_parser("write")
     w.add_argument("--per-recipe", type=int, default=6)
     w.add_argument("--only", default="")
+    k = sub.add_parser("link")
+    k.add_argument("--similar", type=float, default=0.6)
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    {"read": cmd_read, "write": cmd_write}[a.cmd](a)
+    {"read": cmd_read, "write": cmd_write, "link": cmd_link}[a.cmd](a)
 
 
 if __name__ == "__main__":

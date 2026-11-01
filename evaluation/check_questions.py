@@ -15,7 +15,7 @@ FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "ref
           "note", "kind", "evidence", "question_as_typed"}
 KINDS = {"fact", "exact term", "how-to", "why", "yes/no", "list", "comparison", "chained"}   # DECISIONS 2026-10-21
 TYPES = {"lookup", "unanswerable"}
-SOURCES = {"squad_v2", "hand-written", "llm-written"}
+SOURCES = {"squad_v2", "hand-written", "llm-written", "ragas-written"}
 TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology", "paraphrase"}
 SENTENCE_MARKS = ".,;:!?"
 

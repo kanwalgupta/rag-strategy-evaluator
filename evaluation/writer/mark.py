@@ -1,6 +1,6 @@
-# Mark and check stages of the question writer (docs/QUESTION_PLAN.md sections 5 and 6). Python searches and verifies; Claude
-# Sonnet 5.5 judges, a different company from the writer, so their blind spots differ. Every row a stage can't prove is
-# rejected and counted; nothing is repaired by hand (DECISIONS 2026-10-31).
+# Mark and check stages of the question writer (docs/QUESTION_PLAN.md; DECISIONS 2026-10-31 and 2026-11-01). JEV reads every
+# section for each question and passes the likely ones on; Claude Sonnet 5.5 judges those, with a quote; Python checks each
+# quote is in the file. A row that can't be proved is rejected and counted; nothing is repaired by hand.
 #   python -m evaluation.writer.mark --keep 3      mark written.jsonl, keep up to 3 rows per recipe
 import argparse
 import json
@@ -12,23 +12,41 @@ from pathlib import Path
 
 import anthropic
 from pydantic import BaseModel
+from typesafe_sdk import Choice, Noul, TypeSafeClient
 
+from evaluation import check_questions
+from evaluation.parse import parse
+from evaluation.splits import assign_splits
 from evaluation.writer.recipes import RECIPES
-from evaluation.writer.spans import key_terms, locate
+from evaluation.writer.spans import locate, sections
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
 WORK = ROOT / "evaluation" / "fastapi" / "generated"
 JUDGE = "claude-sonnet-5-5"
-MAX_CANDIDATES = 25                                   # sections judged per piece; the most matching words first (a setting)
+CUTOFF = 0.3                                          # JEV score a section needs to reach Sonnet
+MAX_PAGES = 40                                        # at most this many sections per question reach Sonnet
+MAX_QUOTE = 300                                       # a writer's quote longer than this goes back to be shortened
+WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "exact term"}   # kinds JEV can read from the wording (65 of 75 on dev)
 READER_STANDARD = """You judge as a smart, careful reader with the general background the documents expect of their audience (here, a developer who reads code). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
+ASK = ("Does the passage answer the question, fully or in part? Yes only if a careful reader could take at least part of "
+       "the answer from this passage alone.")
+KIND = Choice(instructions="What kind of question is this? Judge how it asks, not the topic.", criteria={
+    "how-to": "Asks how to do or set up something.",
+    "yes/no": "Can be answered yes or no; starts like is, can, does, do, should.",
+    "why": "Asks for the reason something is so.",
+    "fact": "Asks for one specific fact, definition, name or value.",
+    "exact term": "Hinges on one exact code name, option or identifier.",
+    "list": "Asks for all the items, features or ways of something.",
+    "comparison": "Asks how two things differ, or which is better.",
+    "chained": "Needs one step's result to answer the next, a link across facts."})
 
 usage = Counter()
-client = None
+client, jev = None, None
 
 
 def ask(system, user, schema):
-    """One judgment. Returns a parsed object, or None if the model declined or the reply didn't fit."""
+    """One Sonnet judgment. Returns a parsed object, or None if the model declined or the reply didn't fit."""
     r = client.messages.parse(model=JUDGE, max_tokens=4000, system=system, messages=[{"role": "user", "content": user}],
                               output_format=schema, output_config={"effort": "medium"})
     usage["calls"] += 1
@@ -38,209 +56,227 @@ def ask(system, user, schema):
 
 
 class Pieces(BaseModel):
-    pieces: list[str]                                 # one needed part each: the shortest exact text
+    pieces: list[str]
 
 
 class Verdict(BaseModel):
     yes: bool
-    quote: str = ""
+    quote: str
 
 
-class Written(BaseModel):
+class Stated(BaseModel):
+    piece: int
+    quote: str
+
+
+class Copies(BaseModel):
+    stated: list[Stated]
+
+
+class Answer(BaseModel):
     expected_answer: str
 
 
 class Reader(BaseModel):
-    verdict: str                                      # TRUE, FALSE or NOT GIVEN
+    verdict: str
     reason: str
 
 
-class Terms(BaseModel):
-    terms: list[str]
-
-
 def load_corpus():
-    return {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(DOCS.glob("*.md"))}
+    corpus, secs = {}, []
+    for p in sorted(DOCS.glob("*.md")):
+        text = open(p, encoding="utf-8", newline="").read()
+        corpus[p.name] = text
+        secs += [{"doc": n, "start": a, "end": b, "text": text[a:b]} for n, a, b in sections(p.name, text, parse(p.name, text))]
+    return corpus, secs
 
 
-def load_sections():
-    from ragas.testset.graph import KnowledgeGraph
-    kg = KnowledgeGraph.load(WORK / "graph.json")
-    out = []
-    for n in kg.nodes:
-        m = n.get_property("document_metadata")
-        s = n.get_property("supports") or {}
-        out.append({"doc": m["doc"], "start": m["start"], "end": m["end"], "text": n.get_property("page_content"),
-                    "about": s.get("about", ""), "themes": n.get_property("themes") or []})
-    return out
+def jev_pages(question, secs, pool, skip=()):
+    """Read every section for this question. Returns the likely ones, best first, and how many passed before the limit.
+    A failed call is passed on, never dropped."""
+    def score(sec):
+        try:
+            r = jev.system_one(state={"question": question, "passage": sec["text"]}, questions={"answers": Noul(instructions=ASK)})
+            usage["jev_calls"] += 1
+            usage["jev_in"] += (r.usage.input_tokens or 0) if r.usage else 0
+            return r.answers["answers"].noul
+        except Exception:
+            usage["jev_failed"] += 1
+            return 1.0
+    todo = [s for s in secs if (s["doc"], s["start"]) not in skip]
+    scored = sorted(zip(pool.map(score, todo), range(len(todo))), key=lambda x: -x[0])
+    passed = [todo[i] for p, i in scored if p >= CUTOFF]
+    return passed[:MAX_PAGES], len(passed)
 
 
-def section_of(text, secs):
-    return next((s for s in secs if s["text"] == text), None)
+def kind_of(question):
+    return jev.system_one(state={"question": question}, questions={"kind": KIND}).answers["kind"].choice
 
 
-def candidates(terms, secs, skip=()):
-    """Every section holding any of the words, most matches first. Plain word matching, never a tested search."""
-    scored = []
-    for s in secs:
-        if (s["doc"], s["start"]) in skip:
-            continue
-        low = (s["text"] + " " + s["about"] + " " + " ".join(map(str, s["themes"]))).lower()
-        hits = sum(1 for t in terms if t in low)
-        if hits:
-            scored.append((-hits, s["doc"], s["start"], s))
-    scored.sort(key=lambda x: x[:3])
-    return [x[3] for x in scored[:MAX_CANDIDATES]], len(scored)
+def span_at(sec, quote, corpus):
+    pos = locate(quote, corpus[sec["doc"]], sec["start"], sec["end"])
+    return {"doc": sec["doc"], "start": pos[0], "end": pos[1], "text": corpus[sec["doc"]][pos[0]:pos[1]]} if pos else None
 
 
-def narrow(row, section):
-    """The shortest exact text for each needed part (GRADING_RULES 8.3 and 8.5). A list gives one piece per item."""
+def shorten(row, sec):
+    """Back to Sonnet only when the writer's quote is too long or isn't in the file."""
     r = ask(READER_STANDARD + "\nCopy text exactly, character for character, from the passage. Nothing else.",
-            f"Question: {row['query']}\nAnswer: {row['answer']}\n\nPassage:\n{section['text']}\n\n"
-            "Give the shortest exact text from the passage that fully answers it. If separate parts are all needed "
-            "(list items, several facts), give one entry per part; a list's lead-in sentence joins the first item. "
-            "Each entry must be understandable alone: if it says 'they' or 'it', widen it to include what that refers to.",
+            f"Question: {row['query']}\nAnswer: {row['answer']}\n\nPassage:\n{sec['text']}\n\nGive the shortest exact text from the "
+            "passage that fully answers it. If separate parts are all needed, give one entry per part; a list's lead-in joins "
+            "the first item. Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to.",
             Pieces)
     return r.pieces if r else []
 
 
-def judge_copy(row, piece, sec):
-    r = ask(READER_STANDARD, f"Question: {row['query']}\nThe fact needed: {piece}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
-            "Does this passage alone state the same fact, completely, so a reader needs nothing else? "
-            "If yes, quote the shortest exact words. If no, answer no.", Verdict)
-    return (sec, r.quote) if r and r.yes else None
+def answer_spans(row, used, corpus):
+    """Exact spans for the answer: the writer's quotes when they are found and short, otherwise a shorter quote from Sonnet."""
+    spans = []
+    for quote in row["quote"].split("||"):
+        hit = next((s for s in (span_at(sec, quote, corpus) for sec in used) if s), None)
+        if not hit or len(hit["text"]) > MAX_QUOTE:
+            return [s for sec in used for q in shorten(row, sec) for s in [span_at(sec, q, corpus)] if s]
+        spans.append(hit)
+    return spans
 
 
-def find_copies(row, piece, home, secs, corpus, pool):
-    """Other places stating the same piece. Each is judged alone; each quote must be found exactly in that section."""
-    terms = key_terms(row["query"], piece)
-    cands, total = candidates(terms, secs, skip={(home["doc"], home["start"])})
-    found, rejected = [], 0
-    for got in pool.map(lambda s: judge_copy(row, piece, s), cands):
-        if got:
-            sec, quote = got
-            pos = locate(quote, corpus[sec["doc"]], sec["start"], sec["end"])
-            if pos:
-                found.append({"doc": sec["doc"], "start": pos[0], "end": pos[1], "text": corpus[sec["doc"]][pos[0]:pos[1]]})
+def find_copies(row, spans, used, secs, corpus, pool):
+    """Other places stating the same pieces. JEV narrows all sections down; Sonnet judges each, one call per section."""
+    home = {(s["doc"], s["start"]) for s in used}
+    pages, passed = jev_pages(row["query"], secs, pool, skip=home)
+    numbered = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans, 1))
+
+    def judge(sec):
+        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nFacts needed:\n{numbered}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
+                "Which numbered facts does this passage alone state, completely, so a reader needs nothing else? Copies must state "
+                "the same fact, not a related one. For each, give its number and the shortest exact quote. If none, return an empty list.",
+                Copies)
+        return sec, r.stated if r else []
+    found, bad = [[] for _ in spans], 0
+    for sec, stated in pool.map(judge, pages):
+        for s in stated:
+            span = span_at(sec, s.quote, corpus)
+            if span and 1 <= s.piece <= len(spans):
+                found[s.piece - 1].append(span)
             else:
-                rejected += 1
-    return found, {"candidates": total, "judged": len(cands), "bad_quotes": rejected}
+                bad += 1
+    return found, f"JEV passed {passed} of {len(secs)} sections, {len(pages)} judged, {sum(map(len, found))} copies, {bad} bad quotes"
 
 
-def proof_of_absence(row, what, secs, pool, skip=()):
-    """Is `what` answered anywhere? Words from the writer and the judge; every match judged. Any yes rejects the row.
-    Returns (absent, the search record for the note)."""
-    extra = ask("List words a document would use if it answered this, including synonyms and code names. Short terms only.",
-                what, Terms)
-    terms = sorted({t.lower() for t in (row.get("search_terms") or []) + (extra.terms if extra else []) if len(t) > 2})
-    counts = {t: sum(t in s["text"].lower() for s in secs) for t in terms}
-    cands, total = candidates(terms, secs, skip=skip)
+def absent(what, row, secs, pool, prompt):
+    """Proof of absence: every section read by JEV, the likely ones judged. Any yes with a real quote fails."""
+    pages, passed = jev_pages(what, secs, pool)
 
     def check(sec):
-        r = ask(READER_STANDARD, f"The question: {what}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\nDoes this passage answer it, "
-                "fully or in part? Quote the exact words if yes. If not, answer no.", Verdict)
-        return (sec, r) if r and r.yes and r.quote and r.quote in sec["text"] else None
-    hits = [h for h in pool.map(check, cands) if h]
-    note = f"Search terms and sections matched: {counts}; {len(cands)} of {total} matching sections judged, {len(hits)} answered it."
-    return not hits, note
+        r = ask(READER_STANDARD, f"{prompt}: {what}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\nQuote the exact words if yes. If not, answer no.", Verdict)
+        return bool(r and r.yes and r.quote and r.quote in sec["text"])
+    hits = sum(pool.map(check, pages))
+    counts = {t.lower(): sum(t.lower() in s["text"].lower() for s in secs) for t in (row.get("search_terms") or [])[:8]}
+    return not hits, f"Search terms and sections matched: {counts}. JEV passed {passed} of {len(secs)} sections, {len(pages)} judged, {hits} answered it."
 
 
-def not_answered_alone(row, pieces, sections_used):
-    """Two-piece rows: each section alone must not already answer the question, or it isn't really two pieces."""
-    for sec in sections_used:
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage:\n{sec['text']}\n\nDoes this passage alone answer the whole "
-                "question? Quote if yes.", Verdict)
+def alone_answers(row, used):
+    """Two-piece rows: if one section answers the whole question, it isn't really two pieces."""
+    for sec in used:
+        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage:\n{sec['text']}\n\nDoes this passage alone answer the whole question? Quote if yes.", Verdict)
         if r and r.yes:
-            return False
-    return True
+            return True
+    return False
 
 
-def expected(row, spans):
+def expected(row, spans, how="Write the ideal short answer. Claim only what the text states."):
     text = "\n---\n".join(g["text"] for g in spans)
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nMarked text:\n{text}\n\nWrite the ideal short answer. Claim only what "
-            "the marked text states, and what every version of it states.", Written)
+    r = ask(READER_STANDARD + "\nWrite plainly. Never say 'the text' or 'according to'.", f"Question: {row['query']}\n\nText:\n{text}\n\n{how}", Answer)
     return r.expected_answer if r else ""
 
 
 def reader_check(question, answer, spans):
     text = "\n---\n".join(g["text"] for g in spans) or "(no text)"
-    r = ask(READER_STANDARD, f"Question: {question}\nExpected answer: {answer}\n\nText:\n{text}\n\nUsing only this text, is the "
-            "expected answer TRUE, FALSE or NOT GIVEN? Quote behind any TRUE.", Reader)
-    return r.verdict.strip().upper() if r else "NOT GIVEN", r.reason if r else ""
+    r = ask(READER_STANDARD, f"Question: {question}\nExpected answer: {answer}\n\nText:\n{text}\n\nUsing only this text, is the expected "
+            "answer TRUE, FALSE or NOT GIVEN? verdict is one of those. Give the quote behind a TRUE in reason.", Reader)
+    return (r.verdict.strip().upper(), r.reason) if r else ("NOT GIVEN", "")
+
+
+def unanswerable_row(row, recipe, used, secs, corpus, pool, base):
+    spans = [s for q in row["quote"].split("||") for s in [next((x for x in (span_at(u, q, corpus) for u in used) if x), None)] if s]
+    base["evidence"] = spans
+    if recipe.outcome == "false-premise":
+        if not spans:
+            return None, "evidence quote not in the file"
+        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nText:\n" + "\n---\n".join(s["text"] for s in spans) +
+                "\n\nDoes this text contradict something the question assumes? Quote the contradicting words.", Verdict)
+        if not (r and r.yes):
+            return None, "evidence does not contradict the question"
+        answer = expected(row, spans, "The question assumes something wrong. Correct it using only this text, in one or two sentences.")
+        verdict, why = reader_check(row["query"], answer, spans)
+        if verdict != "TRUE":
+            return None, f"reader check {verdict}: {why[:80]}"
+        ok, note = absent(row["query"], row, secs, pool, "Does this passage support what this question assumes")
+        if not ok:
+            return None, "another section supports the assumption"
+    else:
+        answer = row["answer"]
+        ok, note = absent(row["query"], row, secs, pool, "Does this passage answer this, fully or in part")
+        if not ok:
+            return None, "proof of absence failed: answered somewhere"
+    return {**base, "type": "unanswerable", "gold": [], "reference_answer": "NOT IN CORPUS", "expected_answer": answer, "note": note}, "kept"
 
 
 def build_row(row, recipe, secs, corpus, pool):
-    """One written row to one checked row, or (None, reason). Each failure is named, so a prompt can be fixed for it."""
+    """One written row to one checked row, or (None, reason). The cheap checks run first."""
     if row.get("failed"):
         return None, "writer failed"
     if row.get("skip") or not row.get("query"):
         return None, "writer skipped"
-    used = [section_of(c, secs) for c in row["contexts"]]
+    if recipe.kind in WORDING_KINDS and "partly-answerable" not in recipe.tags:
+        said = kind_of(row["query"])
+        if said != recipe.kind:
+            return None, f"kind check: asked for {recipe.kind}, JEV read {said}"
+    by_text = {s["text"]: s for s in secs}
+    used = [by_text.get(c) for c in row["contexts"]]
     if not all(used):
         return None, "section not matched"
     base = {"question": row["query"], "source": "ragas-written", "kind": recipe.kind, "tags": list(recipe.tags), "evidence": []}
-
     if recipe.outcome in ("unanswerable", "false-premise"):
-        note = ""
-        for q in row["quote"].split("||"):
-            for s in used:
-                pos = locate(q, corpus[s["doc"]], s["start"], s["end"])
-                if pos:
-                    base["evidence"].append({"doc": s["doc"], "start": pos[0], "end": pos[1], "text": corpus[s["doc"]][pos[0]:pos[1]]})
-                    break
-        if recipe.outcome == "false-premise" and not base["evidence"]:
-            return None, "evidence quote not in the file"
-        if recipe.outcome == "false-premise":
-            verdict, why = reader_check(row["query"], row["answer"], base["evidence"])
-            if verdict != "TRUE":
-                return None, f"reader check {verdict}"
-            note = "False premise: the evidence contradicts the question's assumption."
-        else:
-            absent, note = proof_of_absence(row, row["query"], secs, pool)
-            if not absent:
-                return None, "proof of absence failed: answered somewhere"
-        return {**base, "type": "unanswerable", "gold": [], "reference_answer": "NOT IN CORPUS",
-                "expected_answer": row["answer"], "note": note}, "kept"
+        return unanswerable_row(row, recipe, used, secs, corpus, pool, base)
 
-    home = used[-1] if "exclusion-elsewhere" == recipe.name else None
-    parts = []
-    for sec in ([home] if home else used):
-        for quote in narrow(row, sec):
-            pos = locate(quote, corpus[sec["doc"]], sec["start"], sec["end"])
-            if not pos:
-                return None, "narrowed quote not in the file"
-            parts.append((sec, {"doc": sec["doc"], "start": pos[0], "end": pos[1], "text": corpus[sec["doc"]][pos[0]:pos[1]]}))
-    if not parts:
-        return None, "no answer text"
-    if recipe.pair and recipe.name in ("comparison", "chained") and not not_answered_alone(row, parts, used):
-        return None, "one section already answers it: not really two pieces"
-
-    gold, notes = [], []
-    for i, (sec, span) in enumerate(parts, 1):
-        copies, info = find_copies(row, span["text"], sec, secs, corpus, pool)
-        notes.append(f"piece {i}: {info['judged']} of {info['candidates']} candidate sections judged, {len(copies)} copies")
-        for g in [span] + copies:
-            gold.append({**g, "piece": i} if len(parts) > 1 else g)
-    gold = dedupe(gold)
+    home = used[-1:] if recipe.name == "exclusion-elsewhere" else used
+    spans = answer_spans(row, home, corpus)
+    if not spans:
+        return None, "no answer text in the file"
+    if recipe.pair and recipe.name != "exclusion-elsewhere":
+        if len(spans) < 2 or len({s["doc"] for s in spans}) < 2:
+            return None, "not really two pieces: quotes from one place"
+        if alone_answers(row, used):
+            return None, "not really two pieces: one section answers it"
+    notes = []
     if recipe.outcome == "partly":
-        absent, note = proof_of_absence(row, row.get("absent_part") or row["query"], secs, pool)
-        if not absent:
+        ok, note = absent(row.get("absent_part") or row["query"], row, secs, pool, "Does this passage answer this, fully or in part")
+        if not ok:
             return None, "proof of absence failed: second part is answered"
-        notes.append(f"Not in the documents: {row.get('absent_part')}. {note}")
-    answer = expected(row, gold) if recipe.outcome == "answer" else row["answer"]
+        notes.append(f"Not in the documents: {row.get('absent_part')} {note}")
+        answer = row["answer"]
+    else:
+        answer = expected(row, spans)
     if not answer:
         return None, "no expected answer"
-    verdict, why = reader_check(row["query"], answer, gold)
-    if verdict == "FALSE" or (verdict == "NOT GIVEN" and recipe.outcome == "answer"):
-        return None, f"reader check {verdict}: {why[:90]}"
+    verdict, why = reader_check(row["query"], answer, spans)
+    if verdict == "FALSE" or (verdict != "TRUE" and recipe.outcome == "answer"):
+        return None, f"reader check {verdict}: {why[:80]}"
+    copies, note = find_copies(row, spans, home, secs, corpus, pool)
+    notes.append(note)
+    many = len(spans) > 1
+    gold = [{**g, "piece": i} if many else g for i, (s, extra) in enumerate(zip(spans, copies), 1) for g in [s] + extra]
+    gold = dedupe(gold)
+    if many and len({g["piece"] for g in gold}) < 2:
+        return None, "pieces collapsed into one"
     out = {**base, "type": "lookup", "gold": gold, "reference_answer": gold[0]["text"], "expected_answer": answer, "note": "; ".join(notes)}
     if len(gold) > 1:
-        out["gold_mode"] = "all" if len(parts) > 1 else "any"
+        out["gold_mode"] = "all" if many else "any"
     return out, "kept"
 
 
 def dedupe(gold):
-    """Overlapping spans of the same piece keep the longest; a checker rule."""
+    """Spans that overlap keep the longest: a checker rule."""
     out = []
     for g in sorted(gold, key=lambda x: (x["doc"], x["start"], -x["end"])):
         if out and out[-1]["doc"] == g["doc"] and g["start"] < out[-1]["end"]:
@@ -249,45 +285,64 @@ def dedupe(gold):
     return out
 
 
+def review_page(rows, log, path):
+    """What Kanwal reads: every kept row, and why the others were rejected."""
+    lines = ["# Gate 1 review", "", f"{len(rows)} kept of {len(log)}. Read each: is it a good question, and is the answer right?", ""]
+    for r in rows:
+        lines += [f"## {r['id']}: {r['kind']}{' + ' + ', '.join(r['tags']) if r['tags'] else ''}", "", f"**Question:** {r['question']}", "",
+                  f"**Answer:** {r['expected_answer']}", ""]
+        if r["gold"]:
+            lines += [f"**Marked places ({len(r['gold'])}, {r.get('gold_mode', 'one place')}):**", ""]
+            lines += [f"- `{g['doc']}`{' piece ' + str(g['piece']) if 'piece' in g else ''}: {g['text'][:160]!r}" for g in r["gold"]]
+        else:
+            lines += ["**No answer in the documents.**", ""]
+            lines += [f"- evidence `{e['doc']}`: {e['text'][:160]!r}" for e in r["evidence"]]
+        lines += ["", f"Note: {r['note'][:240]}", ""]
+    lines += ["## Rejected", ""] + [f"- {x['recipe']}: {x['outcome']}. {x['question'][:110]}" for x in log if x["outcome"] != "kept"]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
-    global client
+    global client, jev
     for line in open(ROOT / ".env", encoding="utf-8"):
         if "=" in line:
             k, v = line.strip().split("=", 1)
             os.environ.setdefault(k, v)
-    client = anthropic.Anthropic()
+    client, jev = anthropic.Anthropic(), TypeSafeClient()
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", type=int, default=3)
     ap.add_argument("--in", dest="infile", default="written.jsonl")
     ap.add_argument("--out", default="gate1.jsonl")
     a = ap.parse_args()
     rows = [json.loads(line) for line in open(WORK / a.infile, encoding="utf-8")]
-    secs, corpus = load_sections(), load_corpus()
-    by_name = {r.name: r for r in RECIPES}
+    corpus, secs = load_corpus()
     kept, log = [], []
-    with ThreadPoolExecutor(6) as pool:
-        for name, recipe in by_name.items():
+    with ThreadPoolExecutor(16) as pool:
+        for recipe in RECIPES:
             n = 0
-            for row in [r for r in rows if r["recipe"] == name]:
+            for row in [r for r in rows if r["recipe"] == recipe.name]:
                 if n >= a.keep:
                     break
                 try:
                     built, why = build_row(row, recipe, secs, corpus, pool)
                 except anthropic.APIError as e:
                     built, why = None, f"API error {type(e).__name__}"
-                log.append({"recipe": name, "outcome": why, "question": row.get("query", "")})
-                print(f"{name:20} {why[:60]:60} {str(row.get('query'))[:60]}", flush=True)
+                log.append({"recipe": recipe.name, "outcome": why, "question": row.get("query") or ""})
+                print(f"{recipe.name:20} {why[:58]:58} {str(row.get('query'))[:58]}", flush=True)
                 if built:
                     n += 1
-                    kept.append({"recipe": name, **built})
-    ids = []
-    for i, r in enumerate(kept, 1):
-        r.pop("recipe")
-        ids.append({"id": f"qw-{i:03d}", **r})
-    (WORK / a.out).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ids), encoding="utf-8")
+                    kept.append(built)
+    ids = [{"id": f"qw-{i:03d}", **r} for i, r in enumerate(kept, 1)]
+    split = assign_splits([(r["id"], r["type"]) for r in ids])
+    ids = [{**r, "split": split[r["id"]]} for r in ids]
+    path = WORK / a.out
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ids), encoding="utf-8")
     (WORK / "mark_log.json").write_text(json.dumps(log, indent=1, ensure_ascii=False), encoding="utf-8")
+    review_page(ids, log, ROOT / "docs" / "GATE1_REVIEW.md")
     print(Counter(re.sub(r":.*", "", x["outcome"]) for x in log))
-    print(dict(usage), f"cost ${usage['in'] * 2 / 1e6 + usage['out'] * 10 / 1e6:.2f}")
+    print(dict(usage), f"Sonnet ${usage['in'] * 2 / 1e6 + usage['out'] * 10 / 1e6:.2f}, JEV ${usage['jev_in'] * 0.042 / 1e6:.2f}")
+    check_questions.FILES = {str(path.relative_to(ROOT)).replace(os.sep, "/"): ("qw-", "fastapi")}
+    check_questions.main()
 
 
 if __name__ == "__main__":
