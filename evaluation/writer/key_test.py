@@ -58,9 +58,11 @@ def main():
             known = [(g, st, fnd) for c, st, fnd in zip(groups, starts, found) for g in c if not overlaps(g, st)]
             hits = sum(any(overlaps(g, f) for f in fnd) for g, _, fnd in known)
             extra = [f for c, fnd in zip(groups, found) for f in fnd if not any(overlaps(f, g) for g in c)]
-            results.append({"id": r["id"], "source": r["source"], "known_other": len(known), "found": hits,
+            results.append({"id": r["id"], "source": r["source"], "known_other": len(known), "found": hits, "note": note,
+                            "starts": starts, "found_spans": found,
                             "extra": [{"doc": f["doc"], "text": f["text"][:200]} for f in extra], "question": r["question"]})
             print(r["id"], f"found {hits} of {len(known)}, extra {len(extra)}, ${mark.spent():.2f}", flush=True)
+            OUT.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     OUT.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     for name, sel in (("all", results), ("hand-written", [x for x in results if x["source"] == "hand-written"]),
                       ("llm-written", [x for x in results if x["source"] != "hand-written"])):

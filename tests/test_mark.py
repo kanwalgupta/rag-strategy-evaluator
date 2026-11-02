@@ -31,7 +31,7 @@ def judge(monkeypatch):
     """Every judgment says yes, with the given reply; a test changes what it needs."""
     replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True}
 
-    def ask(system, user, schema):
+    def ask(system, user, schema, model=None):
         if schema is mark.Solved:
             return mark.Solved(answer="Use it.", parts=["`status_code=201`"], missing="")
         if schema is mark.Answer:
@@ -53,6 +53,7 @@ def judge(monkeypatch):
         return replies["verdict"]
     monkeypatch.setattr(mark, "ask", ask)
     monkeypatch.setattr(mark, "jev_pages", lambda question, secs, skip=(): list(secs)[:2])
+    monkeypatch.setattr(mark, "jev_bands", lambda question, secs: (list(secs)[:1], list(secs)[1:2]))
     monkeypatch.setattr(mark, "kind_of", lambda q: "how-to")
     return replies
 

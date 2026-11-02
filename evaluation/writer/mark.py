@@ -26,13 +26,16 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
 WORK = ROOT / "evaluation" / "fastapi" / "generated"
 JUDGE = "claude-sonnet-5-5"
+SMALL = "claude-sonnet-5-5"                           # reads sections JEV is sure of; Haiku accepted weak sentences (a setting, to retest)
+DROP_BELOW = 0.7                                      # sections JEV scores lower are dropped (dev: 93% of known sections kept)
+KEEP_FROM = 0.9                                       # sections JEV scores higher are kept without a Sonnet decision
 CUTOFF = 0.3                                          # JEV score a section needs to reach Sonnet
 MIN_PAGES = 3                                         # Sonnet always reads at least the best few, so absence is never JEV's word alone
 MAX_PAGES = 40                                        # at most this many sections per question reach Sonnet
 JEV_AT_ONCE = 16                                      # JEV calls in flight per question
 ROWS_AT_ONCE = 4                                      # questions marked at the same time
-MAX_COPIES = 8                                        # places kept per piece; repeated code otherwise marks dozens
-CHECKS_VERSION = "6"                                  # raise when the marking logic changes; saved results of older versions are ignored
+MAX_COPIES = 15                                        # places kept per piece; repeated code otherwise marks dozens
+CHECKS_VERSION = "8"                                  # raise when the marking logic changes; saved results of older versions are ignored
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
 WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact", "list"}   # kinds JEV can read from the wording (65 of 75 on dev)
 READER_STANDARD = """You judge as a smart, careful reader with the general background the documents expect of their audience (here, a developer who reads code). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
@@ -48,6 +51,10 @@ KIND = Choice(instructions="What kind of question is this? Judge how it asks, no
     "comparison": "Asks how two things differ, or which is better.",
     "chained": "Needs one step's result to answer the next, a link across facts."})
 
+HELPS = Choice(instructions="Would this passage help answer the question? Different wording counts. Code counts. Read only what the passage says.",
+               criteria={"full": "The passage alone answers the whole question.",
+                         "part": "The passage gives a real part of the answer: one needed fact, step or item, in any wording.",
+                         "none": "The passage gives no part of the answer, even if it is on a related topic."})
 usage = Counter()
 times = Counter()
 failures = Counter()
@@ -67,13 +74,14 @@ def timed(stage):
     return wrap
 
 
-def ask(system, user, schema):
-    """One Sonnet judgment. Returns a parsed object, or None if the model declined or the reply didn't fit."""
-    r = client.messages.parse(model=JUDGE, max_tokens=4000, system=system, messages=[{"role": "user", "content": user}],
+def ask(system, user, schema, model=JUDGE):
+    """One model judgment. Returns a parsed object, or None if the model declined or the reply didn't fit."""
+    r = client.messages.parse(model=model, max_tokens=4000, system=system, messages=[{"role": "user", "content": user}],
                               output_format=schema, output_config={"effort": "medium"})
-    usage["calls"] += 1
-    usage["in"] += r.usage.input_tokens
-    usage["out"] += r.usage.output_tokens
+    key = "" if model == JUDGE else "small_"
+    usage[key + "calls"] += 1
+    usage[key + "in"] += r.usage.input_tokens
+    usage[key + "out"] += r.usage.output_tokens
     return None if r.stop_reason == "refusal" else r.parsed_output
 
 
@@ -166,34 +174,62 @@ def solve(row, used):
                "joins the first item. missing: any part of the question these passages do not answer; empty if none.", Solved)
 
 
+async def _help_scores(question, secs):
+    gate = asyncio.Semaphore(JEV_AT_ONCE)
+
+    async def score(c, sec):
+        async with gate:
+            try:
+                r = await c.system_one(state={"question": question, "passage": sec["text"]}, questions={"helps": HELPS})
+                usage["jev_calls"] += 1
+                usage["jev_in"] += (r.usage.input_tokens or 0) if r.usage else 0
+                p = r.answers["helps"].probabilities
+                return p.get("full", 0) + p.get("part", 0)
+            except Exception as e:
+                usage["jev_failed"] += 1
+                failures[type(e).__name__] += 1
+                return 1.0
+    async with AsyncTypeSafeClient() as c:
+        return await asyncio.gather(*[score(c, s) for s in secs])
+
+
+@timed("jev scan")
+def jev_bands(question, secs):
+    """Kanwal's three bands. Below DROP_BELOW: dropped. Up to KEEP_FROM: Sonnet decides. From KEEP_FROM: kept, and a small model
+    only finds the words. Best scores first, at most MAX_PAGES in all."""
+    scored = sorted(zip(asyncio.run(_help_scores(question, secs)), range(len(secs))), key=lambda x: -x[0])[:MAX_PAGES]
+    return [secs[i] for p, i in scored if p >= KEEP_FROM], [secs[i] for p, i in scored if DROP_BELOW <= p < KEEP_FROM]
+
+
 @timed("find copies, including its scan")
 def find_copies(row, spans, used, secs, corpus, pool):
-    """Other places stating the same pieces. JEV narrows all sections down; Sonnet judges each, one call per section."""
-    home = {(s["doc"], s["start"]) for s in used}
-    passed = jev_pages(row["query"], secs, skip=home)
-    pages = passed[:MAX_PAGES]
+    """Every other place that gives a needed part. The question is whether a page helps answer, in any wording, the way the
+    keys were marked by hand; not whether it repeats one sentence. The home section is read too: answers repeat inside it."""
+    high, middle = jev_bands(row["query"], secs)
     numbered = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans, 1))
 
-    def judge(sec):
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nFacts needed:\n{numbered}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
-                "Which numbered facts does this passage alone state, completely, so a reader needs nothing else? Copies must state "
-                "the same fact about the same subject as the question, not a related one, and not the same code used for another purpose. For each, give its number and the shortest exact quote. If none, return an empty list.",
-                Copies)
+    def judge(item):
+        sec, model = item
+        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nNeeded parts:\n{numbered}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
+                "Which numbered parts does this passage give, in any wording? Different wording counts, and code counts. For each, give its "
+                "number and the shortest exact quote, understandable alone. A related topic is not enough. If none, return an empty list.",
+                Copies, model=model)
         return sec, r.stated if r else []
+    todo = [(s, SMALL) for s in high] + [(s, JUDGE) for s in middle]
     found, bad = [[] for _ in spans], 0
-    for sec, stated in pool.map(judge, pages):
+    for sec, stated in pool.map(judge, todo):
         for s in stated:
             span = span_at(sec, s.quote, corpus)
             if span and 1 <= s.piece <= len(spans):
                 found[s.piece - 1].append(span)
             else:
                 bad += 1
-    for piece, span in zip(found, spans):               # exact repeats, only in sections JEV kept: same words on another subject aren't copies
+    for piece, span in zip(found, spans):               # exact repeats, in the sections that passed
         if len(span["text"]) >= MIN_EXACT:
             piece += [c for c in exact_copies(span["text"], corpus)
-                      if any(s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"] for s in passed)]
+                      if any(s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"] for s in high + middle)]
     found = [f[:MAX_COPIES] for f in found]
-    return found, f"JEV passed {len(passed)} of {len(secs)} sections, {len(pages)} judged, {sum(map(len, found))} copies, {bad} bad quotes"
+    return found, f"JEV kept {len(high)} and sent {len(middle)} of {len(secs)} sections to the judge, {sum(map(len, found))} copies, {bad} bad quotes"
 
 
 @timed("proof of absence, including its scan")
@@ -486,7 +522,8 @@ def review_page(rows, log, path):
 
 def spent():
     """This run's cost so far. Sonnet is exact from token counts; JEV uses the unconfirmed price."""
-    return usage["in"] * 2 / 1e6 + usage["out"] * 10 / 1e6 + usage["jev_in"] * 0.042 / 1e6
+    return (usage["in"] * 2 / 1e6 + usage["out"] * 10 / 1e6 + usage["small_in"] * 0.1 / 1e6 + usage["small_out"] * 0.5 / 1e6
+            + usage["jev_in"] * 0.042 / 1e6)
 
 
 def load_saved():
