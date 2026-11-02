@@ -36,3 +36,9 @@ RECIPES = [
     Recipe("unanswerable", "how-to", "Ask something specific a real person would ask on this topic that the passage does not answer, though it sounds like it might. answer says the documents do not cover it. quote is the nearby text that sounds right but does not answer. absent_part is the whole question. search_terms are several single words a document answering it would use. Pick something this passage's neighbours are unlikely to cover: a limit, an internal detail, or a comparison with an outside tool.", outcome="unanswerable"),
     Recipe("conflicting", "fact", "Only if the two passages state different things about the same fact: ask about that fact, and quote each version, separated by ' || '. Old and new versions are not a conflict. Otherwise skip.", pair=True, tags=("conflicting",)),
 ]
+
+# How many finished questions of each recipe: the proportions of the 107 checked questions, at least 5 of each kind and trap so
+# it can be compared (a setting).
+MIX = {"how-to": 14, "yes/no": 9, "why": 9, "fact": 6, "exact term": 6, "list": 5, "comparison": 5, "chained": 5, "broad": 4,
+       "paraphrase": 7, "false-premise": 7, "exclusion-list": 3, "exclusion-elsewhere": 3, "exclusion-claim": 3, "chronology": 4,
+       "chronology-across": 1, "partly-answerable": 7, "unanswerable": 6, "conflicting": 1}

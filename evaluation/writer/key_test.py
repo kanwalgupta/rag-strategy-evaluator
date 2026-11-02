@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import random
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -45,7 +46,8 @@ def main():
     rows = [r for r in rows if r["split"] == "dev" and r["gold"]]
     random.Random(42).shuffle(rows)
     rng, results = random.Random(42), []
-    with ThreadPoolExecutor(16) as pool:
+    started = time.perf_counter()
+    with ThreadPoolExecutor(32) as pool:
         for r in rows[:a.questions]:
             if mark.spent() >= a.budget:
                 print("STOPPED at the budget")
@@ -69,7 +71,7 @@ def main():
         known = sum(x["known_other"] for x in sel)
         print(f"{name}: {len(sel)} questions, other known places found {sum(x['found'] for x in sel)} of {known}"
               f" ({sum(x['found'] for x in sel) / max(known, 1):.0%}); places added beyond the key {sum(len(x['extra']) for x in sel)}")
-    print(f"cost ${mark.spent():.2f}")
+    print(f"cost ${mark.spent():.2f}, {time.perf_counter() - started:.0f}s; jev scan {mark.times['jev scan']:.0f}s; failures {dict(mark.failures)}")
 
 
 if __name__ == "__main__":

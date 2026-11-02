@@ -36,7 +36,7 @@ from ragas.testset.transforms.engine import Parallel
 from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesExtractor
 
 from evaluation.parse import parse
-from evaluation.writer.recipes import RECIPES
+from evaluation.writer.recipes import MIX, RECIPES
 from evaluation.writer.spans import sections
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -179,7 +179,7 @@ def cmd_read(args):
     llm = llm_factory(READER, client=client_for(READER))
     apply_transforms(kg, [Parallel(NERExtractor(llm=llm), ThemesExtractor(llm=llm),
                                    SupportsExtractor(llm=llm, prompt=SupportsPrompt()))],
-                     run_config=RunConfig(max_workers=8, timeout=120, max_retries=3))
+                     run_config=RunConfig(max_workers=32, timeout=120, max_retries=3))
     print("links", link_shared_names(kg))
     kg.save(WORK / "graph.json")
     print(Counter(k for n in kg.nodes for k, v in (n.get_property("supports") or {}).items() if v is True))
@@ -378,8 +378,8 @@ def cmd_write(args):
     rows = []
     for recipe in recipes:                                # one run per recipe: RAGAS rounds shares, we want exact counts
         gen = TestsetGenerator(llm=llm, embedding_model=object(), knowledge_graph=kg, persona_list=[PERSONA])
-        ts = gen.generate(testset_size=args.per_recipe, query_distribution=[(copy_for(recipe, llm), 1.0)],
-                          run_config=RunConfig(max_workers=6, timeout=180, max_retries=3), raise_exceptions=False)
+        ts = gen.generate(testset_size=args.per_recipe or max(10, 4 * MIX[recipe.name]), query_distribution=[(copy_for(recipe, llm), 1.0)],
+                          run_config=RunConfig(max_workers=24, timeout=180, max_retries=3), raise_exceptions=False)
         for s in ts.samples:
             e = s.eval_sample
             if "written" not in (e.rubrics or {}):
@@ -404,7 +404,7 @@ def main():
     r = sub.add_parser("read")
     r.add_argument("--limit", type=int, default=0)
     w = sub.add_parser("write")
-    w.add_argument("--per-recipe", type=int, default=6)
+    w.add_argument("--per-recipe", type=int, default=0, help="0 writes four times the target mix")
     w.add_argument("--only", default="")
     w.add_argument("--add", action="store_true", help="replace only the written recipes, keep the others")
     k = sub.add_parser("link")

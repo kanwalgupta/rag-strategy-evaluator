@@ -19,7 +19,7 @@ from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, TypeSafeClient
 from evaluation import check_questions
 from evaluation.parse import parse
 from evaluation.splits import assign_splits
-from evaluation.writer.recipes import RECIPES
+from evaluation.writer.recipes import MIX, RECIPES
 from evaluation.writer.spans import clean_span, exact_copies, key_terms, locate, says_silent, sections, writer_voice
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -32,8 +32,8 @@ KEEP_FROM = 0.9                                       # sections JEV scores high
 CUTOFF = 0.3                                          # JEV score a section needs to reach Sonnet
 MIN_PAGES = 3                                         # Sonnet always reads at least the best few, so absence is never JEV's word alone
 MAX_PAGES = 40                                        # at most this many sections per question reach Sonnet
-JEV_AT_ONCE = 16                                      # JEV calls in flight per question
-ROWS_AT_ONCE = 4                                      # questions marked at the same time
+JEV_AT_ONCE = 32                                      # JEV calls in flight per question
+ROWS_AT_ONCE = 8                                      # questions marked at the same time
 MAX_COPIES = 15                                        # places kept per piece; repeated code otherwise marks dozens
 CHECKS_VERSION = "8"                                  # raise when the marking logic changes; saved results of older versions are ignored
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
@@ -150,7 +150,13 @@ def jev_pages(question, secs, skip=()):
     return [todo[i] for k, (p, i) in enumerate(scored) if p >= CUTOFF or k < MIN_PAGES]
 
 
+AUXILIARY = re.compile(r"(?i)^(is|are|was|were|am|do|does|did|can|could|should|would|will|has|have|had|must|may)\b")
+
+
 def kind_of(question):
+    """A question opening with is, can, does and so on is yes/no: no model needed. Otherwise JEV reads the wording."""
+    if AUXILIARY.match(question.strip()):
+        return "yes/no"
     return jev.system_one(state={"question": question}, questions={"kind": KIND}).answers["kind"].choice
 
 
@@ -542,7 +548,7 @@ def main():
             os.environ.setdefault(k, v)
     client, jev = anthropic.Anthropic(), TypeSafeClient()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--keep", type=int, default=3)
+    ap.add_argument("--keep", type=int, default=0, help="rows per recipe; 0 uses the target mix")
     ap.add_argument("--in", dest="infile", default="written.jsonl")
     ap.add_argument("--out", default="gate1.jsonl")
     ap.add_argument("--budget", type=float, required=True, help="stop when this run has spent this many dollars")
@@ -554,17 +560,17 @@ def main():
     saved = load_saved()
     only = set(a.only.split(",")) if a.only else None
     stopped = False
-    with ThreadPoolExecutor(16) as pool, ThreadPoolExecutor(ROWS_AT_ONCE) as rows_pool, open(WORK / "marked.jsonl", "a", encoding="utf-8") as out:
+    with ThreadPoolExecutor(32) as pool, ThreadPoolExecutor(ROWS_AT_ONCE) as rows_pool, open(WORK / "marked.jsonl", "a", encoding="utf-8") as out:
         for recipe in RECIPES:
-            todo, n = [r for r in rows if r["recipe"] == recipe.name], 0
+            todo, n, target = [r for r in rows if r["recipe"] == recipe.name], 0, a.keep or MIX[recipe.name]
             for row in [r for r in todo if r.get("query") in saved]:
                 s = saved[row["query"]]
                 log.append({"recipe": recipe.name, "outcome": s["why"], "question": row["query"]})
-                if s["built"] and n < a.keep:
+                if s["built"] and n < target:
                     n += 1
                     kept.append(s["built"])
             todo = [r for r in todo if r.get("query") not in saved and not r.get("failed")]
-            while todo and n < a.keep and (only is None or recipe.name in only):
+            while todo and n < target and (only is None or recipe.name in only):
                 if spent() >= a.budget:
                     stopped = True
                     break
@@ -581,7 +587,7 @@ def main():
                     if row.get("query") and not why.startswith("API error"):
                         out.write(json.dumps({"version": CHECKS_VERSION, "question": row["query"], "why": why, "built": built}, ensure_ascii=False) + "\n")
                         out.flush()
-                    if built and n < a.keep:
+                    if built and n < target:
                         n += 1
                         kept.append(built)
     if stopped:
