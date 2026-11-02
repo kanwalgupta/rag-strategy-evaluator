@@ -61,7 +61,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - The grader never reads or matches words. It only compares positions. This makes it simple, fast, and the same every time.
 
 **Checks on the test set when loading.** The test set is my own data, so if any of these fail the grader stops with an error, rather than guessing:
-- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags`, `note`, `kind`, `evidence` (verified passages behind a false premise or trap) and `question_as_typed` (the original wording before spelling fixes). Anything else is an error.
+- Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags`, `note`, `kind`, `evidence` (verified passages behind a false premise or trap), `persona` (who the question writer wrote as) and `question_as_typed` (the original wording before spelling fixes). Anything else is an error.
 - `split` is `dev` or `holdout` on every row.
 - Every row has a non-empty `expected_answer`.
 - `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written` or `llm-written`; every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`, `paraphrase`; a `kind` is one of `fact`, `exact term`, `how-to`, `why`, `yes/no`, `list`, `comparison`, `chained`.
