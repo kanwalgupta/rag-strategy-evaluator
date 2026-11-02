@@ -388,7 +388,11 @@ def cmd_write(args):
                          "contexts": [c.split("\n\n", 1)[1] if c.startswith("<") else c for c in e.reference_contexts]})
         print(recipe.name, Counter("failed" if r.get("failed") else "skip" if r.get("skip") else "written"
                                    for r in rows if r["recipe"] == recipe.name))
-    (WORK / "written.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    path = WORK / "written.jsonl"
+    if args.add and path.exists():
+        done = {r.name for r in recipes}
+        rows = [r for r in map(json.loads, open(path, encoding="utf-8")) if r["recipe"] not in done] + rows
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     print(json.dumps(usage))
 
 
@@ -401,6 +405,7 @@ def main():
     w = sub.add_parser("write")
     w.add_argument("--per-recipe", type=int, default=6)
     w.add_argument("--only", default="")
+    w.add_argument("--add", action="store_true", help="replace only the written recipes, keep the others")
     k = sub.add_parser("link")
     k.add_argument("--similar", type=float, default=0.6)
     a = ap.parse_args()
