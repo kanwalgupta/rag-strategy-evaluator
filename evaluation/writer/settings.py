@@ -3,7 +3,11 @@
 AUDIENCE = "a developer who reads code"               # the careful reader's background: for HR policies, an employee
 READER = "a developer"                                # the same person, in a short phrase
 
-MAINLY, ALSO, NOW_AND_THEN = 0.6, 0.3, 0.1            # how the three answers become a mix: a rough guide, not a measurement
+DRAFTS_PER_QUESTION, MIN_DRAFTS = 4, 10               # drafts written per finished question wanted: chosen, not measured yet
+LENGTHS = {"short": (0.4, 8), "medium": (0.4, 15), "long": (0.2, 30)}   # share of questions, most words: averages about 12, as Kanwal's do
+SEARCH_SHARE = 0.5                                    # of short how-to, fact and paraphrase questions, typed like a search
+MAX_PARAPHRASE = 0.6                                  # a paraphrase may share at most this share of its words with the marked text
+MAINLY, ALSO, NOW_AND_THEN = 0.6, 0.3, 0.1           # how the three answers become a mix: a rough guide, not a measurement
 PERSONAS = {
     MAINLY: {"New developer": "Understands programming and APIs in general, is new to this tool, and has practical questions while building.",
              "Experienced developer": "Understands programming and APIs well, is new to this tool, and has questions about edge cases and limits."},

@@ -57,7 +57,7 @@ def locate(quote, text, low=0, high=None):
 
 SILENT = re.compile(r"(?i)\b(does not|doesn't|do not|don't) (say|state|cover|mention|describe|explain|specify|address)\b"
                     r"|\bnot (mentioned|described|stated|covered|specified|given|explained)\b|\bnothing (more )?(is )?said\b")
-VOICE = re.compile(r"(?i)\bthe (text|passage|snippet|quote|excerpt|sequence given|section)\b|\baccording to\b|\bI can(no|')t\b")
+VOICE = re.compile(r"(?i)\bthe (text|passage|snippet|quote|excerpt|sequence given|section|facts)\b|\baccording to\b|\bI can(no|')t\b")
 
 
 def says_silent(answer):
@@ -68,6 +68,12 @@ def says_silent(answer):
 def writer_voice(answer):
     """True when an answer talks about the text it was shown instead of answering."""
     return bool(VOICE.search(answer))
+
+
+def shared_words(question, text):
+    """The share of a question's longer words that appear in the text. Plain Python: a paraphrase is measured, not judged."""
+    words = {w for w in re.findall(r"[a-z0-9_]+", question.lower()) if len(w) > 3}
+    return len(words & set(re.findall(r"[a-z0-9_]+", text.lower()))) / max(len(words), 1)
 
 
 def clean_span(text, start, end):

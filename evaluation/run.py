@@ -26,8 +26,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SQUAD = ROOT / "evaluation" / "squad"
 FASTAPI = ROOT / "evaluation" / "fastapi"
 QUESTION_FILES = ["questions.jsonl", "questions_handwritten.jsonl", "questions_edgecases.jsonl"]
-CORPORA = {"squad": (SQUAD, QUESTION_FILES), "fastapi": (FASTAPI, ["questions.jsonl"])}
-GROUPS = {"sq": "SQuAD", "hw": "hand-written", "ec": "edge-case", "fa": "FastAPI"}   # edge cases are kept apart
+CORPORA = {"squad": (SQUAD, QUESTION_FILES), "fastapi": (FASTAPI, ["questions.jsonl"]),
+           "fastapi-written": (FASTAPI, ["generated/questions_full.jsonl"])}   # the question writer's set, same documents
+GROUPS = {"sq": "SQuAD", "hw": "hand-written", "ec": "edge-case", "fa": "FastAPI", "qw": "tool-written"}   # edge cases are kept apart
 SPLIT_BY_SOURCE = {"fa"}                              # one file, two writers: Kanwal's and LLM-written questions compared
 CHUNKINGS = {"size-500": ("size", 500), "size-200": ("size", 200), "structure": ("structure", 500)}
 METHODS = ["random", "BM25", "bge-small", "hybrid"]

@@ -64,3 +64,11 @@ def test_persona_shares_add_up_and_split_evenly():
     from evaluation.writer.settings import persona_weights
     w = persona_weights()
     assert abs(sum(w.values()) - 1) < 1e-9 and w["New developer"] == 0.3 and w["Tech lead"] == 0.3 and w["Manager"] == 0.05
+
+
+def test_length_shares_add_up_and_a_paraphrase_is_measured():
+    from evaluation.writer.settings import LENGTHS
+    from evaluation.writer.spans import shared_words, writer_voice
+    assert abs(sum(share for share, _ in LENGTHS.values()) - 1) < 1e-9
+    assert shared_words("uses async await here", "If your code uses async") == 0.5
+    assert writer_voice("The facts describe it.")

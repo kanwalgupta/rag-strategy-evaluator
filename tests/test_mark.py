@@ -29,7 +29,7 @@ def row(recipe, **over):
 @pytest.fixture
 def judge(monkeypatch):
     """Every judgment says yes, with the given reply; a test changes what it needs."""
-    replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True}
+    replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True, "real": True, "feeds": True}
 
     def ask(system, user, schema, model=None):
         if schema is mark.Solved:
@@ -46,6 +46,10 @@ def judge(monkeypatch):
             return mark.Verdict(yes=replies["alone"], quote="")
         if "Can a reader answer it from passage B" in user:
             return mark.Verdict(yes=False, quote="")
+        if "really ask this" in user:
+            return mark.Verdict(yes=replies["real"], quote="")
+        if "specific result of the earlier step" in user:
+            return mark.Verdict(yes=replies["feeds"], quote="")
         if "who read only this answer lack" in user:
             return mark.Verdict(yes=False, quote="")
         if "Quote the exact words if yes" in user:
@@ -118,3 +122,39 @@ def test_a_copy_holding_half_the_answer_is_dropped(judge, monkeypatch):
     half = {"doc": "b.md", "start": 0, "end": 20, "text": DOC_B[:20]}
     monkeypatch.setattr(mark, "reader_check", lambda q, a, spans: ("NOT GIVEN", "") if spans == [half] else ("TRUE", ""))
     assert mark.whole_copies({"query": "q"}, "a", [half], Pool) == []
+
+
+def test_a_question_over_its_length_is_rejected_for_free(judge):
+    assert build(row("how-to", length="short"))[1] == "longer than its length allows"
+    assert build(row("how-to", length="long"))[1] == "kept"
+
+
+def test_a_question_nobody_would_ask_is_rejected(judge):
+    judge["real"] = False
+    assert build(row("how-to"))[1] == "not a question a person would ask"
+
+
+def test_a_chain_needs_one_steps_result_in_the_next(judge):
+    judge["feeds"] = False
+    assert mark.real_chain({"query": "q"}, SECS) is False
+    judge["feeds"] = True
+    assert mark.real_chain({"query": "q"}, SECS) is True
+
+
+def test_a_list_keeps_its_kind_and_keywords_skip_the_kind_check(judge, monkeypatch):
+    monkeypatch.setattr(mark, "kind_of", lambda q: "fact")
+    assert build(row("list"))[0]["kind"] == "list"
+    assert build(row("how-to"))[1].startswith("kind check")
+    built, why = build(row("how-to", query="set status code decorator", style="Web search like queries"))
+    assert why == "kept" and built["kind"] == "how-to"
+
+
+def test_a_paraphrase_that_repeats_the_marked_text_is_rejected(judge, monkeypatch):
+    monkeypatch.setattr(mark, "shared_words", lambda q, t: 0.9)
+    assert build(row("paraphrase"))[1] == "paraphrase repeats the text"
+
+
+def test_a_copy_of_a_part_must_state_the_same_fact(judge):
+    piece = {"text": "the part"}
+    judge["verdict"] = mark.Verdict(yes=False, quote="")
+    assert mark.piece_copies({"query": "q"}, piece, [{"text": "the part"}, {"text": "other"}], Pool) == [{"text": "the part"}]

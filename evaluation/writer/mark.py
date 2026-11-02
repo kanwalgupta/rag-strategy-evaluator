@@ -20,8 +20,8 @@ from evaluation import check_questions
 from evaluation.parse import parse
 from evaluation.splits import assign_splits
 from evaluation.writer.recipes import MIX, RECIPES
-from evaluation.writer.settings import AUDIENCE, READER
-from evaluation.writer.spans import clean_span, exact_copies, key_terms, locate, says_silent, sections, writer_voice
+from evaluation.writer.settings import AUDIENCE, LENGTHS, MAX_PARAPHRASE, READER
+from evaluation.writer.spans import clean_span, exact_copies, key_terms, locate, says_silent, sections, shared_words, writer_voice
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
@@ -36,7 +36,7 @@ MAX_PAGES = 40                                        # at most this many sectio
 JEV_AT_ONCE = 32                                      # JEV calls in flight per question
 ROWS_AT_ONCE = 8                                      # questions marked at the same time
 MAX_COPIES = 15                                        # places kept per piece; repeated code otherwise marks dozens
-CHECKS_VERSION = "9"                                  # raise when the marking logic changes; saved results of older versions are ignored
+CHECKS_VERSION = "11"                                  # raise when the marking logic changes; saved results of older versions are ignored
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
 WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact", "list"}   # kinds JEV can read from the wording (65 of 75 on dev)
 READER_STANDARD = f"""You judge as a smart, careful reader with the general background the documents expect of their audience (here, {AUDIENCE}). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
@@ -219,7 +219,8 @@ def find_copies(row, spans, used, secs, corpus, pool):
         sec, model = item
         r = ask(READER_STANDARD, f"Question: {row['query']}\n\nNeeded parts:\n{numbered}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
                 "Which numbered parts does this passage give, in any wording? Different wording counts, and code counts. For each, give its "
-                "number and the shortest exact quote, understandable alone. A related topic is not enough. If none, return an empty list.",
+                "number and the shortest exact quote, understandable alone: it must say what it is about. It must concern the same feature as the "
+                "question. A related topic, a shared name or a similar line of code is not enough. If none, return an empty list.",
                 Copies, model=model)
         return sec, r.stated if r else []
     todo = [(s, SMALL) for s in high] + [(s, JUDGE) for s in middle]
@@ -355,7 +356,12 @@ def real_chain(row, used):
     """A chain: the first step's answer is needed for the second, so the second can't be answered from its passage alone."""
     r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage B:\n{used[-1]['text']}\n\nTake the last step of this question on its own. Can a "
             "reader answer it from passage B without first knowing the answer to the earlier step? If yes, quote it.", Verdict)
-    return not (r and r.yes)
+    if r and r.yes:
+        return False
+    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[-1]['text']}\n\nDoes the later step take a "
+            "specific result of the earlier step as its input? Answer no if these are two separate facts joined together. If yes, quote the "
+            "result from A and where B uses it.", Verdict)
+    return bool(r and r.yes)
 
 
 def real_order(row, used):
@@ -385,17 +391,35 @@ def whole_copies(row, answer, copies, pool):
     return [c for c, ok in zip(copies, pool.map(holds, copies)) if ok]
 
 
+def piece_copies(row, piece, copies, pool):
+    """A copy of one needed part must state the same fact about the same feature, alone: a shared line of code earns no credit."""
+    def same(c):
+        if c["text"] == piece["text"]:
+            return True
+        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nNeeded part: {piece['text']}\n\nPossible copy: {c['text']}\n\nDoes the copy, read alone, "
+                "state the same fact as the needed part, about the same feature? Answer no if it only shares a name or a line of code, or doesn't "
+                "say what it is about. Quote the words if yes.", Verdict)
+        return bool(r and r.yes)
+    return [c for c, ok in zip(copies, pool.map(same, copies)) if ok]
+
+
 def real_exclusion(row, recipe, spans):
     """Ruling something out must change the answer: with the exclusion taken away, the excluded passage would also be right."""
-    if recipe.tags != ("exclusion",) or recipe.name == "exclusion-claim":
+    if recipe.tags != ("exclusion",):
         return True
+    if recipe.name == "exclusion-claim":
+        r = ask(READER_STANDARD, f"Question: {row['query']}\nRuled out: {row['excluded']}\n\nIs the ruled-out thing a specific feature, option or behaviour "
+                "that the question really sets apart, the way 'does X do A but not B' does, so a reader who missed it would answer wrongly? "
+                "Quote the words that set it apart.", Verdict)
+        return bool(r and r.yes)
     trap = row["trap_quote"].strip()
     if len(trap) < 30 or any(trap in s["text"] or s["text"] in trap for s in spans):
         return False
     r = ask(READER_STANDARD, f"Question: {row['query']}\nRuled out: {row['excluded']}\nPassage about it: {trap}\nAnswer given: "
             + " | ".join(s["text"] for s in spans) + "\n\nIf the words ruling it out were removed from the question, would this passage "
             "be a correct answer too, so that the exclusion really changes what counts? Answer no if the question is about example data rather "
-            "than how something works. Quote the words that make it so.", Verdict)
+            "than how something works, or if the ruled-out thing has so little to do with what is asked that nobody would need to rule it out. "
+            "Quote the words that make it so.", Verdict)
     return bool(r and r.yes)
 
 
@@ -405,12 +429,29 @@ def real_link(row, used):
     return len(quotes) >= 2 and all(any(q.strip() and q.strip() in s["text"] for q in quotes) for s in used)
 
 
+def too_long(row):
+    limit = LENGTHS.get(row.get("length"), (0, 0))[1]
+    return bool(limit) and len(row["query"].split()) > limit
+
+
+def real_question(row):
+    """Would a person really ask this? The writer sees one passage, so some questions are that passage turned around."""
+    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nCould {READER} who has not read these documents really ask this? A short or keyword question is "
+            "fine, a question on a narrow detail is fine, and a wrong assumption inside it is fine. Answer no only if one of these clearly applies: "
+            "anyone in the field already knows the answer without any documents; it hangs on sample data or example names that only make sense "
+            "after reading the documents; or it joins unrelated things nobody would ask together. Otherwise answer yes. "
+            "If no, quote the words that show which one applies.", Verdict)
+    return not r or r.yes
+
+
 def build_row(row, recipe, secs, corpus, pool):
     """One written row to one checked row, or (None, reason). Free checks first, then the paid ones."""
     if row.get("failed"):
         return None, "writer failed"
     if row.get("skip") or not row.get("query"):
         return None, "writer skipped"
+    if too_long(row):
+        return None, "longer than its length allows"
     by_text = {s["text"]: s for s in secs}
     used = [by_text.get(c) for c in row["contexts"]]
     if not all(used):
@@ -420,9 +461,9 @@ def build_row(row, recipe, secs, corpus, pool):
         term = row.get("term", "").lower()
         if not term or term in row["query"].lower() or term not in row["answer"].lower():
             return None, "exact term: the name must be the answer, not in the question"
-    elif recipe.kind in WORDING_KINDS:
+    elif recipe.kind in WORDING_KINDS and recipe.kind != "list" and "Web search" not in row.get("style", ""):   # keywords show no kind
         said = kind_of(row["query"])
-        if recipe.tags or recipe.outcome != "answer" or recipe.kind == "list":
+        if recipe.tags or recipe.outcome != "answer":
             kind = said if said in WORDING_KINDS else kind      # a trap sits on whatever kind the question really is
         elif said != recipe.kind:
             return None, f"kind check: asked for {recipe.kind}, JEV read {said}"
@@ -431,6 +472,8 @@ def build_row(row, recipe, secs, corpus, pool):
     proved, trap_note = trap_proof(row, recipe, used, corpus)
     if not proved:
         return None, "trap not shown"
+    if not real_question(row):
+        return None, "not a question a person would ask"
     if recipe.outcome in ("unanswerable", "false-premise"):
         if writer_voice(row["answer"]):
             return None, "writer voice in the answer"
@@ -462,6 +505,8 @@ def build_row(row, recipe, secs, corpus, pool):
             seen.add(hit["text"])
             spans.append(hit)
     spans = drop_unneeded(row, spans)
+    if "paraphrase" in recipe.tags and shared_words(row["query"], " ".join(s["text"] for s in spans)) > MAX_PARAPHRASE:
+        return None, "paraphrase repeats the text"
     if two and len({s["doc"] for s in spans}) < 2:
         return None, "not really two pieces: quotes from one place"
     if not real_exclusion(row, recipe, spans):
@@ -488,8 +533,7 @@ def build_row(row, recipe, secs, corpus, pool):
     copies, note = find_copies(row, spans, home, secs, corpus, pool)
     notes.append(note)
     many = len(spans) > 1
-    if not many:
-        copies = [whole_copies(row, answer, copies[0], pool)]
+    copies = [piece_copies(row, s, c, pool) for s, c in zip(spans, copies)] if many else [whole_copies(row, answer, copies[0], pool)]
     gold = [{**g, "piece": i} if many else g for i, (s, extra) in enumerate(zip(spans, copies), 1)
             for g in [s] + extra]
     gold = dedupe(gold)
