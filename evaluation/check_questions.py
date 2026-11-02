@@ -12,7 +12,7 @@ FILES = {"evaluation/squad/questions.jsonl": ("sq-", "squad"),
          "evaluation/squad/questions_edgecases.jsonl": ("ec-", "squad"),
          "evaluation/fastapi/questions.jsonl": ("fa-", "fastapi")}          # checked once it exists
 FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "reference_answer", "expected_answer", "tags",
-          "note", "kind", "evidence", "question_as_typed"}
+          "note", "kind", "evidence", "question_as_typed", "persona"}
 KINDS = {"fact", "exact term", "how-to", "why", "yes/no", "list", "comparison", "chained"}   # DECISIONS 2026-10-21
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written", "ragas-written"}

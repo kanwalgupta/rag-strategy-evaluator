@@ -58,3 +58,9 @@ def test_every_kind_and_trap_has_a_recipe():
     assert {r.kind for r in RECIPES} == KINDS
     assert {t for r in RECIPES for t in r.tags} == TAGS
     assert {r.outcome for r in RECIPES} == {"answer", "partly", "unanswerable", "false-premise"}
+
+
+def test_persona_shares_add_up_and_split_evenly():
+    from evaluation.writer.settings import persona_weights
+    w = persona_weights()
+    assert abs(sum(w.values()) - 1) < 1e-9 and w["New developer"] == 0.3 and w["Tech lead"] == 0.3 and w["Manager"] == 0.05

@@ -37,6 +37,7 @@ from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesEx
 
 from evaluation.parse import parse
 from evaluation.writer.recipes import MIX, RECIPES
+from evaluation.writer.settings import PERSONAS, persona_weights
 from evaluation.writer.spans import sections
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -49,7 +50,13 @@ HUB_SHARE = 0.03                                      # a name in more than 3% o
 MAX_STYLE = 6
 CHANGE = re.compile(r"(?i)\b(deprecated|replaced|no longer|previously|used to|was changed|older versions?)\b")
 RARE_SECTIONS = 5                                     # an exact-term name appears in at most this many sections
-PERSONA = Persona(name="Developer", role_description="Builds APIs with FastAPI and has practical questions.")
+ALL_PERSONAS = {name: Persona(name=name, role_description=role) for group in PERSONAS.values() for name, role in group.items()}
+
+
+def pick_persona(rng):
+    """A persona shapes how a question is asked, by the mix in settings.py."""
+    weights = persona_weights()
+    return ALL_PERSONAS[rng.choices(list(weights), list(weights.values()))[0]]
 
 
 def load_env():
@@ -199,7 +206,8 @@ class Written(BaseModel):
 
 
 COMMON = """Write one test question and its answer from the passage or passages.
-- A real person who has not read the passage is asking. They know the subject's everyday vocabulary, not this passage's wording.
+- You are the persona given. You know what that person knows about their field, and you do not know what these documents say.
+- Your background shapes how you ask, never what the answer is. The answer comes only from the text.
 - {rule}
 - Use only what the text states. Add nothing from your own knowledge.
 - Ask about how things work, not about example values or sample data in the text.
@@ -292,7 +300,7 @@ class SingleCopy(SingleHopSpecificQuerySynthesizer):
                          and sum(x.lower() in s.lower() for s in texts) <= RARE_SECTIONS]
             if not terms:
                 continue
-            out.append(SingleHopScenario(term=rng.choice(terms), nodes=[node], persona=PERSONA, style=QueryStyle.PERFECT_GRAMMAR,
+            out.append(SingleHopScenario(term=rng.choice(terms), nodes=[node], persona=pick_persona(rng), style=QueryStyle.PERFECT_GRAMMAR,
                                          length=rng.choice([QueryLength.LONG, QueryLength.MEDIUM, QueryLength.SHORT])))
             if len(out) >= n:
                 break
@@ -305,7 +313,7 @@ class SingleCopy(SingleHopSpecificQuerySynthesizer):
             data=QueryCondition(persona=scenario.persona, term=scenario.term, context=ctx, query_length=scenario.length.value,
                                 query_style=scenario.style.value), llm=self.llm, callbacks=callbacks)
         return SingleTurnSample(user_input=r.query or "SKIP", reference=r.answer, reference_contexts=[ctx], rubrics={
-            "written": r.model_dump_json(), "term": scenario.term})
+            "written": r.model_dump_json(), "term": scenario.term, "persona": scenario.persona.name})
 
 
 @dataclass
@@ -323,7 +331,7 @@ class PairCopy(MultiHopSpecificQuerySynthesizer):
         out = []
         rng = random.Random(f"{self.seed}{self.recipe.name}terms")
         for a, rel, b in self.get_node_clusters(knowledge_graph):
-            out.append(MultiHopScenario(combinations=[rng.choice(rel.properties["overlapped_items"])], nodes=[a, b], persona=PERSONA,
+            out.append(MultiHopScenario(combinations=[rng.choice(rel.properties["overlapped_items"])], nodes=[a, b], persona=pick_persona(rng),
                                         style=QueryStyle.PERFECT_GRAMMAR, length=QueryLength.MEDIUM))
             if len(out) >= n:
                 break
@@ -337,7 +345,7 @@ class PairCopy(MultiHopSpecificQuerySynthesizer):
                                  query_length=scenario.length.value, query_style=scenario.style.value),
             llm=self.llm, callbacks=callbacks)
         return SingleTurnSample(user_input=r.query or "SKIP", reference=r.answer, reference_contexts=ctx, rubrics={
-            "written": r.model_dump_json()})
+            "written": r.model_dump_json(), "persona": scenario.persona.name})
 
 
 class WriterLLM(InstructorBaseRagasLLM):
@@ -377,7 +385,7 @@ def cmd_write(args):
     recipes = [r for r in RECIPES if not args.only or r.name in args.only.split(",")]
     rows = []
     for recipe in recipes:                                # one run per recipe: RAGAS rounds shares, we want exact counts
-        gen = TestsetGenerator(llm=llm, embedding_model=object(), knowledge_graph=kg, persona_list=[PERSONA])
+        gen = TestsetGenerator(llm=llm, embedding_model=object(), knowledge_graph=kg, persona_list=list(ALL_PERSONAS.values()))
         ts = gen.generate(testset_size=args.per_recipe or max(10, 4 * MIX[recipe.name]), query_distribution=[(copy_for(recipe, llm), 1.0)],
                           run_config=RunConfig(max_workers=24, timeout=180, max_retries=3), raise_exceptions=False)
         for s in ts.samples:
@@ -385,7 +393,7 @@ def cmd_write(args):
             if "written" not in (e.rubrics or {}):
                 rows.append({"recipe": recipe.name, "failed": True, "why": (e.rubrics or {}).get("failed", "")})
                 continue
-            rows.append({"recipe": recipe.name, "term": e.rubrics.get("term", ""), **json.loads(e.rubrics["written"]),
+            rows.append({"recipe": recipe.name, "term": e.rubrics.get("term", ""), "persona": e.rubrics.get("persona", ""), **json.loads(e.rubrics["written"]),
                          "contexts": [c.split("\n\n", 1)[1] if c.startswith("<") else c for c in e.reference_contexts]})
         print(recipe.name, Counter("failed" if r.get("failed") else "skip" if r.get("skip") else "written"
                                    for r in rows if r["recipe"] == recipe.name))

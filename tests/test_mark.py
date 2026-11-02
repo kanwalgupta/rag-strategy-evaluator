@@ -46,7 +46,7 @@ def judge(monkeypatch):
             return mark.Verdict(yes=replies["alone"], quote="")
         if "Can a reader answer it from passage B" in user:
             return mark.Verdict(yes=False, quote="")
-        if "Would a developer who read only this answer lack" in user:
+        if "who read only this answer lack" in user:
             return mark.Verdict(yes=False, quote="")
         if "Quote the exact words if yes" in user:
             return mark.Verdict(yes=not replies["absent_ok"], quote="status_code=201")

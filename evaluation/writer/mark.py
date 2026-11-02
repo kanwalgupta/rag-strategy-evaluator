@@ -20,6 +20,7 @@ from evaluation import check_questions
 from evaluation.parse import parse
 from evaluation.splits import assign_splits
 from evaluation.writer.recipes import MIX, RECIPES
+from evaluation.writer.settings import AUDIENCE, READER
 from evaluation.writer.spans import clean_span, exact_copies, key_terms, locate, says_silent, sections, writer_voice
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -35,10 +36,10 @@ MAX_PAGES = 40                                        # at most this many sectio
 JEV_AT_ONCE = 32                                      # JEV calls in flight per question
 ROWS_AT_ONCE = 8                                      # questions marked at the same time
 MAX_COPIES = 15                                        # places kept per piece; repeated code otherwise marks dozens
-CHECKS_VERSION = "8"                                  # raise when the marking logic changes; saved results of older versions are ignored
+CHECKS_VERSION = "9"                                  # raise when the marking logic changes; saved results of older versions are ignored
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
 WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact", "list"}   # kinds JEV can read from the wording (65 of 75 on dev)
-READER_STANDARD = """You judge as a smart, careful reader with the general background the documents expect of their audience (here, a developer who reads code). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
+READER_STANDARD = f"""You judge as a smart, careful reader with the general background the documents expect of their audience (here, {AUDIENCE}). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
 ASK = ("Does the passage answer the question, fully or in part? Yes only if a careful reader could take at least part of "
        "the answer from this passage alone.")
 KIND = Choice(instructions="What kind of question is this? Judge how it asks, not the topic.", criteria={
@@ -174,7 +175,7 @@ def solve(row, used):
     return ask(READER_STANDARD + "\nWrite plainly and directly. Never say 'the text', 'the passage' or 'according to'.",
                f"Question: {row['query']}\n\nPassages:\n{text}\n\nanswer: the ideal short answer, from these passages only. "
                "parts: for each separate fact the answer needs, the shortest exact text copied character for character. "
-               "Every part of the question needs its own text. Give what a developer needs to actually do what is asked: if the next lines hold the "
+               f"Every part of the question needs its own text. Give what {READER} needs to actually do what is asked: if the next lines hold the "
                "option, command or remaining items, include them. Leave out anything the answer doesn't need, such as status messages. A log line, import line or data value is a part only if the question is about that line. "
                "Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to. A list's lead-in "
                "joins the first item. missing: any part of the question these passages do not answer; empty if none.", Solved)
@@ -344,7 +345,7 @@ def drop_unneeded(row, spans):
 
 def natural_pair(row, used):
     """Two sections joined by 'and' are not a two-part question."""
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[1]['text']}\n\nWould a real developer "
+    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[1]['text']}\n\nWould {READER} "
             "doing one real task ask this as one question? A shared name alone doesn't count: answer no if two separate topics that merely "
             "mention the same tool are joined together. If yes, quote the shared task from each passage.", Verdict)
     return bool(r and r.yes)
@@ -368,7 +369,7 @@ def real_order(row, used):
 def complete(row, answer, spans, used, corpus):
     """Is anything left out? The answer is compared with the whole sections, and what's missing joins the key."""
     text = "\n\n---\n\n".join(s["text"] for s in used)
-    r = ask(READER_STANDARD, f"Question: {row['query']}\nAnswer: {answer}\n\nPassages:\n{text}\n\nWould a developer who read only this answer lack "
+    r = ask(READER_STANDARD, f"Question: {row['query']}\nAnswer: {answer}\n\nPassages:\n{text}\n\nWould {READER} who read only this answer lack "
             "something the passages state and the question asks for, such as the name of the thing, the option to set, or remaining items? "
             "If yes, set yes and quote exactly the missing words. If it's complete, answer no.", Verdict)
     if not (r and r.yes):
@@ -425,7 +426,8 @@ def build_row(row, recipe, secs, corpus, pool):
             kind = said if said in WORDING_KINDS else kind      # a trap sits on whatever kind the question really is
         elif said != recipe.kind:
             return None, f"kind check: asked for {recipe.kind}, JEV read {said}"
-    base = {"question": row["query"], "source": "ragas-written", "kind": kind, "tags": list(recipe.tags), "evidence": []}
+    base = {"question": row["query"], "source": "ragas-written", "kind": kind, "tags": list(recipe.tags), "evidence": [],
+            "persona": row.get("persona", "")}
     proved, trap_note = trap_proof(row, recipe, used, corpus)
     if not proved:
         return None, "trap not shown"
