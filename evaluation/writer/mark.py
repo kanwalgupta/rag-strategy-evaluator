@@ -32,9 +32,9 @@ MAX_PAGES = 40                                        # at most this many sectio
 JEV_AT_ONCE = 16                                      # JEV calls in flight per question
 ROWS_AT_ONCE = 4                                      # questions marked at the same time
 MAX_COPIES = 8                                        # places kept per piece; repeated code otherwise marks dozens
-CHECKS_VERSION = "5"                                  # raise when the marking logic changes; saved results of older versions are ignored
+CHECKS_VERSION = "6"                                  # raise when the marking logic changes; saved results of older versions are ignored
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
-WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact"}   # kinds JEV can read from the wording (65 of 75 on dev)
+WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact", "list"}   # kinds JEV can read from the wording (65 of 75 on dev)
 READER_STANDARD = """You judge as a smart, careful reader with the general background the documents expect of their audience (here, a developer who reads code). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
 ASK = ("Does the passage answer the question, fully or in part? Yes only if a careful reader could take at least part of "
        "the answer from this passage alone.")
@@ -161,7 +161,7 @@ def solve(row, used):
                f"Question: {row['query']}\n\nPassages:\n{text}\n\nanswer: the ideal short answer, from these passages only. "
                "parts: for each separate fact the answer needs, the shortest exact text copied character for character. "
                "Every part of the question needs its own text. Give what a developer needs to actually do what is asked: if the next lines hold the "
-               "option, command or remaining items, include them. Leave out anything the answer doesn't need, such as status messages. "
+               "option, command or remaining items, include them. Leave out anything the answer doesn't need, such as status messages. A log line, import line or data value is a part only if the question is about that line. "
                "Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to. A list's lead-in "
                "joins the first item. missing: any part of the question these passages do not answer; empty if none.", Solved)
 
@@ -303,9 +303,43 @@ def drop_unneeded(row, spans):
 def natural_pair(row, used):
     """Two sections joined by 'and' are not a two-part question."""
     r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[1]['text']}\n\nWould a real developer "
-            "naturally ask this as one question, because the two passages are about one subject? Answer no if two unrelated facts are "
-            "joined together. Quote the shared subject from each if yes.", Verdict)
+            "doing one real task ask this as one question? A shared name alone doesn't count: answer no if two separate topics that merely "
+            "mention the same tool are joined together. If yes, quote the shared task from each passage.", Verdict)
     return bool(r and r.yes)
+
+
+def real_chain(row, used):
+    """A chain: the first step's answer is needed for the second, so the second can't be answered from its passage alone."""
+    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage B:\n{used[-1]['text']}\n\nTake the last step of this question on its own. Can a "
+            "reader answer it from passage B without first knowing the answer to the earlier step? If yes, quote it.", Verdict)
+    return not (r and r.yes)
+
+
+def real_order(row, used):
+    """Chronology across passages: the conclusion must rest on an order or a time stated in both, not on any two facts."""
+    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[1]['text']}\n\nDoes the answer depend on when "
+            "things happen: an order of events, dates or versions stated in both passages, so that no single passage gives the conclusion? "
+            "If yes, quote the order or time from each.", Verdict)
+    return bool(r and r.yes)
+
+
+def complete(row, answer, spans, used, corpus):
+    """Is anything left out? The answer is compared with the whole sections, and what's missing joins the key."""
+    text = "\n\n---\n\n".join(s["text"] for s in used)
+    r = ask(READER_STANDARD, f"Question: {row['query']}\nAnswer: {answer}\n\nPassages:\n{text}\n\nWould a developer who read only this answer lack "
+            "something the passages state and the question asks for, such as the name of the thing, the option to set, or remaining items? "
+            "If yes, set yes and quote exactly the missing words. If it's complete, answer no.", Verdict)
+    if not (r and r.yes):
+        return spans, False
+    extra = next((s for s in (span_at(sec, r.quote, corpus) for sec in used) if s), None)
+    return (spans + [extra], True) if extra and extra["text"] not in {s["text"] for s in spans} else (spans, False)
+
+
+def whole_copies(row, answer, copies, pool):
+    """A copy of a one-piece answer must carry all of it. A copy holding half is not a copy: 'any one place' would be false."""
+    def holds(c):
+        return reader_check(row["query"], answer, [c])[0] == "TRUE"
+    return [c for c, ok in zip(copies, pool.map(holds, copies)) if ok]
 
 
 def real_exclusion(row, recipe, spans):
@@ -313,11 +347,12 @@ def real_exclusion(row, recipe, spans):
     if recipe.tags != ("exclusion",) or recipe.name == "exclusion-claim":
         return True
     trap = row["trap_quote"].strip()
-    if any(trap in s["text"] or s["text"] in trap for s in spans):
+    if len(trap) < 30 or any(trap in s["text"] or s["text"] in trap for s in spans):
         return False
     r = ask(READER_STANDARD, f"Question: {row['query']}\nRuled out: {row['excluded']}\nPassage about it: {trap}\nAnswer given: "
             + " | ".join(s["text"] for s in spans) + "\n\nIf the words ruling it out were removed from the question, would this passage "
-            "be a correct answer too, so that the exclusion really changes what counts? Quote the words that make it so.", Verdict)
+            "be a correct answer too, so that the exclusion really changes what counts? Answer no if the question is about example data rather "
+            "than how something works. Quote the words that make it so.", Verdict)
     return bool(r and r.yes)
 
 
@@ -344,7 +379,7 @@ def build_row(row, recipe, secs, corpus, pool):
             return None, "exact term: the name must be the answer, not in the question"
     elif recipe.kind in WORDING_KINDS:
         said = kind_of(row["query"])
-        if recipe.tags or recipe.outcome != "answer":
+        if recipe.tags or recipe.outcome != "answer" or recipe.kind == "list":
             kind = said if said in WORDING_KINDS else kind      # a trap sits on whatever kind the question really is
         elif said != recipe.kind:
             return None, f"kind check: asked for {recipe.kind}, JEV read {said}"
@@ -364,6 +399,10 @@ def build_row(row, recipe, secs, corpus, pool):
             return None, "not really two pieces: one section answers it"
         if not natural_pair(row, used):
             return None, "not really two pieces: stitched together"
+        if recipe.name == "chained" and not real_chain(row, used):
+            return None, "not a chain: the last step stands alone"
+        if recipe.name == "chronology-across" and not real_order(row, used):
+            return None, "not chronology: no order or time in both"
     home = used[-1:] if recipe.name == "exclusion-elsewhere" else used
     solved = solve(row, home)
     if not solved or not solved.parts:
@@ -392,6 +431,9 @@ def build_row(row, recipe, secs, corpus, pool):
         answer = row["answer"]
     else:
         answer = expected(row, spans)                   # from the final parts, so the answer can't claim more than the key
+        spans, grew = complete(row, answer, spans, home, corpus)
+        if grew:
+            answer = expected(row, spans)
         if says_silent(answer):
             return None, "says the documents are silent, without proof"
     if writer_voice(answer):
@@ -402,6 +444,8 @@ def build_row(row, recipe, secs, corpus, pool):
     copies, note = find_copies(row, spans, home, secs, corpus, pool)
     notes.append(note)
     many = len(spans) > 1
+    if not many:
+        copies = [whole_copies(row, answer, copies[0], pool)]
     gold = [{**g, "piece": i} if many else g for i, (s, extra) in enumerate(zip(spans, copies), 1)
             for g in [s] + extra]
     gold = dedupe(gold)

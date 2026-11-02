@@ -202,6 +202,7 @@ COMMON = """Write one test question and its answer from the passage or passages.
 - A real person who has not read the passage is asking. They know the subject's everyday vocabulary, not this passage's wording.
 - {rule}
 - Use only what the text states. Add nothing from your own knowledge.
+- Ask about how things work, not about example values or sample data in the text.
 - The question must make sense alone: never say "this passage", "the docs" or "the above".
 - If the text cannot support a good question of this kind, set skip to true and leave the rest empty.
 - query is the question. answer is its answer. quote is exact words copied from the text, character for character.
