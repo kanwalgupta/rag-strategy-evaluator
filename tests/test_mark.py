@@ -29,9 +29,9 @@ def row(recipe, **over):
 @pytest.fixture
 def judge(monkeypatch):
     """Every judgment says yes, with the given reply; a test changes what it needs."""
-    replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True, "real": True, "feeds": True, "compares": True, "items": True, "alone_ok": True}
+    replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True, "real": True, "feeds": True, "compares": True, "items": True, "alone_ok": True, "outdated": False}
 
-    def ask(system, user, schema, model=None):
+    def ask(system, user, schema, model=None, effort=None):
         if schema is mark.Solved:
             return mark.Solved(answer="Use it.", parts=["`status_code=201`"], missing="")
         if schema is mark.Answer:
@@ -39,7 +39,7 @@ def judge(monkeypatch):
         if schema is mark.Reader:
             return mark.Reader(verdict="TRUE", reason="quote")
         if schema is mark.Copies:
-            return mark.Copies(stated=[])
+            return mark.Copies(stated=[], other_answer=replies.get("other", ""))
         if schema is mark.Dropped:
             return mark.Dropped(numbers=[])
         if "alone answer the whole" in user:
@@ -52,6 +52,10 @@ def judge(monkeypatch):
             return mark.Verdict(yes=replies["compares"], quote="")
         if "ask for several items" in user:
             return mark.Verdict(yes=replies["items"], quote="")
+        if "describe the way in the marked part as deprecated" in user:
+            return mark.Verdict(yes=replies["outdated"], quote="")
+        if "complete and correct answer to the question" in user:
+            return mark.Verdict(yes=True, quote="x")
         if "with nothing before it" in user:
             return mark.Verdict(yes=replies["alone_ok"], quote="")
         if "further item the question asks for" in user:
@@ -167,12 +171,13 @@ def test_a_paraphrase_that_repeats_the_marked_text_is_rejected(judge, monkeypatc
     assert build(row("paraphrase"))[1] == "paraphrase repeats the text"
 
 
-def test_a_copy_must_give_the_same_fact_and_the_same_words_count(judge):
+def test_a_copy_must_give_the_same_fact_even_in_the_same_words(judge):
     piece = {"doc": "a.md", "start": 0, "text": "# Title"}
     elsewhere = {"doc": "b.md", "start": 0, "text": "# Title"}
-    judge["verdict"] = mark.Verdict(yes=False, quote="")
     other = {"doc": "b.md", "start": 9, "text": "The response code"}
-    assert mark.piece_copies({"query": "q"}, piece, [piece, elsewhere, other], Pool, SECS, "a") == [piece, elsewhere]
+    assert mark.piece_copies({"query": "q"}, piece, [piece, elsewhere, other], Pool, SECS, "a") == [piece, elsewhere, other]
+    judge["verdict"] = mark.Verdict(yes=False, quote="")
+    assert mark.piece_copies({"query": "q"}, piece, [piece, elsewhere, other], Pool, SECS, "a") == [piece]
 
 
 def test_a_comparison_must_compare(judge, monkeypatch):
@@ -215,7 +220,60 @@ def test_scattered_is_rejected_when_one_file_holds_every_piece_through_copies(ju
     secs = SECS + [{"doc": "c.md", "start": 0, "end": len(doc_c), "text": doc_c}]
     monkeypatch.setattr(mark, "jev_bands", lambda q, s: (list(s), []))
     judge["further"] = "The response code can also change later"
-    monkeypatch.setattr(mark, "find_copies", lambda row, spans, used, s, c, pool: (
+    monkeypatch.setattr(mark, "find_copies", lambda row, spans, used, s, c, pool, others=False: (
         [[{"doc": "c.md", "start": 0, "end": 17, "text": doc_c[:17]}], [{"doc": "c.md", "start": 22, "end": 61, "text": doc_c[22:61]}]], ""))
     r = row("scattered", query="What are all the ways to set the code?")
     assert mark.build_row(r, BY_NAME["scattered"], secs, corpus, Pool)[1] == "not scattered: one file holds every piece"
+
+
+def test_an_exact_term_from_example_code_is_rejected(judge):
+    doc = "# Code\n\nRun it like this:\n\n```python\nneedy_dependency = 1\n```\n\nThe status_code option sets the code."
+    corpus = {"d.md": doc}
+    secs = [{"doc": "d.md", "start": 0, "end": len(doc), "text": doc}]
+    r = row("exact term", query="What is the dependency called?", answer="needy_dependency.", term="needy_dependency", contexts=[doc])
+    assert mark.build_row(r, BY_NAME["exact term"], secs, corpus, Pool)[1] == "exact term: a name from example code"
+
+
+def test_an_answer_the_documents_call_replaced_is_rejected(judge, monkeypatch):
+    doc = "# Alternative ways (deprecated)\n\n## Setting it\n\nUse `status_code=201` on the decorator for every endpoint you have."
+    corpus = {"o.md": doc}
+    secs = [{"doc": "o.md", "start": 0, "end": len(doc), "text": doc}]
+    judge["outdated"] = True
+    r = row("how-to", contexts=[doc])
+    assert mark.build_row(r, BY_NAME["how-to"], secs, corpus, Pool)[1] == "the answer is a way the documents say was replaced"
+
+
+def test_another_right_answer_elsewhere_joins_a_one_place_key(judge):
+    judge["other"] = "The response code can also change later"
+    built, why = build(row("how-to"))
+    assert why == "kept" and built["gold_mode"] == "any" and {g["doc"] for g in built["gold"]} == {"a.md", "b.md"}
+    assert "other right answers" in built["note"]
+
+
+def test_one_scan_per_question_is_reused(monkeypatch):
+    calls = []
+
+    async def fake(question, secs):
+        calls.append(len(secs))
+        return [0.5] * len(secs)
+    monkeypatch.setattr(mark, "_help_scores", fake)
+    mark.help_cache.clear()
+    assert mark.help_scores("q", SECS) == [0.5, 0.5]
+    assert mark.help_scores("q", SECS[1:]) == [0.5]
+    assert calls == [2]
+
+
+def test_a_copy_that_leans_back_must_stand_alone(judge):
+    piece = {"doc": "a.md", "start": 0, "text": "# Title"}
+    leaning = {"doc": "b.md", "start": 0, "text": "By doing that it works"}
+    judge["alone_ok"] = False
+    assert mark.piece_copies({"query": "q"}, piece, [leaning], Pool, SECS, "a") == []
+
+
+def test_a_why_question_about_a_change_is_not_checked_for_old_ways(judge):
+    doc = "# Changes\n\nBefore version 2, `status_code=201` was the way; it is deprecated now and replaced by another option."
+    corpus = {"o.md": doc}
+    secs = [{"doc": "o.md", "start": 0, "end": len(doc), "text": doc}]
+    judge["outdated"] = True
+    r = row("why", query="Why was the status code setting changed?", contexts=[doc])
+    assert mark.build_row(r, BY_NAME["why"], secs, corpus, Pool)[1] != "the answer is a way the documents say was replaced"

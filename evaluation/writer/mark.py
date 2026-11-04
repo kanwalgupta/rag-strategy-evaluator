@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import re
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -21,8 +22,8 @@ from evaluation.parse import parse
 from evaluation.splits import assign_splits
 from evaluation.writer.recipes import MIX, RECIPES
 from evaluation.writer.settings import AUDIENCE, LENGTHS, MAX_PARAPHRASE, READER
-from evaluation.writer.spans import (clean_span, exact_copies, key_terms, leans_back, locate, says_silent, sections, shared_words,
-                                     spread_out, writer_voice)
+from evaluation.writer.spans import (OUTDATED, clean_span, exact_copies, heading_trail, in_prose, key_terms, leans_back, locate,
+                                     says_silent, sections, shared_words, spread_out, writer_voice)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
@@ -35,9 +36,11 @@ CUTOFF = 0.3                                          # JEV score a section need
 MIN_PAGES = 3                                         # Sonnet always reads at least the best few, so absence is never JEV's word alone
 MAX_PAGES = 40                                        # at most this many sections per question reach Sonnet
 JEV_AT_ONCE = 32                                      # JEV calls in flight per question
-ROWS_AT_ONCE = 8                                      # questions marked at the same time
+ROWS_AT_ONCE = 8                                      # questions marked at the same time, per question type
+RECIPES_AT_ONCE = 5                                   # question types marked at the same time (speed, DECISIONS 2026-11-03)
+JEV_SCANS_AT_ONCE = 6                                 # full-corpus JEV scans in flight across all questions
 MAX_COPIES = 15                                        # places kept per piece; repeated code otherwise marks dozens
-CHECKS_VERSION = "15"                                  # raise when the marking logic changes; saved results of older versions are ignored
+CHECKS_VERSION = "17"                                  # raise when the marking logic changes; saved results of older versions are ignored
 GATHER_FILES = 2                                      # a scattered answer's pieces come from at least this many files
 MAX_EXTRA = 9                                         # further items an answer may gain from the scan; more means it can't be marked whole
                                                       # (Kanwal's spread-out keys hold up to 10 pieces)
@@ -63,6 +66,9 @@ HELPS = Choice(instructions="Would this passage help answer the question? Differ
 usage = Counter()
 times = Counter()
 failures = Counter()
+counting = threading.Lock()                           # several question types run at once: every count goes through this
+scans = threading.BoundedSemaphore(JEV_SCANS_AT_ONCE)
+help_cache = {}                                       # question -> {(file, start): JEV score}: one scan per question, reused
 client, jev = None, None
 
 
@@ -74,19 +80,21 @@ def timed(stage):
             try:
                 return f(*a, **k)
             finally:
-                times[stage] += time.perf_counter() - t0
+                with counting:
+                    times[stage] += time.perf_counter() - t0
         return run
     return wrap
 
 
-def ask(system, user, schema, model=JUDGE):
+def ask(system, user, schema, model=JUDGE, effort="medium"):
     """One model judgment. Returns a parsed object, or None if the model declined or the reply didn't fit."""
     r = client.messages.parse(model=model, max_tokens=4000, system=system, messages=[{"role": "user", "content": user}],
-                              output_format=schema, output_config={"effort": "medium"})
+                              output_format=schema, output_config={"effort": effort})
     key = "" if model == JUDGE else "small_"
-    usage[key + "calls"] += 1
-    usage[key + "in"] += r.usage.input_tokens
-    usage[key + "out"] += r.usage.output_tokens
+    with counting:
+        usage[key + "calls"] += 1
+        usage[key + "in"] += r.usage.input_tokens
+        usage[key + "out"] += r.usage.output_tokens
     return None if r.stop_reason == "refusal" else r.parsed_output
 
 
@@ -108,6 +116,7 @@ class Stated(BaseModel):
 
 class Copies(BaseModel):
     stated: list[Stated]
+    other_answer: str = ""
 
 
 class Answer(BaseModel):
@@ -135,12 +144,14 @@ async def _scores(question, todo):
         async with gate:
             try:
                 r = await c.system_one(state={"question": question, "passage": sec["text"]}, questions={"answers": Noul(instructions=ASK)})
-                usage["jev_calls"] += 1
-                usage["jev_in"] += (r.usage.input_tokens or 0) if r.usage else 0
+                with counting:
+                    usage["jev_calls"] += 1
+                    usage["jev_in"] += (r.usage.input_tokens or 0) if r.usage else 0
                 return r.answers["answers"].noul
             except Exception as e:
-                usage["jev_failed"] += 1
-                failures[type(e).__name__] += 1
+                with counting:
+                    usage["jev_failed"] += 1
+                    failures[type(e).__name__] += 1
                 return 1.0
     async with AsyncTypeSafeClient() as c:
         return await asyncio.gather(*[score(c, s) for s in todo])
@@ -151,7 +162,9 @@ def jev_pages(question, secs, skip=()):
     """Read every section for this question. Returns all that passed, best first. A failed call is passed on, never dropped.
     The async client: about 220 decisions a second, against 9 through the plain client (DECISIONS 2026-11-01)."""
     todo = [s for s in secs if (s["doc"], s["start"]) not in skip]
-    scored = sorted(zip(asyncio.run(_scores(question, todo)), range(len(todo))), key=lambda x: -x[0])
+    with scans:
+        got = asyncio.run(_scores(question, todo))
+    scored = sorted(zip(got, range(len(todo))), key=lambda x: -x[0])
     return [todo[i] for k, (p, i) in enumerate(scored) if p >= CUTOFF or k < MIN_PAGES]
 
 
@@ -192,44 +205,66 @@ async def _help_scores(question, secs):
         async with gate:
             try:
                 r = await c.system_one(state={"question": question, "passage": sec["text"]}, questions={"helps": HELPS})
-                usage["jev_calls"] += 1
-                usage["jev_in"] += (r.usage.input_tokens or 0) if r.usage else 0
+                with counting:
+                    usage["jev_calls"] += 1
+                    usage["jev_in"] += (r.usage.input_tokens or 0) if r.usage else 0
                 p = r.answers["helps"].probabilities
                 return p.get("full", 0) + p.get("part", 0)
             except Exception as e:
-                usage["jev_failed"] += 1
-                failures[type(e).__name__] += 1
+                with counting:
+                    usage["jev_failed"] += 1
+                    failures[type(e).__name__] += 1
                 return 1.0
     async with AsyncTypeSafeClient() as c:
         return await asyncio.gather(*[score(c, s) for s in secs])
+
+
+def help_scores(question, secs):
+    """JEV's 'does this help?' score for each section. A question's sections are scanned once: copies and missing items reuse it."""
+    with counting:
+        have = dict(help_cache.get(question, {}))
+    todo = [s for s in secs if (s["doc"], s["start"]) not in have]
+    if todo:
+        with scans:
+            got = asyncio.run(_help_scores(question, todo))
+        have.update({(s["doc"], s["start"]): p for s, p in zip(todo, got)})
+        with counting:
+            help_cache.setdefault(question, {}).update(have)
+    return [have[(s["doc"], s["start"])] for s in secs]
 
 
 @timed("jev scan")
 def jev_bands(question, secs):
     """Kanwal's three bands. Below DROP_BELOW: dropped. Up to KEEP_FROM: Sonnet decides. From KEEP_FROM: kept, and a small model
     only finds the words. Best scores first, at most MAX_PAGES in all."""
-    scored = sorted(zip(asyncio.run(_help_scores(question, secs)), range(len(secs))), key=lambda x: -x[0])[:MAX_PAGES]
+    scored = sorted(zip(help_scores(question, secs), range(len(secs))), key=lambda x: -x[0])[:MAX_PAGES]
     return [secs[i] for p, i in scored if p >= KEEP_FROM], [secs[i] for p, i in scored if DROP_BELOW <= p < KEEP_FROM]
 
 
 @timed("find copies, including its scan")
-def find_copies(row, spans, used, secs, corpus, pool):
+def find_copies(row, spans, used, secs, corpus, pool, others=False):
     """Every other place that gives a needed part. The question is whether a page helps answer, in any wording, the way the
-    keys were marked by hand; not whether it repeats one sentence. The home section is read too: answers repeat inside it."""
+    keys were marked by hand; not whether it repeats one sentence. The home section is read too: answers repeat inside it.
+    With others=True (one-place answers), each page is also asked for a different answer that is right too (review: qw-008)."""
     high, middle = jev_bands(row["query"], secs)
     numbered = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans, 1))
+    also = (" other_answer: if this passage gives a different answer to the question that is also complete and correct, not a "
+            "copy of the needed parts, quote it exactly, understandable alone; otherwise leave it empty.") if others else ""
 
     def judge(item):
         sec, model = item
         r = ask(READER_STANDARD, f"Question: {row['query']}\n\nNeeded parts:\n{numbered}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
                 "Which numbered parts does this passage give, in any wording? Different wording counts, and code counts. For each, give its "
                 "number and the shortest exact quote, understandable alone: it must say what it is about. It must concern the same feature as the "
-                "question. A related topic, a shared name or a similar line of code is not enough. If none, return an empty list.",
+                "question. A related topic, a shared name or a similar line of code is not enough. If none, return an empty list." + also,
                 Copies, model=model)
-        return sec, r.stated if r else []
+        return sec, (r.stated if r else []), (r.other_answer if r and others else "")
     todo = [(s, SMALL) for s in high] + [(s, JUDGE) for s in middle]
-    found, bad = [[] for _ in spans], 0
-    for sec, stated in pool.map(judge, todo):
+    found, bad, alternatives = [[] for _ in spans], 0, []
+    for sec, stated, other in pool.map(judge, todo):
+        alt = span_at(sec, other, corpus) if other.strip() else None
+        if alt:
+            alternatives.append(alt)
         for s in stated:
             span = span_at(sec, s.quote, corpus)
             if span and 1 <= s.piece <= len(spans):
@@ -241,6 +276,8 @@ def find_copies(row, spans, used, secs, corpus, pool):
             piece += [c for c in exact_copies(span["text"], corpus)
                       if any(s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"] for s in high + middle)]
     found = [f[:MAX_COPIES] for f in found]
+    if others:
+        row["_alternatives"] = alternatives
     return found, f"JEV kept {len(high)} and sent {len(middle)} of {len(secs)} sections to the judge, {sum(map(len, found))} copies, {bad} bad quotes"
 
 
@@ -344,7 +381,8 @@ def drop_unneeded(row, spans):
         return spans
     listed = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans, 1))
     r = ask(READER_STANDARD, f"Question: {row['query']}\n\nParts:\n{listed}\n\nWhich numbered parts could be removed and the question "
-            "would still be fully answered by the rest? Empty if every part is needed.", Dropped)
+            "would still be fully answered by the rest? Include a part that gives a second way when the question asks for one way, and a part "
+            "that only repeats or surrounds another. Empty if every part is needed.", Dropped)
     keep = [s for i, s in enumerate(spans, 1) if not r or i not in r.numbers]
     return keep or spans
 
@@ -357,7 +395,8 @@ def natural_pair(row, used):
     """Sections joined by 'and' are not a question with several parts."""
     r = ask(READER_STANDARD, f"Question: {row['query']}\n\n{lettered(used)}\n\nWould {READER} "
             "doing one real task ask this as one question? A shared name alone doesn't count: answer no if separate topics that merely "
-            "mention the same tool are joined together. If yes, quote the shared task from each passage.", Verdict)
+            "mention the same tool are joined together, or if the shared name means different things in the passages, such as two "
+            "different example classes with the same name. If yes, quote the shared task from each passage.", Verdict)
     return bool(r and r.yes)
 
 
@@ -434,6 +473,33 @@ def missing_pieces(row, spans, used, secs, corpus, pool):
     return spans + extra, len(extra)
 
 
+def other_answers(row, alternatives, pool):
+    """Another page's different answer counts only if it answers the whole question by itself."""
+    def whole(a):
+        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nText: {a['text']}\n\nUsing only this text, does it give a complete and correct "
+                "answer to the question? Quote the words that answer it if yes.", Verdict)
+        return bool(r and r.yes)
+    return [a for a, ok in zip(alternatives, pool.map(whole, alternatives)) if ok]
+
+
+NOW_KINDS = {"how-to", "fact", "exact term", "list"}  # questions about how to do something now, not about what changed
+
+
+def outdated(row, span, home, corpus):
+    """An answer must not be the old way when the documents say it was replaced (review: qw-006). Asked only where the section
+    or a heading above it says deprecated, replaced by or no longer; 'used to' and 'previously' alone gave false alarms."""
+    sec = next((s for s in home if s["doc"] == span["doc"] and s["start"] <= span["start"] < s["end"]), None)
+    if not sec:
+        return False
+    trail = heading_trail(corpus[sec["doc"]], sec["start"] + 1)
+    if not OUTDATED.search(sec["text"] + " " + trail):
+        return False
+    r = ask(READER_STANDARD, f"Marked part: {span['text']}\n\nHeadings above the section: {trail}\n\nSection:\n{sec['text']}\n\nDo the section or the "
+            "headings above it describe the way in the marked part as deprecated, or replaced by another way that should be used now? "
+            "Answer no if they describe something else as deprecated. Quote the words if yes.", Verdict)
+    return bool(r and r.yes)
+
+
 def real_chain(row, used):
     """A chain: the first step's answer is needed for the second, so the second can't be answered from its passage alone."""
     r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage B:\n{used[-1]['text']}\n\nTake the last step of this question on its own. Can a "
@@ -441,8 +507,9 @@ def real_chain(row, used):
     if r and r.yes:
         return False
     r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[-1]['text']}\n\nDoes the later step take a "
-            "specific result of the earlier step as its input? Answer no if these are two separate facts joined together. If yes, quote the "
-            "result from A and where B uses it.", Verdict)
+            "specific result of the earlier step as its input? Answer no if these are two separate facts joined together, or steps simply done "
+            "one after another (write a file, then run it) where the later step needs nothing the earlier one produces. If yes, quote the "
+            "result from A and where B uses it.", Verdict, effort="high")
     return bool(r and r.yes)
 
 
@@ -476,10 +543,13 @@ def whole_copies(row, answer, copies, pool):
 def piece_copies(row, piece, copies, pool, secs, answer):
     """A copy of one needed part must give the same needed fact. Removing a real copy is as unfair as keeping a false one: a setup
     that finds it would lose marks. So the judge leans to yes, and says no only for another fact or another feature. The same
-    words elsewhere are the same fact (a stricter test removed real copies in 4 of 5 clean rows checked)."""
+    words on another page are judged too, with their section: an identical import line on an unrelated page is not the answer
+    (third review). A copy that opens by pointing back must make sense alone, as a marked part must."""
     def same(c):
-        if c["text"] == piece["text"]:
+        if c["doc"] == piece["doc"] and c["start"] == piece["start"]:
             return True
+        if leans_back(c["text"]) and not stands_alone(c):
+            return False
         around = next((s["text"] for s in secs if s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"]), "")
         r = ask(READER_STANDARD, f"Question: {row['query']}\nExpected answer: {answer}\n\nNeeded part: {piece['text']}\n\nPossible copy: {c['text']}\n\n"
                 f"The section it sits in:\n{around}\n\nWould a reader who finds this copy, in its section, get the same needed fact for "
@@ -550,6 +620,8 @@ def build_row(row, recipe, secs, corpus, pool):
         term = row.get("term", "").lower()
         if not term or term in row["query"].lower() or term not in row["answer"].lower():
             return None, "exact term: the name must be the answer, not in the question"
+        if not any(in_prose(term, s["text"]) for s in used):
+            return None, "exact term: a name from example code"
     elif recipe.kind in WORDING_KINDS and recipe.kind != "list" and "Web search" not in row.get("style", ""):   # keywords show no kind
         said = kind_of(row["query"])
         if recipe.tags or recipe.outcome != "answer":
@@ -611,6 +683,8 @@ def build_row(row, recipe, secs, corpus, pool):
             spans[i] = wider
     if not real_exclusion(row, recipe, spans):
         return None, "exclusion changes nothing"
+    if recipe.kind in NOW_KINDS and not recipe.tags and any(outdated(row, s, home, corpus) for s in spans):
+        return None, "the answer is a way the documents say was replaced"
     notes = [trap_note] if trap_note else []
     if recipe.outcome == "partly":
         ok, note = absent(row.get("absent_part") or row["query"], row, secs, pool, "Does this passage answer this, fully or in part")
@@ -621,8 +695,8 @@ def build_row(row, recipe, secs, corpus, pool):
     else:
         answer = expected(row, spans)                   # from the final parts, so the answer can't claim more than the key
         spans, grew = complete(row, answer, spans, home, corpus)
-        if recipe.link in ("gather", "subject"):
-            spans, added = missing_pieces(row, spans, home, secs, corpus, pool)
+        if recipe.link in ("gather", "subject") or recipe.kind == "list" or recipe.name in ("exclusion-list", "exclusion-elsewhere"):
+            spans, added = missing_pieces(row, spans, home, secs, corpus, pool)   # every item, wherever it is (review: qw-074, 076)
             if spans is None:
                 return None, f"too scattered to mark whole: {added} more items elsewhere"
             if added:
@@ -640,12 +714,17 @@ def build_row(row, recipe, secs, corpus, pool):
     verdict, why = reader_check(row["query"], answer, spans)
     if verdict == "FALSE" or (verdict != "TRUE" and recipe.outcome == "answer"):
         return None, f"reader check {verdict}: {why[:80]}"
-    copies, note = find_copies(row, spans, home, secs, corpus, pool)
-    notes.append(note)
     many = len(spans) > 1
+    copies, note = find_copies(row, spans, home, secs, corpus, pool, others=not many)
+    notes.append(note)
     if not many:
         copies = [whole_copies(row, answer, copies[0], pool)]
     copies = [piece_copies(row, s, c, pool, secs, answer) for s, c in zip(spans, copies)]
+    if not many:
+        extra = other_answers(row, row.pop("_alternatives", []), pool)
+        if extra:
+            copies[0] += extra
+            notes.append(f"{len(extra)} other right answers elsewhere joined the key")
     gold = [{**g, "piece": i} if many else g for i, (s, extra) in enumerate(zip(spans, copies), 1)
             for g in [s] + extra]
     gold = dedupe(gold)
@@ -706,7 +785,7 @@ def main():
         if "=" in line:
             k, v = line.strip().split("=", 1)
             os.environ.setdefault(k, v)
-    client, jev = anthropic.Anthropic(), TypeSafeClient()
+    client, jev = anthropic.Anthropic(max_retries=8), TypeSafeClient()   # retries ride out rate limits
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", type=int, default=0, help="rows per recipe; 0 uses the target mix")
     ap.add_argument("--in", dest="infile", default="written.jsonl")
@@ -719,41 +798,55 @@ def main():
     kept, log = [], []
     saved = load_saved()
     only = set(a.only.split(",")) if a.only else None
-    stopped = False
-    with ThreadPoolExecutor(32) as pool, ThreadPoolExecutor(ROWS_AT_ONCE) as rows_pool, open(WORK / "marked.jsonl", "a", encoding="utf-8") as out:
-        for recipe in RECIPES:
-            todo, n, target = [r for r in rows if r["recipe"] == recipe.name], 0, a.keep or MIX[recipe.name]
-            for row in [r for r in todo if r.get("query") in saved]:
-                s = saved[row["query"]]
-                log.append({"recipe": recipe.name, "outcome": s["why"], "question": row["query"]})
-                if s["built"] and n < target:
-                    n += 1
-                    kept.append(s["built"])
-            todo = [r for r in todo if r.get("query") not in saved and not r.get("failed")]
-            while todo and n < target and (only is None or recipe.name in only):
-                if spent() >= a.budget:
-                    stopped = True
-                    break
-                batch, todo = todo[:ROWS_AT_ONCE], todo[ROWS_AT_ONCE:]
+    stopped, halted, writing = [], [], threading.Lock()
+    by_recipe = {r.name: ([], []) for r in RECIPES}       # kept and log per type, joined in recipe order at the end
 
-                def one(row):
-                    try:
-                        return build_row(row, recipe, secs, corpus, pool)
-                    except anthropic.APIError as e:
-                        return None, f"API error {type(e).__name__}: {str(e)[:160]}"
-                results = list(rows_pool.map(one, batch))
-                if any("usage limits" in why for _, why in results):   # the account's spending limit: nothing more can run
-                    raise SystemExit("STOPPED: the Anthropic account reached its usage limit. Raise it in the console, then rerun; "
-                                     "results saved so far are reused.")
-                for row, (built, why) in zip(batch, results):
-                    log.append({"recipe": recipe.name, "outcome": why, "question": row.get("query") or ""})
-                    print(f"{recipe.name:20} {why[:70]:70} {str(row.get('query'))[:50]}  ${spent():.2f}", flush=True)
-                    if row.get("query") and not why.startswith("API error"):
+    def mark_recipe(recipe, pool, rows_pool, out):
+        kept_r, log_r = by_recipe[recipe.name]
+        todo, n, target = [r for r in rows if r["recipe"] == recipe.name], 0, a.keep or MIX[recipe.name]
+        for row in [r for r in todo if r.get("query") in saved]:
+            s = saved[row["query"]]
+            log_r.append({"recipe": recipe.name, "outcome": s["why"], "question": row["query"]})
+            if s["built"] and n < target:
+                n += 1
+                kept_r.append(s["built"])
+        todo = [r for r in todo if r.get("query") not in saved and not r.get("failed")]
+        while todo and n < target and (only is None or recipe.name in only) and not halted:
+            if spent() >= a.budget:
+                stopped.append(recipe.name)
+                break
+            batch, todo = todo[:ROWS_AT_ONCE], todo[ROWS_AT_ONCE:]
+
+            def one(row):
+                try:
+                    return build_row(row, recipe, secs, corpus, pool)
+                except anthropic.APIError as e:
+                    return None, f"API error {type(e).__name__}: {str(e)[:160]}"
+            results = list(rows_pool.map(one, batch))
+            if any("usage limits" in why for _, why in results):   # the account's spending limit: nothing more can run
+                halted.append(True)
+                return
+            for row, (built, why) in zip(batch, results):
+                log_r.append({"recipe": recipe.name, "outcome": why, "question": row.get("query") or ""})
+                print(f"{recipe.name:20} {why[:70]:70} {str(row.get('query'))[:50]}  ${spent():.2f}", flush=True)
+                if row.get("query") and not why.startswith("API error"):
+                    with writing:
                         out.write(json.dumps({"version": CHECKS_VERSION, "question": row["query"], "why": why, "built": built}, ensure_ascii=False) + "\n")
                         out.flush()
-                    if built and n < target:
-                        n += 1
-                        kept.append(built)
+                if built and n < target:
+                    n += 1
+                    kept_r.append(built)
+
+    with ThreadPoolExecutor(64) as pool, ThreadPoolExecutor(ROWS_AT_ONCE * RECIPES_AT_ONCE) as rows_pool, \
+            ThreadPoolExecutor(RECIPES_AT_ONCE) as recipes_pool, open(WORK / "marked.jsonl", "a", encoding="utf-8") as out:
+        for f in [recipes_pool.submit(mark_recipe, r, pool, rows_pool, out) for r in RECIPES]:
+            f.result()                                    # an error in any type stops the run here, not silently
+    if halted:
+        raise SystemExit("STOPPED: the Anthropic account reached its usage limit. Raise it in the console, then rerun; "
+                         "results saved so far are reused.")
+    for name in (r.name for r in RECIPES):
+        kept += by_recipe[name][0]
+        log += by_recipe[name][1]
     if stopped:
         print(f"STOPPED at the ${a.budget:.2f} budget")
     with open(WORK / "spend.jsonl", "a", encoding="utf-8") as f:

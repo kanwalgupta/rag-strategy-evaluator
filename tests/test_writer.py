@@ -85,3 +85,16 @@ def test_spread_out_and_leaning_text_are_plain_python():
 def test_the_mix_still_adds_up_to_105_with_scattered():
     from evaluation.writer.recipes import MIX, RECIPES
     assert sum(MIX.values()) == 105 and MIX["scattered"] == 8 and set(MIX) == {r.name for r in RECIPES}
+
+
+def test_a_name_counts_as_prose_only_outside_fenced_code():
+    from evaluation.writer.spans import in_prose
+    text = "Use `status_code` here.\n\n```python\nneedy_dependency = 1\n```"
+    assert in_prose("status_code", text) and not in_prose("needy_dependency", text)
+
+
+def test_the_headings_above_a_section_are_known():
+    from evaluation.writer.spans import heading_trail
+    text = "# Events\n\n## Alternative Events (deprecated)\n\n### shutdown event\n\ncode\n\n## Other\n\nx"
+    assert heading_trail(text, text.index("code")) == "Events > Alternative Events (deprecated) > shutdown event"
+    assert heading_trail(text, text.index("x")) == "Events > Other"

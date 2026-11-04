@@ -39,7 +39,7 @@ from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesEx
 from evaluation.parse import parse
 from evaluation.writer.recipes import MIX, RECIPES
 from evaluation.writer.settings import DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, SEARCH_SHARE, persona_weights
-from evaluation.writer.spans import sections
+from evaluation.writer.spans import CHANGE, in_prose, sections
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
@@ -49,7 +49,6 @@ READER, WRITER = "gpt-6-luna", "gpt-6.1-sol"
 SEED = 42
 HUB_SHARE = 0.03                                      # a name in more than 3% of sections links too much to mean anything
 MAX_STYLE = 6
-CHANGE = re.compile(r"(?i)\b(deprecated|replaced|no longer|previously|used to|was changed|older versions?)\b")
 LINK_TOP = 10                                         # each section's closest sections in other files, by summary
 LINK_MIN = 0.3                                        # JEV score a shortlisted pair needs to be linked
 PAIR_MIN = 0.5                                        # JEV score a pair needs to be written as a chain or comparison first
@@ -441,7 +440,8 @@ class SingleCopy(SingleHopSpecificQuerySynthesizer):
             terms = [str(x) for x in (node.get_property("entities") or []) if str(x).strip()]
             if self.recipe.name == "exact term":
                 terms = [x for x in terms if " " not in x.strip() and ("_" in x or "." in x or x != x.lower())
-                         and sum(x.lower() in s.lower() for s in texts) <= RARE_SECTIONS]
+                         and sum(x.lower() in s.lower() for s in texts) <= RARE_SECTIONS
+                         and in_prose(x, node.get_property("page_content"))]      # not a name from example code (review: qw-012)
             if not terms:
                 continue
             length = pick_length(rng, self.recipe)

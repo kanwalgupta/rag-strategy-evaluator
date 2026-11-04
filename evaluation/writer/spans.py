@@ -70,7 +70,27 @@ def writer_voice(answer):
     return bool(VOICE.search(answer))
 
 
-LEANS_BACK = re.compile(r"^(This|It|They|These|Those|That|Its|Their|Here|Such)\b")
+LEANS_BACK = re.compile(r"^(This|It|They|These|Those|That|Its|Their|Here|Such|And|But|So|Then|Also|Because|By doing)\b")
+CHANGE = re.compile(r"(?i)\b(deprecated|replaced|no longer|previously|used to|was changed|older versions?)\b")
+FENCE = re.compile(r"```.*?```", re.S)
+OUTDATED = re.compile(r"(?i)\b(deprecated|replaced by|no longer (supported|recommended|needed))\b")   # stronger than CHANGE
+HEADING = re.compile(r"^(#{1,6}) +(.+)$", re.M)
+
+
+def heading_trail(text, pos):
+    """The headings above a position, from the file's top level down: a section inherits what its parents say about it,
+    such as a heading 'Alternative Events (deprecated)' above the section that shows them (review: qw-006)."""
+    trail = {}
+    for m in HEADING.finditer(FENCE.sub(lambda f: " " * len(f.group()), text[:pos])):
+        level = len(m.group(1))
+        trail = {k: v for k, v in trail.items() if k < level}
+        trail[level] = m.group(2).strip()
+    return " > ".join(trail[k] for k in sorted(trail))
+
+
+def in_prose(term, text):
+    """True when a name appears in the text outside fenced code: a name met only in example code is the example's, not the tool's."""
+    return term.lower() in FENCE.sub(" ", text).lower()
 
 
 def leans_back(text):
