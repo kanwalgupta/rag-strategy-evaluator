@@ -29,7 +29,7 @@ def row(recipe, **over):
 @pytest.fixture
 def judge(monkeypatch):
     """Every judgment says yes, with the given reply; a test changes what it needs."""
-    replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True, "real": True, "feeds": True}
+    replies = {"verdict": mark.Verdict(yes=True, quote="status_code=201"), "alone": False, "absent_ok": True, "real": True, "feeds": True, "compares": True, "items": True, "alone_ok": True}
 
     def ask(system, user, schema, model=None):
         if schema is mark.Solved:
@@ -48,6 +48,18 @@ def judge(monkeypatch):
             return mark.Verdict(yes=False, quote="")
         if "really ask this" in user:
             return mark.Verdict(yes=replies["real"], quote="")
+        if "set two things against each other" in user:
+            return mark.Verdict(yes=replies["compares"], quote="")
+        if "ask for several items" in user:
+            return mark.Verdict(yes=replies["items"], quote="")
+        if "with nothing before it" in user:
+            return mark.Verdict(yes=replies["alone_ok"], quote="")
+        if "further item the question asks for" in user:
+            return mark.Verdict(yes=bool(replies.get("further")), quote=replies.get("further", ""))
+        if schema is mark.Wider:
+            return mark.Wider(quote=replies.get("wider", ""))
+        if schema is mark.Repeats:
+            return mark.Repeats(numbers=[])
         if "specific result of the earlier step" in user:
             return mark.Verdict(yes=replies["feeds"], quote="")
         if "who read only this answer lack" in user:
@@ -105,7 +117,8 @@ def test_silence_in_a_plain_answer_is_rejected(judge, monkeypatch):
 
 
 def test_an_exclusion_must_name_what_it_excludes_and_keep_its_trap_apart(judge):
-    bad = row("exclusion-claim", excluded="", trap_quote="the docs show it clearly for everyone")
+    bad = row("exclusion-claim", query="Does the decorator set the code but not the body?", excluded="",
+              trap_quote="the docs show it clearly for everyone")
     assert build(bad)[1] == "trap not shown"
     r = row("exclusion-list", query="Apart from the decorator, what else?", excluded="the decorator", trap_quote="`status_code=201`")
     assert build(r)[1] == "exclusion changes nothing"
@@ -154,7 +167,55 @@ def test_a_paraphrase_that_repeats_the_marked_text_is_rejected(judge, monkeypatc
     assert build(row("paraphrase"))[1] == "paraphrase repeats the text"
 
 
-def test_a_copy_of_a_part_must_state_the_same_fact(judge):
-    piece = {"text": "the part"}
+def test_a_copy_must_give_the_same_fact_and_the_same_words_count(judge):
+    piece = {"doc": "a.md", "start": 0, "text": "# Title"}
+    elsewhere = {"doc": "b.md", "start": 0, "text": "# Title"}
     judge["verdict"] = mark.Verdict(yes=False, quote="")
-    assert mark.piece_copies({"query": "q"}, piece, [{"text": "the part"}, {"text": "other"}], Pool) == [{"text": "the part"}]
+    other = {"doc": "b.md", "start": 9, "text": "The response code"}
+    assert mark.piece_copies({"query": "q"}, piece, [piece, elsewhere, other], Pool, SECS, "a") == [piece, elsewhere]
+
+
+def test_a_comparison_must_compare(judge, monkeypatch):
+    monkeypatch.setattr(mark, "kind_of", lambda q: "comparison")
+    judge["compares"] = False
+    r = row("comparison", contexts=[DOC_A, DOC_B], link_quotes=["status_code", "response code"], query="How do they differ?")
+    assert build(r)[1] == "not a comparison: two topics side by side"
+
+
+def test_a_yes_no_row_must_open_like_one_and_a_list_must_ask_for_items(judge):
+    assert build(row("exclusion-claim", query="Which import style is right?"))[1] == "kind check: a yes/no question must open like one"
+    judge["items"] = False
+    built, why = build(row("list"))
+    assert why == "kept" and built["kind"] == "how-to"
+
+
+def test_a_part_that_leans_on_earlier_text_must_stand_alone(judge, monkeypatch):
+    monkeypatch.setattr(mark, "solve", lambda r, used: mark.Solved(answer="a", parts=["The response code can also change later"], missing=""))
+    judge["alone_ok"] = False
+    r = row("how-to", contexts=[DOC_B])
+    assert build(r)[0] is not None
+    monkeypatch.setattr(mark, "solve", lambda r, used: mark.Solved(answer="a", parts=["This page explains"], missing=""))
+    monkeypatch.setattr(mark, "span_at", lambda sec, q, corpus: {"doc": "b.md", "start": 0, "end": 18, "text": "This page explains"})
+    assert build(r)[1] == "a marked part leans on the text before it"
+
+
+def test_scattered_gathers_items_from_other_files_and_needs_two_files(judge, monkeypatch):
+    monkeypatch.setattr(mark, "jev_bands", lambda q, s: (list(s), []))
+    r = row("scattered", query="What are all the ways to set the code?")
+    assert build(r)[1] == "not scattered: every item is in one file"
+    judge["further"] = "The response code can also change later"
+    built, why = build(r)
+    assert why == "kept" and built["gold_mode"] == "all" and {g["doc"] for g in built["gold"]} == {"a.md", "b.md"}
+    assert "further items found elsewhere" in built["note"]
+
+
+def test_scattered_is_rejected_when_one_file_holds_every_piece_through_copies(judge, monkeypatch):
+    doc_c = "# Third\n\n`status_code=201` and the response code can also change later through a temporary response object."
+    corpus = {**CORPUS, "c.md": doc_c}
+    secs = SECS + [{"doc": "c.md", "start": 0, "end": len(doc_c), "text": doc_c}]
+    monkeypatch.setattr(mark, "jev_bands", lambda q, s: (list(s), []))
+    judge["further"] = "The response code can also change later"
+    monkeypatch.setattr(mark, "find_copies", lambda row, spans, used, s, c, pool: (
+        [[{"doc": "c.md", "start": 0, "end": 17, "text": doc_c[:17]}], [{"doc": "c.md", "start": 22, "end": 61, "text": doc_c[22:61]}]], ""))
+    r = row("scattered", query="What are all the ways to set the code?")
+    assert mark.build_row(r, BY_NAME["scattered"], secs, corpus, Pool)[1] == "not scattered: one file holds every piece"

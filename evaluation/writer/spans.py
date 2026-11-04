@@ -70,6 +70,22 @@ def writer_voice(answer):
     return bool(VOICE.search(answer))
 
 
+LEANS_BACK = re.compile(r"^(This|It|They|These|Those|That|Its|Their|Here|Such)\b")
+
+
+def leans_back(text):
+    """True when marked text opens by pointing at what came before it, so it may not make sense alone."""
+    return bool(LEANS_BACK.match(text))
+
+
+def spread_out(row):
+    """True when no single file holds every needed piece: search must collect pieces from different pages."""
+    pieces = {}
+    for g in row.get("gold") or []:
+        pieces.setdefault(g.get("piece", 0), set()).add(g["doc"])
+    return len(pieces) > 1 and not set.intersection(*pieces.values())
+
+
 def shared_words(question, text):
     """The share of a question's longer words that appear in the text. Plain Python: a paraphrase is measured, not judged."""
     words = {w for w in re.findall(r"[a-z0-9_]+", question.lower()) if len(w) > 3}

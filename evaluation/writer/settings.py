@@ -4,6 +4,7 @@ AUDIENCE = "a developer who reads code"               # the careful reader's bac
 READER = "a developer"                                # the same person, in a short phrase
 
 DRAFTS_PER_QUESTION, MIN_DRAFTS = 4, 10               # drafts written per finished question wanted: chosen, not measured yet
+DRAFTS_BY_RECIPE = {"chained": 12, "scattered": 8}    # measured in samples (2026-11-03): about 1 in 10 chained and 1 in 8 scattered drafts pass
 LENGTHS = {"short": (0.4, 8), "medium": (0.4, 15), "long": (0.2, 30)}   # share of questions, most words: averages about 12, as Kanwal's do
 SEARCH_SHARE = 0.5                                    # of short how-to, fact and paraphrase questions, typed like a search
 MAX_PARAPHRASE = 0.6                                  # a paraphrase may share at most this share of its words with the marked text

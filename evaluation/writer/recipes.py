@@ -12,7 +12,8 @@ class Recipe:
     pair: bool = False                                # True = written from two linked sections
     tags: tuple = ()
     outcome: str = "answer"                           # answer | partly | unanswerable | false-premise
-    link: str = "name"                                 # pair recipes: "name" = shared name; "subject" = similar subject (embeddings)
+    link: str = "name"                                 # pair recipes: "name" = shared name; "subject" = similar subject (embeddings);
+                                                      # "gather" = one section asks, and marking gathers the items other files add
 
 
 RECIPES = [
@@ -23,8 +24,9 @@ RECIPES = [
     Recipe("exact term", "exact term", "The person knows what a thing does but not what it is called, and asks for its exact name, describing it in ordinary words. The given term is the answer: it must not appear in the question.", "fact"),
     Recipe("list", "list", "Ask for all the items of the list. Do not say how many there are. Quote each item, separated by ' || '; a lead-in sentence goes with the first item.", "list"),
     Recipe("comparison", "comparison", "Ask how the two passages' subjects differ. Neither passage alone may answer it. Quote from both, separated by ' || '. link_quotes holds one quote from each passage showing what they share; if they share no real subject, skip.", pair=True),
-    Recipe("chained", "chained", "The answer must need both passages: one step's result is needed for the next. Do not name the link between them. Quote from both, separated by ' || '. link_quotes holds one quote from each passage showing what they share; if they share no real subject, skip.", pair=True),
+    Recipe("chained", "chained", "The answer must need both passages: one step's result is needed for the next. Do not name the link between them. If the second passage already shows or repeats what the first gives, so that it answers the whole question alone, skip. Quote from both, separated by ' || '. link_quotes holds one quote from each passage showing what they share; if they share no real subject, skip.", pair=True),
     Recipe("broad", "list", "Ask one broad question whose answer needs all the passages, such as the different ways to do something. Each passage must add a part. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share; if they share no real subject, skip.", pair=True, link="subject"),
+    Recipe("scattered", "list", "Ask the broad question a newcomer asks about the feature or idea this passage covers, such as what types of it there are, what it is used for, or what it gives them, whose full answer is likely spread over several pages. Do not narrow it to this passage. One question only. Not so broad that it covers the whole tool, such as all the steps to build an app. Do not say how many parts the answer has. Quote each part this passage gives, separated by ' || '.", "list", link="gather"),
     Recipe("paraphrase", "how-to", "Word the question as someone who never saw the passage would. Avoid the passage's own words and code names.", "how_to", tags=("paraphrase",)),
     Recipe("false-premise", "why", "Write a question that wrongly assumes the opposite of something the passage clearly states, without flagging it. Use whichever form fits: why, how, what or yes/no. answer corrects the assumption using only the passage's words. quote is the passage text that contradicts it. absent_part is the wrong assumption, as one plain statement.", "rule", tags=("false-premise",), outcome="false-premise"),
     Recipe("exclusion-list", "fact", "Ask about the list while ruling out one item that would otherwise be a right answer: 'apart from X, which...'. It must sound like something a person would really ask; if not, skip. Quote only the remaining items, separated by ' || '. excluded is the thing ruled out, in the question's words. trap_quote is the passage text about it.", "list", tags=("exclusion",)),
@@ -39,6 +41,6 @@ RECIPES = [
 
 # How many finished questions of each recipe: the proportions of the 107 checked questions, at least 5 of each kind and trap so
 # it can be compared (a setting).
-MIX = {"how-to": 14, "yes/no": 9, "why": 9, "fact": 6, "exact term": 6, "list": 5, "comparison": 5, "chained": 5, "broad": 4,
+MIX = {"how-to": 10, "yes/no": 8, "why": 8, "fact": 6, "exact term": 6, "list": 3, "comparison": 5, "chained": 5, "broad": 4, "scattered": 8,
        "paraphrase": 7, "false-premise": 7, "exclusion-list": 3, "exclusion-elsewhere": 3, "exclusion-claim": 3, "chronology": 4,
        "chronology-across": 1, "partly-answerable": 7, "unanswerable": 6, "conflicting": 1}

@@ -72,3 +72,16 @@ def test_length_shares_add_up_and_a_paraphrase_is_measured():
     assert abs(sum(share for share, _ in LENGTHS.values()) - 1) < 1e-9
     assert shared_words("uses async await here", "If your code uses async") == 0.5
     assert writer_voice("The facts describe it.")
+
+
+def test_spread_out_and_leaning_text_are_plain_python():
+    from evaluation.writer.spans import leans_back, spread_out
+    near = {"gold_mode": "all", "gold": [{"doc": "a", "piece": 1}, {"doc": "a", "piece": 2}]}
+    far = {"gold_mode": "all", "gold": [{"doc": "a", "piece": 1}, {"doc": "b", "piece": 2}]}
+    assert not spread_out(near) and spread_out(far)
+    assert leans_back("This means the code") and not leans_back("Use this code")
+
+
+def test_the_mix_still_adds_up_to_105_with_scattered():
+    from evaluation.writer.recipes import MIX, RECIPES
+    assert sum(MIX.values()) == 105 and MIX["scattered"] == 8 and set(MIX) == {r.name for r in RECIPES}

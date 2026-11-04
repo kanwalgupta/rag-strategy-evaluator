@@ -3,6 +3,7 @@
 #   python -m evaluation.writer.generate read                 read every section once, save the graph
 #   python -m evaluation.writer.generate write --per-recipe 6 write questions, one RAGAS copy per recipe
 import argparse
+import asyncio
 import functools
 import json
 import os
@@ -37,7 +38,7 @@ from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesEx
 
 from evaluation.parse import parse
 from evaluation.writer.recipes import MIX, RECIPES
-from evaluation.writer.settings import DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, SEARCH_SHARE, persona_weights
+from evaluation.writer.settings import DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, SEARCH_SHARE, persona_weights
 from evaluation.writer.spans import sections
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -49,6 +50,10 @@ SEED = 42
 HUB_SHARE = 0.03                                      # a name in more than 3% of sections links too much to mean anything
 MAX_STYLE = 6
 CHANGE = re.compile(r"(?i)\b(deprecated|replaced|no longer|previously|used to|was changed|older versions?)\b")
+LINK_TOP = 10                                         # each section's closest sections in other files, by summary
+LINK_MIN = 0.3                                        # JEV score a shortlisted pair needs to be linked
+PAIR_MIN = 0.5                                        # JEV score a pair needs to be written as a chain or comparison first
+SCREENED = {"chained": "chain", "comparison": "compare"}
 RARE_SECTIONS = 5                                     # an exact-term name appears in at most this many sections
 SEARCH_RECIPES = {"how-to", "fact", "paraphrase"}     # a search box suits these; other kinds depend on their wording
 ALL_PERSONAS = {name: Persona(name=name, role_description=role) for group in PERSONAS.values() for name, role in group.items()}
@@ -135,6 +140,56 @@ class SupportsExtractor(LLMBasedExtractor):
         return self.property_name, result.model_dump()
 
 
+class Notes(BaseModel):
+    summary: str
+    themes: list[str]
+    names: list[str]
+    how_to: bool = False
+    reason: bool = False
+    rule: bool = False
+    fact: bool = False
+    order: bool = False
+    about: str = ""
+
+
+class NotesPrompt(PydanticPrompt[StringIO, Notes]):
+    instruction = ("Read this section from a set of documents and take notes. The notes are used later to choose sections for test "
+                   "questions of every kind and to link sections on the same subject. Use only what the section states.\n"
+                   "summary: at most 6 sentences: what it explains, the steps it gives, the reasons it gives, its rules (including what "
+                   "is not allowed or not needed), its specific facts, names and values, and anything it says changed or was replaced.\n"
+                   "themes: at most 10 short phrases for its subjects.\n"
+                   "names: at most 10 exact names it mentions, such as code names, options, tools and standards, written as in the text.\n"
+                   "how_to: concrete steps, a setting or code for doing something.\n"
+                   "reason: a reason given in words (why something is so). Not merely implied.\n"
+                   "rule: a clear rule or statement that could be wrongly reversed, including what is not allowed or not needed.\n"
+                   "fact: a specific fact, name, value or definition.\n"
+                   "order: an order of steps or events, or that something old was replaced or deprecated.\n"
+                   "about: the subject in 3 to 6 plain words.")
+    input_model = StringIO
+    output_model = Notes
+
+
+@dataclass
+class NotesExtractor(LLMBasedExtractor):
+    """One reading call per section (DECISIONS 2026-11-03), in place of RAGAS's separate names and themes calls and our own
+    'supports' call. The summary only chooses and links sections: answers come from quotes found in the files."""
+    property_name: str = "notes"
+    prompt: PydanticPrompt = None
+
+    async def extract(self, node):
+        result = await self.prompt.generate(self.llm, data=StringIO(text=node.get_property("page_content")))
+        return self.property_name, result.model_dump()
+
+
+def spread_notes(node):
+    """The one reply, filed under the names the rest of the pipeline reads."""
+    n = node.get_property("notes") or {}
+    node.add_property("summary", n.get("summary", ""))
+    node.add_property("themes", n.get("themes", []))
+    node.add_property("entities", n.get("names", []))
+    node.add_property("supports", {k: n.get(k) for k in ("how_to", "reason", "rule", "fact", "order", "about")})
+
+
 def corpus_sections():
     out = []
     for path in sorted(DOCS.glob("*.md")):
@@ -167,26 +222,95 @@ def link_shared_names(kg):
     return len(pairs)
 
 
+def jev_many(jobs):
+    """JEV scores for many (state, questions) jobs at once, retried on errors. A job that keeps failing scores 0 here: these
+    scores only order or filter candidates, and a lost link is safer than an invented one."""
+    from typesafe_sdk import AsyncTypeSafeClient
+    spent = {"calls": 0, "in": 0}
+
+    async def run():
+        gate = asyncio.Semaphore(32)
+
+        async def one(c, state, questions):
+            async with gate:
+                for attempt in range(3):
+                    try:
+                        r = await c.system_one(state=state, questions=questions)
+                        spent["calls"] += 1
+                        spent["in"] += (r.usage.input_tokens or 0) if r.usage else 0
+                        return {k: v.noul for k, v in r.answers.items()}
+                    except Exception:
+                        await asyncio.sleep(2 * (attempt + 1))
+                return {k: 0.0 for k in questions}
+        async with AsyncTypeSafeClient() as c:
+            return await asyncio.gather(*[one(c, s, q) for s, q in jobs])
+    out = asyncio.run(run())
+    print(f"JEV {spent['calls']} calls, ${spent['in'] * 0.042 / 1e6:.2f}")
+    return out
+
+
+SAME_SUBJECT = "Are these two sections about the same subject, so that one question from a newcomer could need both?"
+
+
 def cmd_link(args):
-    """Multi-hop abstract: link sections on a similar subject though they share no name. The embedding model reads the
-    reader's short notes on each section, and is outside the comparison (DECISIONS 2026-10-31)."""
+    """Link sections on the same subject though they share no name (DECISIONS 2026-11-03). The embedding model reads each
+    section's summary and shortlists its closest sections in other files; JEV keeps the pairs it judges to share a subject.
+    Tested on the sections Kanwal's several-piece questions need: 30% of those pairs found, against 11% by the earlier links;
+    JEV at 0.3 removed 1,084 links and none of those pairs. The embedding model is outside the comparison."""
     from sentence_transformers import SentenceTransformer
+    from typesafe_sdk import Noul
     kg = KnowledgeGraph.load(WORK / "graph.json")
     kg.relationships = [r for r in kg.relationships if r.type != "subject_similar"]
-    notes = [" ".join([(n.get_property("supports") or {}).get("about", "")] + [str(x) for x in n.get_property("themes") or []])
-             for n in kg.nodes]
-    v = SentenceTransformer("sentence-transformers/all-mpnet-base-v2").encode(notes, normalize_embeddings=True)
+    texts = [n.get_property("summary") or "" for n in kg.nodes]
+    if not all(texts):
+        raise SystemExit("every section needs a summary: run the read step first")
+    v = SentenceTransformer("sentence-transformers/all-mpnet-base-v2").encode(texts, normalize_embeddings=True)
     sims = v @ v.T
-    count = 0
+    pairs = set()
     for i, a in enumerate(kg.nodes):
-        others = [j for j in sims[i].argsort()[::-1] if doc_of(kg.nodes[j]) != doc_of(a) and j > i][:2]
-        for j in others:
-            if sims[i, j] >= args.similar:
-                kg.relationships.append(Relationship(source=a, target=kg.nodes[j], type="subject_similar",
-                                                     properties={"overlapped_items": [(a.get_property("supports") or {}).get("about", "")]}))
-                count += 1
+        others = [j for j in sims[i].argsort()[::-1] if doc_of(kg.nodes[j]) != doc_of(a)][:LINK_TOP]
+        pairs |= {tuple(sorted((i, int(j)))) for j in others}
+    pairs = sorted(pairs)
+    scores = jev_many([({"section A": texts[a], "section B": texts[b]}, {"same": Noul(instructions=SAME_SUBJECT)}) for a, b in pairs])
+    count = 0
+    for (a, b), s in zip(pairs, scores):
+        if s["same"] >= LINK_MIN:
+            node = kg.nodes[a]
+            kg.relationships.append(Relationship(source=node, target=kg.nodes[b], type="subject_similar",
+                                                 properties={"overlapped_items": [(node.get_property("supports") or {}).get("about", "")]}))
+            count += 1
     kg.save(WORK / "graph.json")
-    print("subject links", count)
+    print(f"subject links {count} of {len(pairs)} shortlisted")
+
+
+CHAIN = ("Does passage B use a specific result, value or output that passage A produces, so that a real task needs A's "
+         "step first and then B's?")
+COMPARE = "Do both passages describe different options for the same job, so that someone choosing could ask how they differ?"
+
+
+def linked_pairs(kg):
+    """Every pair of sections from different files linked by a shared name or a similar subject."""
+    out = {}
+    for r in kg.relationships:
+        if r.type in ("entities_overlap", "subject_similar") and doc_of(r.source) != doc_of(r.target):
+            out.setdefault(tuple(sorted((str(r.source.id), str(r.target.id)))), r)
+    return out
+
+
+def cmd_screen(args):
+    """JEV reads every linked pair: is it a chain? a comparison? It writes nothing and decides nothing alone: it only orders
+    what the writer tries first. Saved to screen.json."""
+    from typesafe_sdk import Noul
+    kg = KnowledgeGraph.load(WORK / "graph.json")
+    nodes = {str(n.id): n for n in kg.nodes}
+    pairs = list(linked_pairs(kg))
+    text = lambda i: nodes[i].get_property("page_content")
+    p = jev_many([({"passage A": text(a), "passage B": text(b)}, {"chain": Noul(instructions=CHAIN), "compare": Noul(instructions=COMPARE)})
+                  for a, b in pairs])
+    out = {"pairs": [{"ids": list(ab), **s} for ab, s in zip(pairs, p)]}
+    (WORK / "screen.json").write_text(json.dumps(out), encoding="utf-8")
+    print(len(pairs), "pairs:", sum(x["chain"] >= PAIR_MIN for x in out["pairs"]), "chains,",
+          sum(x["compare"] >= PAIR_MIN for x in out["pairs"]), "comparisons")
 
 
 def cmd_read(args):
@@ -197,12 +321,15 @@ def cmd_read(args):
     nodes = [Node(type=NodeType.CHUNK, properties={"page_content": s["text"], "document_metadata":
              {"doc": s["doc"], "start": s["start"], "end": s["end"], "has_list": s["has_list"]}}) for s in secs]
     kg = KnowledgeGraph(nodes=nodes)
-    llm = llm_factory(READER, client=client_for(READER))
-    apply_transforms(kg, [Parallel(NERExtractor(llm=llm), ThemesExtractor(llm=llm),
-                                   SupportsExtractor(llm=llm, prompt=SupportsPrompt()))],
-                     run_config=RunConfig(max_workers=32, timeout=120, max_retries=3))
+    llm = WriterLLM(READER)                               # the same connector as the writer: replies may hold code
+    apply_transforms(kg, [NotesExtractor(llm=llm, prompt=NotesPrompt())], run_config=RunConfig(max_workers=32, timeout=120, max_retries=3))
+    missing = 0
+    for node in kg.nodes:
+        missing += not node.get_property("notes")
+        spread_notes(node)
+    print("sections without notes", missing)
     print("links", link_shared_names(kg))
-    kg.save(WORK / "graph.json")
+    kg.save(WORK / args.out)
     print(Counter(k for n in kg.nodes for k, v in (n.get_property("supports") or {}).items() if v is True))
     print(json.dumps(usage))
 
@@ -341,16 +468,26 @@ class PairCopy(MultiHopSpecificQuerySynthesizer):
     seed: int = SEED
 
     def get_node_clusters(self, knowledge_graph):
+        """(sections, shared items) to write from. Chains and comparisons go best-screened first (cmd_screen); the rest, and
+        anything below the screen's bar, follow in a seeded, file-spread order."""
+        rng = random.Random(f"{self.seed}{self.recipe.name}")
+        screen = json.loads((WORK / "screen.json").read_text(encoding="utf-8")) if (WORK / "screen.json").exists() else None
         wanted = "subject_similar" if self.recipe.link == "subject" else self.relation_type
-        pairs = [(r.source, r, r.target) for r in knowledge_graph.relationships
+        pairs = [([r.source, r.target], r.properties["overlapped_items"]) for r in knowledge_graph.relationships
                  if r.type == wanted and doc_of(r.source) != doc_of(r.target)]
-        return spread(pairs, lambda p: doc_of(p[0]), random.Random(f"{self.seed}{self.recipe.name}"))
+        pairs = spread(pairs, lambda p: doc_of(p[0][0]), rng)
+        key = SCREENED.get(self.recipe.name)
+        if key and screen:
+            score = {tuple(sorted(x["ids"])): x[key] for x in screen["pairs"]}
+            best = lambda p: score.get(tuple(sorted((str(p[0][0].id), str(p[0][1].id)))), 0)
+            pairs = sorted((p for p in pairs if best(p) >= PAIR_MIN), key=lambda p: -best(p)) + [p for p in pairs if best(p) < PAIR_MIN]
+        return pairs
 
     async def _generate_scenarios(self, n, knowledge_graph, persona_list, callbacks):
         out = []
         rng = random.Random(f"{self.seed}{self.recipe.name}terms")
-        for a, rel, b in self.get_node_clusters(knowledge_graph):
-            out.append(MultiHopScenario(combinations=[rng.choice(rel.properties["overlapped_items"])], nodes=[a, b], persona=pick_persona(rng),
+        for group, items in self.get_node_clusters(knowledge_graph):
+            out.append(MultiHopScenario(combinations=[rng.choice(items)], nodes=group, persona=pick_persona(rng),
                                         style=QueryStyle.PERFECT_GRAMMAR, length=pick_length(rng, self.recipe)))
             if len(out) >= n:
                 break
@@ -407,7 +544,7 @@ def cmd_write(args):
     rows = []
     for recipe in recipes:                                # one run per recipe: RAGAS rounds shares, we want exact counts
         gen = TestsetGenerator(llm=llm, embedding_model=object(), knowledge_graph=kg, persona_list=list(ALL_PERSONAS.values()))
-        ts = gen.generate(testset_size=args.per_recipe or max(MIN_DRAFTS, DRAFTS_PER_QUESTION * MIX[recipe.name]), query_distribution=[(copy_for(recipe, llm), 1.0)],
+        ts = gen.generate(testset_size=args.per_recipe or max(MIN_DRAFTS, DRAFTS_BY_RECIPE.get(recipe.name, DRAFTS_PER_QUESTION) * MIX[recipe.name]), query_distribution=[(copy_for(recipe, llm), 1.0)],
                           run_config=RunConfig(max_workers=24, timeout=180, max_retries=3), raise_exceptions=False)
         for s in ts.samples:
             e = s.eval_sample
@@ -433,15 +570,16 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("read")
     r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--out", default="graph.json")
     w = sub.add_parser("write")
     w.add_argument("--per-recipe", type=int, default=0, help="0 writes four times the target mix")
     w.add_argument("--only", default="")
     w.add_argument("--add", action="store_true", help="replace only the written recipes, keep the others")
-    k = sub.add_parser("link")
-    k.add_argument("--similar", type=float, default=0.6)
+    sub.add_parser("screen")
+    sub.add_parser("link")
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    {"read": cmd_read, "write": cmd_write, "link": cmd_link}[a.cmd](a)
+    {"read": cmd_read, "write": cmd_write, "link": cmd_link, "screen": cmd_screen}[a.cmd](a)
 
 
 if __name__ == "__main__":
