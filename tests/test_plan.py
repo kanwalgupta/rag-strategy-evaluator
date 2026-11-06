@@ -61,6 +61,21 @@ def test_a_plan_must_use_two_to_four_sections_from_two_files():
     assert plan.valid(ok.model_copy(update={"shape": "chain", "link": "the router object"}), group, secs)
 
 
+def test_a_planned_spread_question_asks_one_thing_within_the_word_limit():
+    secs = [sec("a.md", "A"), sec("b.md", "B")]
+    ok = Plan(shape="spread", need="What kinds of paid leave can employees take?", sections=[1, 2], gives=["a", "b"], link="")
+    assert plan.valid(ok, [0, 1], secs)
+    assert not plan.valid(ok.model_copy(update={"need": "How do I claim expenses, and who approves overtime?"}), [0, 1], secs)
+    assert not plan.valid(ok.model_copy(update={"need": " ".join(["word"] * (plan.NEED_WORDS + 1)) + "?"}), [0, 1], secs)
+
+
+def test_the_planner_sees_worked_examples_with_their_passages():
+    secs = [sec("a.md", "A"), sec("b.md", "B")]
+    seen = []
+    plan.plan_groups([[0, 1]], secs, lambda system, user, schema: seen.append(user))
+    assert seen[0].count("GOOD example") == 2 and seen[0].count("BAD example") == 2 and "Part 1 (page 1)" in seen[0]
+
+
 def test_planning_keeps_valid_plans_in_the_planned_order_and_counts_the_rest():
     secs = [sec("a.md", "A", "text A"), sec("b.md", "B", "text B"), sec("c.md", "C", "text C")]
     seen = []

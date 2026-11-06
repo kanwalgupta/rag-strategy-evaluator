@@ -71,13 +71,15 @@ def test_composed_questions_are_written_with_the_rule_for_their_kind():
         async def agenerate(self, prompt, response_model):
             self.prompts.append(prompt)
             return c.Composed(skip=False, query="Where was the author of Silent River born?", description="the author of Silent River")
-    q1 = {"query": "Who wrote Silent River?", "answer": "Jane Holt."}
-    q2 = {"query": "Where was Jane Holt born?", "answer": "Lisbon."}
+    q1 = {"query": "Who wrote Silent River?", "answer": "Jane Holt.", "span": {"text": "written by Jane Holt"}}
+    q2 = {"query": "Where was Jane Holt born?", "answer": "Lisbon.", "span": {"text": "born in Lisbon"}}
     links = [{"kind": "chain", "persona": "New developer", "words": "Jane Holt", "pieces": [q1, q2]},
              {"kind": "spread", "persona": "New developer", "need": "learn about her", "pieces": [q1, q2]}]
     llm = ComposeLLM()
     rows = asyncio.run(c.write_all(links, llm, random.Random(1)))
-    assert [r["query"] for r in rows] == ["Where was the author of Silent River born?"] * 2 and rows[0]["pieces"] == [q1, q2]
-    chain = next(p for p in llm.prompts if "Question 2: Where was Jane Holt born?" in p)
-    spread = next(p for p in llm.prompts if "The need: learn about her" in p)
-    assert "Rewrite question 2" in chain and "Rewrite question 2" not in spread and "never two needs" in spread
+    assert [r["query"] for r in rows] == ["Where was the author of Silent River born?", "learn about her"] and rows[0]["pieces"] == [q1, q2]
+    assert len(llm.prompts) == 1                                     # the planner already wrote the spread question
+    chain = llm.prompts[0]
+    assert "Rewrite question 2" in chain and "Question 2: Where was Jane Holt born?" in chain
+    assert "Lewiston" in chain or "Hefferline" in chain or "Rovelli" in chain or "Schmeichel" in chain    # real chain examples
+    assert chain.count("BAD example") == 2

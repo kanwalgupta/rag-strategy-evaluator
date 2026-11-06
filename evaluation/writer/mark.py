@@ -20,6 +20,7 @@ from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, TypeSafeClient
 from evaluation import check_questions
 from evaluation.parse import READABLE, parse
 from evaluation.splits import assign_splits
+from evaluation.writer import trace
 from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
 from evaluation.writer.settings import AUDIENCE, CORPUS, DOCS, LENGTHS, MAX_PARAPHRASE, READER, ROOT, WORK
 from evaluation.writer.spans import (OUTDATED, clean_span, exact_copies, heading_trail, in_prose, key_terms, leans_back, locate,
@@ -93,7 +94,9 @@ def ask(system, user, schema, model=JUDGE, effort="medium"):
         usage[key + "calls"] += 1
         usage[key + "in"] += r.usage.input_tokens
         usage[key + "out"] += r.usage.output_tokens
-    return None if r.stop_reason == "refusal" else r.parsed_output
+    out = None if r.stop_reason == "refusal" else r.parsed_output
+    trace.record("model", model=model, effort=effort, prompt=user, reply=trace.reply_of(out), stop=r.stop_reason)
+    return out
 
 
 class Solved(BaseModel):
@@ -179,6 +182,8 @@ def kind_of(question):
 def span_at(sec, quote, corpus):
     pos = locate(quote, corpus[sec["doc"]], sec["start"], sec["end"])
     if not pos:
+        if quote and quote.strip():
+            trace.record("quote not in the file: thrown away", doc=sec["doc"], section_start=sec["start"], quote=quote)
         return None
     a, b = clean_span(corpus[sec["doc"]], *pos)
     return {"doc": sec["doc"], "start": a, "end": b, "text": corpus[sec["doc"]][a:b]} if a < b else None
@@ -236,7 +241,11 @@ def jev_bands(question, secs):
     """Kanwal's three bands. Below DROP_BELOW: dropped. Up to KEEP_FROM: Sonnet decides. From KEEP_FROM: kept, and a small model
     only finds the words. Best scores first, at most MAX_PAGES in all."""
     scored = sorted(zip(help_scores(question, secs), range(len(secs))), key=lambda x: -x[0])[:MAX_PAGES]
-    return [secs[i] for p, i in scored if p >= KEEP_FROM], [secs[i] for p, i in scored if DROP_BELOW <= p < KEEP_FROM]
+    high, middle = [secs[i] for p, i in scored if p >= KEEP_FROM], [secs[i] for p, i in scored if DROP_BELOW <= p < KEEP_FROM]
+    trace.record("JEV bands", question=question, of=len(secs),
+                 high=[(secs[i]["doc"], secs[i]["start"], round(p, 3)) for p, i in scored if p >= KEEP_FROM],
+                 middle=[(secs[i]["doc"], secs[i]["start"], round(p, 3)) for p, i in scored if DROP_BELOW <= p < KEEP_FROM])
+    return high, middle
 
 
 @timed("find copies, including its scan")
@@ -273,6 +282,10 @@ def find_copies(row, spans, used, secs, corpus, pool, others=False):
         if len(span["text"]) >= MIN_EXACT:
             piece += [c for c in exact_copies(span["text"], corpus)
                       if any(s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"] for s in high + middle)]
+    for i, f in enumerate(found, 1):
+        if len(f) > MAX_COPIES:
+            trace.record("copies cut by the limit", question=row["query"], piece=i, found=len(f), kept=MAX_COPIES,
+                         dropped=[(c["doc"], c["start"]) for c in f[MAX_COPIES:]])
     found = [f[:MAX_COPIES] for f in found]
     if others:
         row["_alternatives"] = alternatives
@@ -784,6 +797,7 @@ def main():
             k, v = line.strip().split("=", 1)
             os.environ.setdefault(k, v)
     client, jev = anthropic.Anthropic(max_retries=8), TypeSafeClient()   # retries ride out rate limits
+    print("trace:", trace.start(WORK, "mark"))
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", type=int, default=0, help="rows per recipe; 0 uses the target mix")
     ap.add_argument("--in", dest="infile", default="written.jsonl")

@@ -37,6 +37,7 @@ from ragas.testset.transforms.engine import Parallel
 from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesExtractor
 
 from evaluation.parse import READABLE, parse
+from evaluation.writer import trace
 from evaluation.writer.plan import own_trail, spread_examples
 from evaluation.writer.recipes import MIX, OUTSIDE_BUILD, RECIPES, TEST_LINKS
 from evaluation.writer.settings import (DOCS, DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, QUESTIONS, ROOT,
@@ -243,6 +244,8 @@ def jev_many(jobs):
             return await asyncio.gather(*[one(c, s, q) for s, q in jobs])
     out = asyncio.run(run())
     print(f"JEV {spent['calls']} calls, ${spent['in'] * 0.042 / 1e6:.2f}")
+    for (state, questions), scores in zip(jobs, out):              # what was scored and the score, without the long texts
+        trace.record("JEV score", state={k: str(v)[:200] for k, v in state.items()}, scores=scores)
     return out
 
 
@@ -554,7 +557,9 @@ class WriterLLM(InstructorBaseRagasLLM):
         s["calls"] += 1
         s["in"] += r.usage.prompt_tokens
         s["out"] += r.usage.completion_tokens
-        return parsed or r.choices[0].message.parsed
+        out = parsed or r.choices[0].message.parsed
+        trace.record("model", model=self.model, prompt=prompt, reply=trace.reply_of(out))
+        return out
 
 
 def copy_for(recipe, llm):
@@ -781,6 +786,7 @@ def main():
     sub.add_parser("link")
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
+    print("trace:", trace.start(WORK, f"generate-{a.cmd}"))
     {"read": cmd_read, "write": cmd_write, "write-plans": cmd_write_plans, "link": cmd_link, "screen": cmd_screen}[a.cmd](a)
 
 

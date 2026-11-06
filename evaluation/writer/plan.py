@@ -20,6 +20,7 @@ GROUP_MAX = 12                                        # sections per group the p
 PER_FILE = 4                                          # sections one file may give a group: one page filled 8 of 12 (groups, 2026-11-04)
 MIN_NEIGHBOURS = 2                                    # a section with fewer related sections in other files starts no group
 MIN_SECTIONS, MAX_SECTIONS = 2, 4                     # sections one question may need (Kanwal agreed, a setting)
+NEED_WORDS = 20                                       # longest planned question; Kanwal's middleware question has 10 words
 PLANS_PER_GROUP = 2                                   # sample of 3 plans: all joined two or three needs, none was a chain; the
                                                       # prompt now asks for one need and a chain where the group holds one
 WEIGHT = {"page_link": 3, "subject_similar": 2, "entities_overlap": 1}   # an author's own link says most, a shared name least
@@ -144,29 +145,31 @@ class Plans(BaseModel):
 PLANNER = f"You plan test questions for a search system over a set of documents read by {AUDIENCE}. You use only what you are shown."
 
 
-def planner_prompt(group, secs, persona, examples, n=PLANS_PER_GROUP):
+def planner_prompt(group, secs, persona, shown, n=PLANS_PER_GROUP):
+    """Spread questions only: the planner writes the question itself (DECISIONS 2026-11-05). Chains come from proven one-page
+    questions in compose.py. shown is the worked examples drawn for this call (examples.py)."""
     listed = "\n\n".join(f"[{k}] file: {secs[i]['doc']} | headings: {secs[i]['trail']}\nsummary: {secs[i]['summary']}\n"
                          f"themes: {', '.join(secs[i]['themes'])}" for k, i in enumerate(group, 1))
-    shown = "\n".join(f"- {q}" for q in examples)
     return (f"Person: {persona}: {ROLES[persona]} You know what this person knows about their field, and you do not know what these "
             f"documents say.\n\nSections, each with the headings above it and a summary:\n\n{listed}\n\n"
-            f"Real questions people asked whose answers needed several pages, for their tone and shape only. Take no topic from them:\n{shown}\n\n"
-            f"Plan up to {n} questions this person would really ask while doing their work, each needing {MIN_SECTIONS} to {MAX_SECTIONS} of these "
-            "sections from at least two different files. Two shapes:\n"
-            "- chain: the person needs a specific result of one section, such as a name, value, object or setting it gives, in order to use "
-            "another. Not steps simply done one after another, such as write a file and then run it. List the section giving the result first.\n"
-            "- spread: one need whose full answer is spread over the sections, such as the different ways, options or kinds for one job. "
-            "Each section adds its own part.\n"
-            "If these sections hold a real chain, make one of your plans a chain; if they hold none, plan no chain. "
-            "For each plan: shape (chain or spread); need, the person's one need in one sentence, never two needs joined with 'and'; sections, their numbers; gives, what each "
-            "listed section adds, in the same order, in a few words; link, for a chain the result the first gives that the next needs, "
-            "otherwise empty. Every section must add something the answer needs: do not pad. Use only what the summaries state. If no "
-            "combination is a question this person would really ask, return no plans.")
+            "Worked examples, from other documents. Learn the shape a real person's question takes; take no topic or wording from them.\n\n"
+            f"{shown}\n\n"
+            f"Plan up to {n} questions this person would really ask while doing their work, each one need whose full answer is spread over "
+            f"{MIN_SECTIONS} to {MAX_SECTIONS} of these sections from at least two different files, such as the kinds, ways or options for one "
+            "job, each section adding its own part. For each plan: shape, always spread; need, the question itself, exactly as this person "
+            f"would type it: one thing only, at most {NEED_WORDS} words, asking about the one job or category in their own words, never "
+            "listing the parts and never two asks joined with 'and'; sections, their numbers; gives, what each listed section adds, in the "
+            "same order, in a few words; link, empty. Every section must add a part the answer needs: do not pad. Use only what the "
+            "summaries state. If no combination is a question this person would really ask, return no plans.")
 
 
 def valid(plan, group, secs):
-    """Plain Python: the numbers exist, are 2 to 4, come from at least two files, and each has what it gives."""
+    """Plain Python: the numbers exist, are 2 to 4, come from at least two files, and each has what it gives. A spread question
+    asks one thing within the word limit: the planner's first needs joined two asks in 12 of 22 (DECISIONS 2026-11-05)."""
+    from evaluation.writer.examples import one_ask
     if plan.shape not in ("chain", "spread") or not plan.need.strip():
+        return False
+    if plan.shape == "spread" and (not one_ask(plan.need) or len(plan.need.split()) > NEED_WORDS):
         return False
     if not MIN_SECTIONS <= len(set(plan.sections)) == len(plan.sections) <= MAX_SECTIONS:
         return False
@@ -185,14 +188,16 @@ def pick_persona(rng):
 def plan_groups(groups, secs, ask, seed=SEED, pool=None, over=lambda: False):
     """Sonnet plans from each group's summaries. Returns (plans, rejected count). The summary only chooses sections: the writer
     reads the full sections, and the marking proves every piece from the files. A group asked after the budget is spent is skipped."""
+    from evaluation.writer import examples
     rng = random.Random(f"{seed}plan")
-    examples = spread_examples()
+    own = examples.corpus_spread()
     personas = [pick_persona(rng) for _ in groups]
+    shown = [examples.pick("spread", rng, own) for _ in groups]          # drawn in order: repeatable
 
     def one(k):
         if over():
             return k, []
-        r = ask(PLANNER, planner_prompt(groups[k], secs, personas[k], examples), Plans)
+        r = ask(PLANNER, planner_prompt(groups[k], secs, personas[k], shown[k]), Plans)
         return k, (r.plans if r else [])
     mapper = pool.map if pool else map
     out, rejected = [], 0
@@ -231,6 +236,8 @@ def main():
     from evaluation.writer.generate import load_env
     load_env()
     mark.client = anthropic.Anthropic(max_retries=8)
+    from evaluation.writer import trace
+    print("trace:", trace.start(WORK, "plan"))
     index = {s["id"]: i for i, s in enumerate(secs)}
     groups = [[index[x] for x in grp] for grp in json.loads((WORK / "groups.json").read_text(encoding="utf-8"))["groups"]]
     with ThreadPoolExecutor(8) as pool:
