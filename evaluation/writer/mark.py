@@ -18,16 +18,13 @@ from pydantic import BaseModel
 from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, TypeSafeClient
 
 from evaluation import check_questions
-from evaluation.parse import parse
+from evaluation.parse import READABLE, parse
 from evaluation.splits import assign_splits
 from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
-from evaluation.writer.settings import AUDIENCE, LENGTHS, MAX_PARAPHRASE, READER
+from evaluation.writer.settings import AUDIENCE, CORPUS, DOCS, LENGTHS, MAX_PARAPHRASE, READER, ROOT, WORK
 from evaluation.writer.spans import (OUTDATED, clean_span, exact_copies, heading_trail, in_prose, key_terms, leans_back, locate,
                                      says_silent, sections, shared_words, spread_out, writer_voice)
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-DOCS = ROOT / "evaluation" / "fastapi" / "docs"
-WORK = ROOT / "evaluation" / "fastapi" / "generated"
 JUDGE = "claude-sonnet-5-5"
 SMALL = "claude-sonnet-5-5"                           # reads sections JEV is sure of; Haiku accepted weak sentences (a setting, to retest)
 DROP_BELOW = 0.7                                      # sections JEV scores lower are dropped (dev: 93% of known sections kept)
@@ -131,7 +128,7 @@ class Reader(BaseModel):
 
 def load_corpus():
     corpus, secs = {}, []
-    for p in sorted(DOCS.glob("*.md")):
+    for p in sorted(p for p in DOCS.iterdir() if p.suffix.lower() in READABLE):
         text = open(p, encoding="utf-8", newline="").read()
         corpus[p.name] = text
         secs += [{"doc": n, "start": a, "end": b, "text": text[a:b]} for n, a, b in sections(p.name, text, parse(p.name, text))]
@@ -869,7 +866,7 @@ def main():
                                                    "kept": len(ids), "processed": len(log)}, indent=1), encoding="utf-8")
     print({k: round(v) for k, v in times.items()}, f"total {time.perf_counter() - started:.0f}s")
     print(dict(usage), f"Sonnet ${usage['in'] * 2 / 1e6 + usage['out'] * 10 / 1e6:.2f}, JEV ${usage['jev_in'] * 0.042 / 1e6:.2f}")
-    check_questions.FILES = {str(path.relative_to(ROOT)).replace(os.sep, "/"): ("qw-", "fastapi")}
+    check_questions.FILES = {str(path.relative_to(ROOT)).replace(os.sep, "/"): ("qw-", CORPUS)}
     check_questions.main()
 
 

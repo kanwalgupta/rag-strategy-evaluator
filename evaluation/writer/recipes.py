@@ -43,13 +43,16 @@ RECIPES = [
     Recipe("planned-chain", "chained", "Ask what the plan's need describes, as this person would. One question only: never two needs joined with 'and'. The answer must need every passage: a result of one passage is needed to use the next. Do not name the link between them. If the passages do not support the plan, skip. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share.", pair=True, link="plan"),
     Recipe("planned-spread", "list", "Ask what the plan's need describes, as this person would: one need whose answer is spread over the passages, each adding its own part. One question only: never two needs joined with 'and'. Do not say how many parts there are. If the passages do not support the plan, skip. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share.", pair=True, link="plan"),
     Recipe("abstract", "list", "Ask one broad question, built on the themes given, whose answer needs all the passages. One question only: never two needs joined with 'and'. Each passage must add a part. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share; if they share no real subject, skip.", pair=True, link="abstract"),
+    # The composer's pool (DECISIONS 2026-11-05): one-page questions whose answer names something another page may ask about.
+    Recipe("pool", "fact", "Ask one question this person would ask whose answer is a specific named thing the passage states: a person, place, organisation, event, policy, form, product, option or term. The answer is short and names it. Quote the words that state it.", link="pool"),
     Recipe("blind", "list", "Asked from the person and the headings only; the passages that answer it are found afterwards.", pair=True, link="blind"),
 ]
 TEST_LINKS = {"plan", "abstract", "blind"}            # written outside the normal build, by generate.py write-plans and write --only abstract
+OUTSIDE_BUILD = TEST_LINKS | {"pool"}                  # never written by a normal build; the pool is written with write --only pool
 
 # How many finished questions of each recipe: the proportions of the 107 checked questions, at least 5 of each kind and trap so
 # it can be compared (a setting).
 MIX = {"how-to": 10, "yes/no": 8, "why": 8, "fact": 6, "exact term": 6, "list": 3, "comparison": 5, "chained": 5, "broad": 4, "scattered": 8,
        "paraphrase": 7, "false-premise": 7, "exclusion-list": 3, "exclusion-elsewhere": 3, "exclusion-claim": 3, "chronology": 4,
        "chronology-across": 1, "partly-answerable": 7, "unanswerable": 6, "conflicting": 1,
-       "planned-chain": 0, "planned-spread": 0, "abstract": 0, "blind": 0}
+       "planned-chain": 0, "planned-spread": 0, "abstract": 0, "blind": 0, "pool": 0}

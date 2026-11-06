@@ -13,4 +13,4 @@ docs/*
 .env
 
 # question writer working files
-evaluation/fastapi/generated/
+evaluation/*/generated/

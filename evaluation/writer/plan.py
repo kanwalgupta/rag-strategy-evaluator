@@ -9,16 +9,12 @@ import posixpath
 import random
 import re
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from pydantic import BaseModel
 
-from evaluation.writer.settings import AUDIENCE, PERSONAS, persona_weights
+from evaluation.writer.settings import AUDIENCE, DOCS, PERSONAS, QUESTIONS, WORK, persona_weights
 from evaluation.writer.spans import heading_trail
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-WORK = ROOT / "evaluation" / "fastapi" / "generated"
-QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
 SEED = 42
 GROUP_MAX = 12                                        # sections per group the planner reads: enough to combine, few enough to read well
 PER_FILE = 4                                          # sections one file may give a group: one page filled 8 of 12 (groups, 2026-11-04)
@@ -71,7 +67,7 @@ def load_sections():
     for n in g["nodes"]:
         p, meta = n["properties"], n["properties"]["document_metadata"]
         if meta["doc"] not in corpus:
-            corpus[meta["doc"]] = (ROOT / "evaluation" / "fastapi" / "docs" / meta["doc"]).read_text(encoding="utf-8")
+            corpus[meta["doc"]] = (DOCS / meta["doc"]).read_text(encoding="utf-8")
         trail = own_trail(corpus[meta["doc"]], meta["start"])
         index[n["id"]] = len(secs)
         secs.append({"id": n["id"], "doc": meta["doc"], "start": meta["start"], "text": p["page_content"], "summary": p.get("summary", ""),
@@ -127,6 +123,8 @@ def spread_examples(limit=6):
             pieces.setdefault(g.get("piece", 0), set()).add(g["doc"])
         if r["split"] == "dev" and len(pieces) > 1 and not set.intersection(*pieces.values()):
             out.append(r)
+    if not out:                                       # a set with no such questions yet: its hand-written dev questions, for tone
+        out = [r for r in rows if r["split"] == "dev" and r["source"] == "hand-written"]
     out.sort(key=lambda r: (r["source"] != "hand-written", r["id"]))
     return [r["question"] for r in out[:limit]]
 

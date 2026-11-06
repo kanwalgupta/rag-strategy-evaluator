@@ -60,5 +60,24 @@ def test_planned_and_blind_rows_are_written_from_the_full_sections():
 
 
 def test_the_test_recipes_stay_out_of_a_normal_build():
-    assert all(MIX[r.name] == 0 for r in RECIPES if r.link in g.TEST_LINKS)
+    assert all(MIX[r.name] == 0 for r in RECIPES if r.link in g.OUTSIDE_BUILD)
     assert sum(MIX.values()) == 105
+
+
+def test_composed_questions_are_written_with_the_rule_for_their_kind():
+    from evaluation.writer import compose as c
+
+    class ComposeLLM(FakeLLM):
+        async def agenerate(self, prompt, response_model):
+            self.prompts.append(prompt)
+            return c.Composed(skip=False, query="Where was the author of Silent River born?", description="the author of Silent River")
+    q1 = {"query": "Who wrote Silent River?", "answer": "Jane Holt."}
+    q2 = {"query": "Where was Jane Holt born?", "answer": "Lisbon."}
+    links = [{"kind": "chain", "persona": "New developer", "words": "Jane Holt", "pieces": [q1, q2]},
+             {"kind": "spread", "persona": "New developer", "need": "learn about her", "pieces": [q1, q2]}]
+    llm = ComposeLLM()
+    rows = asyncio.run(c.write_all(links, llm, random.Random(1)))
+    assert [r["query"] for r in rows] == ["Where was the author of Silent River born?"] * 2 and rows[0]["pieces"] == [q1, q2]
+    chain = next(p for p in llm.prompts if "Question 2: Where was Jane Holt born?" in p)
+    spread = next(p for p in llm.prompts if "The need: learn about her" in p)
+    assert "Rewrite question 2" in chain and "Rewrite question 2" not in spread and "never two needs" in spread

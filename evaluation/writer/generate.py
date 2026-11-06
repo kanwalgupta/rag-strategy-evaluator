@@ -12,7 +12,6 @@ import re
 import typing as t
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
 
 from openai import AsyncOpenAI, BadRequestError
 from pydantic import BaseModel
@@ -37,16 +36,13 @@ from ragas.testset.transforms.base import LLMBasedExtractor
 from ragas.testset.transforms.engine import Parallel
 from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesExtractor
 
-from evaluation.parse import parse
+from evaluation.parse import READABLE, parse
 from evaluation.writer.plan import own_trail, spread_examples
-from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
-from evaluation.writer.settings import DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, SEARCH_SHARE, persona_weights
+from evaluation.writer.recipes import MIX, OUTSIDE_BUILD, RECIPES, TEST_LINKS
+from evaluation.writer.settings import (DOCS, DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, QUESTIONS, ROOT,
+                                        SEARCH_SHARE, WORK, persona_weights)
 from evaluation.writer.spans import CHANGE, in_prose, sections
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-DOCS = ROOT / "evaluation" / "fastapi" / "docs"
-QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
-WORK = ROOT / "evaluation" / "fastapi" / "generated"
 READER, WRITER = "gpt-6-luna", "gpt-6.1-sol"
 SEED = 42
 HUB_SHARE = 0.03                                      # a name in more than 3% of sections links too much to mean anything
@@ -193,7 +189,7 @@ def spread_notes(node):
 
 def corpus_sections():
     out = []
-    for path in sorted(DOCS.glob("*.md")):
+    for path in sorted(p for p in DOCS.iterdir() if p.suffix.lower() in READABLE):
         text = open(path, encoding="utf-8", newline="").read()
         elements = parse(path.name, text)
         for name, a, b in sections(path.name, text, elements):
@@ -573,7 +569,7 @@ def copy_for(recipe, llm):
 def cmd_write(args):
     kg = KnowledgeGraph.load(WORK / "graph.json")
     llm = WriterLLM(WRITER)
-    wanted = (lambda r: r.name in args.only.split(",")) if args.only else (lambda r: MIX[r.name] and r.link not in TEST_LINKS)
+    wanted = (lambda r: r.name in args.only.split(",")) if args.only else (lambda r: MIX[r.name] and r.link not in OUTSIDE_BUILD)
     recipes = [r for r in RECIPES if wanted(r)]
     rows = []
     for recipe in recipes:                                # one run per recipe: RAGAS rounds shares, we want exact counts
