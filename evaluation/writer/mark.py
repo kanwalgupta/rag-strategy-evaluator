@@ -20,7 +20,7 @@ from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, TypeSafeClient
 from evaluation import check_questions
 from evaluation.parse import parse
 from evaluation.splits import assign_splits
-from evaluation.writer.recipes import MIX, RECIPES
+from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
 from evaluation.writer.settings import AUDIENCE, LENGTHS, MAX_PARAPHRASE, READER
 from evaluation.writer.spans import (OUTDATED, clean_span, exact_copies, heading_trail, in_prose, key_terms, leans_back, locate,
                                      says_silent, sections, shared_words, spread_out, writer_voice)
@@ -42,6 +42,7 @@ JEV_SCANS_AT_ONCE = 6                                 # full-corpus JEV scans in
 MAX_COPIES = 15                                        # places kept per piece; repeated code otherwise marks dozens
 CHECKS_VERSION = "17"                                  # raise when the marking logic changes; saved results of older versions are ignored
 GATHER_FILES = 2                                      # a scattered answer's pieces come from at least this many files
+SPREAD_LINKS = {"gather"} | TEST_LINKS                 # rows meant to need pieces from different files
 MAX_EXTRA = 9                                         # further items an answer may gain from the scan; more means it can't be marked whole
                                                       # (Kanwal's spread-out keys hold up to 10 pieces)
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
@@ -652,7 +653,7 @@ def build_row(row, recipe, secs, corpus, pool):
             return None, "not really two pieces: stitched together"
         if recipe.name == "comparison" and not real_comparison(row, used):
             return None, "not a comparison: two topics side by side"
-        if recipe.name == "chained" and not real_chain(row, used):
+        if recipe.kind == "chained" and not real_chain(row, used):
             return None, "not a chain: the last step stands alone"
         if recipe.name == "chronology-across" and not real_order(row, used):
             return None, "not chronology: no order or time in both"
@@ -705,7 +706,7 @@ def build_row(row, recipe, secs, corpus, pool):
         if grew:                                        # what was added must be needed too (review: complete ran after the drop test)
             spans = drop_unneeded(row, spans)
             answer = expected(row, spans)
-        if recipe.link == "gather" and len({s["doc"] for s in spans}) < GATHER_FILES:
+        if recipe.link in SPREAD_LINKS and len({s["doc"] for s in spans}) < GATHER_FILES:
             return None, "not scattered: every item is in one file"
         if says_silent(answer):
             return None, "says the documents are silent, without proof"
@@ -733,7 +734,7 @@ def build_row(row, recipe, secs, corpus, pool):
     out = {**base, "type": "lookup", "gold": gold, "reference_answer": gold[0]["text"], "expected_answer": answer, "note": "; ".join(notes)}
     if len(gold) > 1:
         out["gold_mode"] = "all" if many else "any"
-    if recipe.link == "gather" and not spread_out(out):  # with its copies, one file could still answer it all
+    if recipe.link in SPREAD_LINKS and not spread_out(out):  # with its copies, one file could still answer it all
         return None, "not scattered: one file holds every piece"
     return out, "kept"
 

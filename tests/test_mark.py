@@ -277,3 +277,30 @@ def test_a_why_question_about_a_change_is_not_checked_for_old_ways(judge):
     judge["outdated"] = True
     r = row("why", query="Why was the status code setting changed?", contexts=[doc])
     assert mark.build_row(r, BY_NAME["why"], secs, corpus, Pool)[1] != "the answer is a way the documents say was replaced"
+
+
+def two_part(monkeypatch):
+    monkeypatch.setattr(mark, "solve", lambda row, used: mark.Solved(
+        answer="Both.", parts=["`status_code=201`", "a temporary response object"], missing=""))
+
+
+def test_a_planned_spread_row_needs_pieces_from_two_files(judge, monkeypatch):
+    two_part(monkeypatch)
+    r = row("planned-spread", query="What are the ways to set the response code?", contexts=[DOC_A, DOC_B],
+            link_quotes=["status_code=201", "response code"])
+    built, why = build(r)
+    assert why == "kept" and built["gold_mode"] == "all" and {g["doc"] for g in built["gold"]} == {"a.md", "b.md"}
+
+
+def test_a_planned_chain_is_checked_as_a_chain(judge, monkeypatch):
+    two_part(monkeypatch)
+    judge["feeds"] = False
+    r = row("planned-chain", query="Which object changes the code I set?", contexts=[DOC_A, DOC_B], link_quotes=["status_code=201", "response code"])
+    assert build(r)[1] == "not a chain: the last step stands alone"
+    judge["feeds"] = True
+    assert build(r)[1] == "kept"
+
+
+def test_a_blind_row_answered_from_one_file_is_rejected(judge, monkeypatch):
+    r = row("blind", query="What are the ways to set the response code?", contexts=[DOC_A, DOC_B], link_quotes=["status_code=201", "response code"])
+    assert build(r)[1] == "not really two pieces: quotes from one place"

@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 from pydantic import BaseModel
 from ragas import SingleTurnSample
 from ragas.llms import llm_factory
@@ -26,6 +26,7 @@ from ragas.testset.graph import KnowledgeGraph, Node, NodeType, Relationship
 from ragas.testset.persona import Persona
 from ragas.testset.synthesizers.base import QueryLength, QueryStyle
 from ragas.testset.synthesizers.generate import TestsetGenerator
+from ragas.testset.synthesizers.multi_hop.abstract import MultiHopAbstractQuerySynthesizer
 from ragas.testset.synthesizers.multi_hop.base import MultiHopScenario
 from ragas.testset.synthesizers.multi_hop.prompts import QueryConditions
 from ragas.testset.synthesizers.multi_hop.specific import MultiHopSpecificQuerySynthesizer
@@ -37,7 +38,8 @@ from ragas.testset.transforms.engine import Parallel
 from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesExtractor
 
 from evaluation.parse import parse
-from evaluation.writer.recipes import MIX, RECIPES
+from evaluation.writer.plan import own_trail, spread_examples
+from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
 from evaluation.writer.settings import DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, SEARCH_SHARE, persona_weights
 from evaluation.writer.spans import CHANGE, in_prose, sections
 
@@ -364,7 +366,9 @@ Real questions, for their plain tone only. Take no topic or wording from them:
 
 def style_examples(recipe):
     """Real questions to imitate: dev rows only, so the holdout stays unseen. Kanwal's first; LLM rows he approved where
-    he wrote none of this type."""
+    he wrote none of this type. The test recipes for several pages see real questions whose answers needed several pages."""
+    if recipe.link in TEST_LINKS:
+        return "\n".join(f"- {q}" for q in spread_examples(MAX_STYLE))
     rows = [json.loads(line) for line in open(QUESTIONS, encoding="utf-8")]
     rows = [r for r in rows if r["split"] == "dev"]
     tag = recipe.tags[0] if recipe.tags else None
@@ -505,6 +509,28 @@ class PairCopy(MultiHopSpecificQuerySynthesizer):
             "style": scenario.style.value})
 
 
+@dataclass
+class AbstractCopy(MultiHopAbstractQuerySynthesizer):
+    """RAGAS's own way to several pages, as the baseline of the test (DECISIONS 2026-11-04): clusters of sections joined by
+    similar subjects, a theme combination chosen by RAGAS's prompts, then our writing prompt so the row has quotes to mark.
+    Length and form are set as for every other recipe, so only the way of choosing sections differs."""
+    recipe: t.Any = None
+    seed: int = SEED
+
+    def get_node_clusters(self, knowledge_graph, n=1):
+        return knowledge_graph.find_n_indirect_clusters(n, relationship_condition=lambda r: r.type == "subject_similar", depth_limit=3)
+
+    async def _generate_scenarios(self, n, knowledge_graph, persona_list, callbacks):
+        rng = random.Random(f"{self.seed}{self.recipe.name}")
+        out = await super()._generate_scenarios(n, knowledge_graph, persona_list, callbacks)
+        for s in out:
+            s.length = pick_length(rng, self.recipe)
+            s.style = QueryStyle.PERFECT_GRAMMAR
+        return out
+
+    _generate_sample = PairCopy._generate_sample
+
+
 class WriterLLM(InstructorBaseRagasLLM):
     """A connector for RAGAS's own LLM interface, so every writing call stays inside RAGAS's prompt path. RAGAS's default
     connector goes through a helper library that takes a code block inside an answer for the reply itself, and answers
@@ -519,13 +545,20 @@ class WriterLLM(InstructorBaseRagasLLM):
         raise NotImplementedError("the writer is async")
 
     async def agenerate(self, prompt, response_model):
-        r = await self.client.chat.completions.parse(model=self.model, response_format=response_model,
-                                                     messages=[{"role": "user", "content": prompt}])
+        messages = [{"role": "user", "content": prompt}]
+        try:
+            r = await self.client.chat.completions.parse(model=self.model, response_format=response_model, messages=messages)
+            parsed = None
+        except BadRequestError as e:                      # a RAGAS reply with a free-form mapping can't be a strict schema
+            if "Invalid schema" not in str(e):
+                raise
+            r = await self.client.chat.completions.create(model=self.model, response_format={"type": "json_object"}, messages=messages)
+            parsed = response_model.model_validate_json(r.choices[0].message.content)
         s = usage.setdefault(self.model, {"calls": 0, "in": 0, "out": 0})
         s["calls"] += 1
         s["in"] += r.usage.prompt_tokens
         s["out"] += r.usage.completion_tokens
-        return r.choices[0].message.parsed
+        return parsed or r.choices[0].message.parsed
 
 
 def copy_for(recipe, llm):
@@ -533,14 +566,15 @@ def copy_for(recipe, llm):
     lengths = ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
     prompt.instruction = COMMON.format(rule=recipe.rule, style=style_examples(recipe), lengths=lengths)
     prompt.examples = []
-    cls = PairCopy if recipe.pair else SingleCopy
+    cls = AbstractCopy if recipe.link == "abstract" else PairCopy if recipe.pair else SingleCopy
     return cls(name=recipe.name, llm=llm, recipe=recipe, generate_query_reference_prompt=prompt)
 
 
 def cmd_write(args):
     kg = KnowledgeGraph.load(WORK / "graph.json")
     llm = WriterLLM(WRITER)
-    recipes = [r for r in RECIPES if not args.only or r.name in args.only.split(",")]
+    wanted = (lambda r: r.name in args.only.split(",")) if args.only else (lambda r: MIX[r.name] and r.link not in TEST_LINKS)
+    recipes = [r for r in RECIPES if wanted(r)]
     rows = []
     for recipe in recipes:                                # one run per recipe: RAGAS rounds shares, we want exact counts
         gen = TestsetGenerator(llm=llm, embedding_model=object(), knowledge_graph=kg, persona_list=list(ALL_PERSONAS.values()))
@@ -556,12 +590,178 @@ def cmd_write(args):
                          "contexts": [c.split("\n\n", 1)[1] if c.startswith("<") else c for c in e.reference_contexts]})
         print(recipe.name, Counter("failed" if r.get("failed") else "skip" if r.get("skip") else "written"
                                    for r in rows if r["recipe"] == recipe.name))
-    path = WORK / "written.jsonl"
-    if args.add and path.exists():
-        done = {r.name for r in recipes}
+    save_rows(WORK / args.out, rows, {r.name for r in recipes}, args.add)
+    print(json.dumps(usage))
+
+
+def save_rows(path, rows, done, add):
+    """Write the rows; with add, rows of other recipes already in the file are kept."""
+    if add and path.exists():
         rows = [r for r in map(json.loads, open(path, encoding="utf-8")) if r["recipe"] not in done] + rows
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+class PlanInput(BaseModel):
+    persona: str
+    need: str
+    gives: list[str]
+    link: str
+    context: list[str]
+    query_length: str
+    query_style: str
+
+
+class PlanWrite(PydanticPrompt[PlanInput, Written]):
+    input_model = PlanInput
+    output_model = Written
+
+
+class BlindInput(BaseModel):
+    persona: str
+    headings: list[str]
+    query_length: str
+    query_style: str
+
+
+class BlindQuestion(BaseModel):
+    query: str
+
+
+class BlindAsk(PydanticPrompt[BlindInput, BlindQuestion]):
+    instruction = """You are the persona given, working with a tool, and you see only the headings of some of its documentation pages, never their text.
+- Write one question you would really ask while doing your work, about one need that these pages probably answer between them.
+- One question only: never two needs joined with 'and'.
+- You know what this person knows about their field, and you do not know what these pages say. Assume nothing about the answer.
+- Use your own words. Take no more words from the headings than a person who skimmed them would.
+- The question must make sense alone: never say "these pages" or "the docs".
+- query_length sets how long the question is: {lengths}. Count the words.
+- query_style is the form: "Perfect grammar" is a full sentence; "Web search like queries" is a few keywords typed into a search box.
+Real questions whose answers needed several pages, for their plain tone only. Take no topic or wording from them:
+{style}"""
+    input_model = BlindInput
+    output_model = BlindQuestion
+
+
+class FindInput(BaseModel):
+    question: str
+    passages: list[str]
+
+
+class FoundPart(BaseModel):
+    passage: int
+    quote: str
+
+
+class Found(BaseModel):
+    answered: bool
+    answer: str
+    parts: list[FoundPart]
+
+
+class BlindFind(PydanticPrompt[FindInput, Found]):
+    instruction = """Find the answer to the question in the numbered passages, numbered from 1 in the order given.
+- Use only what the passages state. Add nothing from your own knowledge.
+- answered is true only if the passages together answer the whole question.
+- parts: for every passage that gives a needed part of the answer, its number and the exact words, copied character for character.
+  Leave out passages that only repeat a part another passage already gives.
+- answer is the answer, as a direct reply to the person. Never write "the passage"."""
+    input_model = FindInput
+    output_model = Found
+
+
+def plan_prompt(recipe):
+    prompt = PlanWrite()
+    lengths = ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
+    prompt.instruction = (COMMON.format(rule=recipe.rule, style=style_examples(recipe), lengths=lengths)
+                          + "\nThe plan (need, gives, link) was made from summaries of the passages: write from the passages themselves.")
+    prompt.examples = []
+    return prompt
+
+
+def blind_prompt():
+    prompt = BlindAsk()
+    lengths = ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
+    prompt.instruction = BlindAsk.instruction.format(lengths=lengths, style=style_examples(next(r for r in RECIPES if r.name == "blind")))
+    prompt.examples = []
+    find = BlindFind()
+    find.examples = []
+    return prompt, find
+
+
+def blind_row(query, found, passages, base):
+    """The found parts become the row; passages giving nothing are dropped. Returns (row, outcome)."""
+    if not found or not found.answered or not found.parts:
+        return {**base, "query": query, "skip": True}, "not answered by these sections"
+    used = sorted({p.passage for p in found.parts if 1 <= p.passage <= len(passages)})
+    if len(used) < 2:
+        return {**base, "query": query, "skip": True}, "answered from one section"
+    quotes = [next(p.quote for p in found.parts if p.passage == k) for k in used]
+    return {**base, "skip": False, "query": query, "answer": found.answer, "quote": " || ".join(p.quote for p in found.parts),
+            "absent_part": "", "search_terms": [], "excluded": "", "trap_quote": "", "link_quotes": quotes,
+            "contexts": [passages[k - 1] for k in used]}, "written"
+
+
+def cmd_write_plans(args):
+    """Planned rows from plans.jsonl and blind rows from groups.json, both written by the writer model (DECISIONS 2026-11-04)."""
+    kg = KnowledgeGraph.load(WORK / "graph.json")
+    text = {str(n.id): n.get_property("page_content") for n in kg.nodes}
+    trail = {str(n.id): heading_from(n.get_property("document_metadata")) for n in kg.nodes}
+    llm = WriterLLM(WRITER)
+    by_name = {r.name: r for r in RECIPES}
+    plans = [json.loads(line) for line in open(WORK / "plans.jsonl", encoding="utf-8")] if args.plans else []
+    groups = json.loads((WORK / "groups.json").read_text(encoding="utf-8"))["groups"][:args.blind]
+    rng = random.Random(f"{SEED}write-plans")
+    rows, outcomes = asyncio.run(write_plans_and_blind(llm, by_name, plans, groups, text, trail, rng))
+    save_rows(WORK / args.out, rows, {"planned-chain", "planned-spread", "blind"} if plans else {"blind"}, args.add)
+    print(Counter(outcomes))
     print(json.dumps(usage))
+
+
+@functools.lru_cache(maxsize=None)
+def doc_text(doc):
+    return (DOCS / doc).read_text(encoding="utf-8")
+
+
+def heading_from(meta):
+    """What a blind question sees of a section: its headings, never its text."""
+    return own_trail(doc_text(meta["doc"]), meta["start"])
+
+
+async def write_plans_and_blind(llm, by_name, plans, groups, text, trail, rng):
+    gate = asyncio.Semaphore(16)
+    prompts = {name: plan_prompt(by_name[name]) for name in ("planned-chain", "planned-spread")}
+    ask, find = blind_prompt()
+
+    async def planned(p):
+        recipe = by_name["planned-chain" if p["shape"] == "chain" else "planned-spread"]
+        length = pick_length(rng, recipe)
+        base = {"recipe": recipe.name, "persona": p["persona"], "length": length.value, "style": QueryStyle.PERFECT_GRAMMAR.value}
+        async with gate:
+            try:
+                r = await prompts[recipe.name].generate(llm=llm, data=PlanInput(
+                    persona=f"{p['persona']}: {ALL_PERSONAS[p['persona']].role_description}", need=p["need"], gives=p["gives"],
+                    link=p["link"], context=p["contexts"], query_length=length.value, query_style=base["style"]))
+            except Exception as e:
+                return {**base, "failed": True, "why": f"{type(e).__name__}: {str(e)[:160]}"}, "failed"
+        return {**base, **r.model_dump(), "contexts": p["contexts"]}, "skip" if r.skip else "written"
+
+    async def blind(ids):
+        recipe = by_name["blind"]
+        persona = pick_persona(rng)
+        length = pick_length(rng, recipe)
+        style = pick_style(rng, by_name["how-to"], length)
+        base = {"recipe": "blind", "persona": persona.name, "length": length.value, "style": style.value}
+        async with gate:
+            try:
+                q = await ask.generate(llm=llm, data=BlindInput(persona=f"{persona.name}: {persona.role_description}",
+                                                                headings=[trail[i] for i in ids], query_length=length.value, query_style=style.value))
+                f = await find.generate(llm=llm, data=FindInput(question=q.query, passages=[text[i] for i in ids]))
+            except Exception as e:
+                return {**base, "failed": True, "why": f"{type(e).__name__}: {str(e)[:160]}"}, "failed"
+        return blind_row(q.query, f, [text[i] for i in ids], base)
+
+    done = await asyncio.gather(*[planned(p) for p in plans], *[blind(g) for g in groups])
+    return [r for r, _ in done], [f"{r['recipe']}: {o}" for r, o in done]
 
 
 def main():
@@ -575,11 +775,17 @@ def main():
     w.add_argument("--per-recipe", type=int, default=0, help="0 writes four times the target mix")
     w.add_argument("--only", default="")
     w.add_argument("--add", action="store_true", help="replace only the written recipes, keep the others")
+    w.add_argument("--out", default="written.jsonl")
+    p = sub.add_parser("write-plans", help="planned rows from plans.jsonl and blind rows from groups.json (plan.py)")
+    p.add_argument("--plans", action="store_true", help="write every plan in plans.jsonl")
+    p.add_argument("--blind", type=int, default=0, help="blind questions, one from each of the first N groups")
+    p.add_argument("--add", action="store_true")
+    p.add_argument("--out", default="written_test.jsonl")
     sub.add_parser("screen")
     sub.add_parser("link")
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    {"read": cmd_read, "write": cmd_write, "link": cmd_link, "screen": cmd_screen}[a.cmd](a)
+    {"read": cmd_read, "write": cmd_write, "write-plans": cmd_write_plans, "link": cmd_link, "screen": cmd_screen}[a.cmd](a)
 
 
 if __name__ == "__main__":

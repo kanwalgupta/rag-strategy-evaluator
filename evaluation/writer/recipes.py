@@ -13,7 +13,9 @@ class Recipe:
     tags: tuple = ()
     outcome: str = "answer"                           # answer | partly | unanswerable | false-premise
     link: str = "name"                                 # pair recipes: "name" = shared name; "subject" = similar subject (embeddings);
-                                                      # "gather" = one section asks, and marking gathers the items other files add
+                                                      # "gather" = one section asks, and marking gathers the items other files add;
+                                                      # "plan" = sections planned together first (plan.py); "abstract" = RAGAS's
+                                                      # theme clusters; "blind" = asked from headings, answer found afterwards
 
 
 RECIPES = [
@@ -37,10 +39,17 @@ RECIPES = [
     Recipe("partly-answerable", "how-to", "Ask a two-part question. The passage answers the first part. The second part is natural and on the same topic, but no document of this kind would likely answer it, such as a limit, a default, a cost or a comparison with an outside tool. answer covers the first part and says the second is not covered. quote answers the first part. absent_part is the second part. search_terms are several single words a document answering it would use. In answer, say 'the documents' for the missing part.", "how_to", tags=("partly-answerable",), outcome="partly"),
     Recipe("unanswerable", "how-to", "Ask something specific a real person would ask on this topic that the passage does not answer, though it sounds like it might. Use whichever form fits: how, what, which or yes/no. answer says the documents do not cover it. quote is the nearby text that sounds right but does not answer. absent_part is the whole question. search_terms are several single words a document answering it would use. Pick something this passage's neighbours are unlikely to cover: a limit, an internal detail, or a comparison with an outside tool.", outcome="unanswerable"),
     Recipe("conflicting", "fact", "Only if the two passages state different things about the same fact: ask about that fact, and quote each version, separated by ' || '. Old and new versions are not a conflict. Otherwise skip.", pair=True, tags=("conflicting",)),
+    # Test of three ways to write chained and spread-out questions (DECISIONS 2026-11-04); none is in the target mix yet.
+    Recipe("planned-chain", "chained", "Ask what the plan's need describes, as this person would. One question only: never two needs joined with 'and'. The answer must need every passage: a result of one passage is needed to use the next. Do not name the link between them. If the passages do not support the plan, skip. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share.", pair=True, link="plan"),
+    Recipe("planned-spread", "list", "Ask what the plan's need describes, as this person would: one need whose answer is spread over the passages, each adding its own part. One question only: never two needs joined with 'and'. Do not say how many parts there are. If the passages do not support the plan, skip. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share.", pair=True, link="plan"),
+    Recipe("abstract", "list", "Ask one broad question, built on the themes given, whose answer needs all the passages. One question only: never two needs joined with 'and'. Each passage must add a part. Quote from every passage, separated by ' || '. link_quotes holds one quote from each passage showing what they share; if they share no real subject, skip.", pair=True, link="abstract"),
+    Recipe("blind", "list", "Asked from the person and the headings only; the passages that answer it are found afterwards.", pair=True, link="blind"),
 ]
+TEST_LINKS = {"plan", "abstract", "blind"}            # written outside the normal build, by generate.py write-plans and write --only abstract
 
 # How many finished questions of each recipe: the proportions of the 107 checked questions, at least 5 of each kind and trap so
 # it can be compared (a setting).
 MIX = {"how-to": 10, "yes/no": 8, "why": 8, "fact": 6, "exact term": 6, "list": 3, "comparison": 5, "chained": 5, "broad": 4, "scattered": 8,
        "paraphrase": 7, "false-premise": 7, "exclusion-list": 3, "exclusion-elsewhere": 3, "exclusion-claim": 3, "chronology": 4,
-       "chronology-across": 1, "partly-answerable": 7, "unanswerable": 6, "conflicting": 1}
+       "chronology-across": 1, "partly-answerable": 7, "unanswerable": 6, "conflicting": 1,
+       "planned-chain": 0, "planned-spread": 0, "abstract": 0, "blind": 0}
