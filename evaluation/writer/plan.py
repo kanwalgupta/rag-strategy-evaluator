@@ -258,6 +258,8 @@ def main():
     p.add_argument("--shape", default="spread", choices=["spread", "comparison"])
     p.add_argument("--out", default="plans.jsonl")
     p.add_argument("--sample", type=int, default=0, help="plan only this many groups, drawn at random (seeded): a test sample")
+    p.add_argument("--start", type=int, default=0, help="first group to plan, so a new run uses groups no earlier run used")
+    p.add_argument("--count", type=int, default=0, help="number of groups to plan from --start (0: all)")
     a = ap.parse_args()
     secs, links = load_sections()
     if a.cmd == "groups":
@@ -278,6 +280,7 @@ def main():
     print("trace:", trace.start(WORK, "plan"))
     index = {s["id"]: i for i, s in enumerate(secs)}
     groups = [[index[x] for x in grp] for grp in json.loads((WORK / "groups.json").read_text(encoding="utf-8"))["groups"]]
+    groups = groups[a.start:a.start + a.count if a.count else None]
     if a.sample:
         groups = random.Random(f"{SEED}sample").sample(groups, min(a.sample, len(groups)))
     with ThreadPoolExecutor(8) as pool:
