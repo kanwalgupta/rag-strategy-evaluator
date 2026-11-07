@@ -90,6 +90,33 @@ def test_planning_keeps_valid_plans_in_the_planned_order_and_counts_the_rest():
     assert "about A" in seen[0] and "text A" not in seen[0]                   # the planner reads summaries, never the full text
 
 
+def test_a_comparison_plan_names_two_sections_in_two_files_and_its_point():
+    secs = [sec("a.md", "A"), sec("b.md", "B"), sec("c.md", "C")]
+    ok = Plan(shape="comparison", need="Do both annual and sick leave need a manager's approval?", sections=[1, 2],
+              gives=["annual: yes", "sick: no"], link="manager's approval")
+    assert plan.valid(ok, [0, 1, 2], secs)
+    assert not plan.valid(ok.model_copy(update={"sections": [1, 2, 3], "gives": list("abc")}), [0, 1, 2], secs)   # exactly two
+    assert not plan.valid(ok.model_copy(update={"link": ""}), [0, 1, 2], secs)                                  # names its point
+    assert not plan.valid(ok.model_copy(update={"need": "How does annual leave work, and how is sick leave paid?"}), [0, 1, 2], secs)
+    longer = " ".join(["word"] * (plan.NEED_WORDS + 3)) + "?"                    # two names take words: allowed for a comparison
+    assert plan.valid(ok.model_copy(update={"need": longer}), [0, 1, 2], secs)
+    assert not plan.valid(ok.model_copy(update={"need": " ".join(["word"] * (plan.COMPARE_WORDS + 1)) + "?"}), [0, 1, 2], secs)
+
+
+def test_comparison_planning_asks_for_one_closed_point_and_keeps_only_comparisons():
+    secs = [sec("a.md", "A"), sec("b.md", "B")]
+    seen = []
+
+    def ask(system, user, schema):
+        seen.append(user)
+        return Plans(plans=[Plan(shape="comparison", need="Do both A and B allow it?", sections=[1, 2], gives=["a", "b"], link="allowed"),
+                            Plan(shape="spread", need="What are the ways?", sections=[1, 2], gives=["a", "b"], link="")])
+    plans, _ = plan.plan_groups([[0, 1]], secs, ask, shape="comparison")
+    assert [p["shape"] for p in plans] == ["comparison"]
+    assert "one specific point" in seen[0] and "never an open 'how do they differ'" in seen[0] and "GOOD example" not in seen[0]
+    assert "Never compare two of the documents' own worked examples" in seen[0]
+
+
 def test_planning_stops_asking_once_the_budget_is_spent():
     secs = [sec("a.md", "A"), sec("b.md", "B")]
     calls = []

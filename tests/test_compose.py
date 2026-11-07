@@ -156,6 +156,21 @@ def test_the_one_door_asks_only_for_further_parts_and_rejects_signposts_and_diag
     assert "only points to another page" in sent[0] and "not from diagram" in sent[0]
 
 
+def test_a_judge_sees_the_document_and_headings_of_a_passage_but_the_key_does_not():
+    guide = "# Staff guide\n\n## Leave\n\n### Sick leave\n\nEmployees may take 10 days."
+    corpus = {"staff_guide.md": guide, "Fresno.txt": "There were 158,349 households."}
+    at = guide.index("Employees")
+    assert c.where("staff_guide.md", at, corpus) == "Document: staff guide | Headings: Staff guide > Leave > Sick leave"
+    assert c.where("Fresno.txt", 0, corpus) == "Document: Fresno"                    # no headings: the file name is the title
+    span = {"doc": "Fresno.txt", "start": 0, "end": 30, "text": "There were 158,349 households."}
+    shown = c.labelled(span, corpus)
+    assert shown["text"].startswith("[Document: Fresno]\n") and span["text"] == "There were 158,349 households."
+    assert (shown["doc"], shown["start"], shown["end"]) == (span["doc"], span["start"], span["end"])
+    sent = []
+    c.prove_section("How large are households?", {**span, "end": 30}, corpus, door_mark([], sent=sent))
+    assert "Passage (Document: Fresno)" in sent[0]
+
+
 def test_a_quote_too_short_for_its_fact_is_asked_for_once_more_in_full_and_judged_again():
     corpus = {"tips.txt": TIPS}
     short = fake_mark().span_at(TIPS_SEC, "Use a pen for forms.", corpus)
@@ -235,7 +250,8 @@ def test_with_read_once_places_come_from_the_reading_and_a_page_giving_every_pie
     assert why == "kept" and ("people.txt", "moved to Paris", 1) in [(g["doc"], g["text"], g["piece"]) for g in built["gold"]]
     monkeypatch.setattr(c, "read_once", fake({("books.txt", 0): {0, 1}}))
     assert checked("What is known about her?", full_mark(), kind="spread")[1] == "one page gives the whole answer: books.txt"
-    assert checked("What is known about her?", full_mark(reader_check=lambda q, a, s: ("TRUE", "") if s != [SECS[0]] else ("NOT GIVEN", "")),
+    page_1 = lambda s: [(x["doc"], x["start"], x["end"]) for x in s] == [(SECS[0]["doc"], 0, SECS[0]["end"])]
+    assert checked("What is known about her?", full_mark(reader_check=lambda q, a, s: ("NOT GIVEN", "") if page_1(s) else ("TRUE", "")),
                    kind="spread")[1] == "kept"                                                # the reader must confirm the page
 
 
@@ -324,6 +340,13 @@ def test_a_spread_question_gains_an_item_another_page_gives_and_is_dropped_when_
     assert checked("What is known about her?", full_mark(), kind="spread")[1].startswith("too scattered")
 
 
+def test_a_comparison_keeps_its_two_facts_as_a_closed_key_and_must_really_compare(monkeypatch):
+    monkeypatch.setattr(c, "grow_key", lambda *a: pytest.fail("a comparison's key is closed: nothing is searched for"))
+    built, why = checked("Were Silent River and its author both from Lisbon?", full_mark(real_comparison=lambda q, h: True), kind="comparison")
+    assert why == "kept" and built["kind"] == "comparison" and [g["piece"] for g in built["gold"]] == [1, 2]
+    assert checked("Were they both from Lisbon?", full_mark(real_comparison=lambda q, h: False), kind="comparison")[1].startswith("not a comparison")
+
+
 def test_a_spread_question_one_page_answers_whole_is_rejected_but_not_one_with_some_of_the_items():
     both = {"doc": "x.txt", "start": 0, "end": 9, "text": "Jane Holt"}
     page = {"doc": "x.txt", "start": 0, "end": 40, "text": "Jane Holt wrote Silent River; born in Lisbon."}
@@ -332,7 +355,8 @@ def test_a_spread_question_one_page_answers_whole_is_rejected_but_not_one_with_s
     def mark(verdict):
         return full_mark(jev_bands=lambda q, s: ([page], []),
                          ask=lambda system, user, schema: c.Link(yes=True, quote="Jane Holt wrote") if schema is c.Link else None,
-                         span_at=lambda sec, quote, corp: both, reader_check=lambda q, a, s: (verdict if s == [both] else "TRUE", "q"))
+                         span_at=lambda sec, quote, corp: both,
+                         reader_check=lambda q, a, s: (verdict if [(x["doc"], x["start"]) for x in s] == [("x.txt", 0)] else "TRUE", "q"))
     assert c.one_page_whole({"query": "q?"}, "a", [page], corpus, SimpleNamespace(map=lambda f, xs: [f(x) for x in xs]), mark("TRUE")) == both
     assert checked("What is known about her?", mark("TRUE"), kind="spread")[1] == "one page gives the whole answer: x.txt"
     assert checked("What is known about her?", mark("NOT GIVEN"), kind="spread")[1] == "kept"     # the page has only some items

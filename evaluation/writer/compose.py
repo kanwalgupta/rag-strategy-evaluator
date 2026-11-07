@@ -17,8 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel
 
+from pathlib import Path
+
 from evaluation.writer import trace
 from evaluation.writer.settings import LENGTHS, WORK
+from evaluation.writer.spans import heading_trail
 
 HUB_SHARE = 0.03                                      # a name in more than 3% of sections means everything (as in the read step)
 CHAIN_PER_ANSWER = 3                                  # chains kept per proven answer, so one popular name doesn't fill the set
@@ -119,20 +122,39 @@ SAME_THING = ("Passage A:\n{pa}\n\nQuestion 1: {q1}\nAnswer 1, from passage A: {
 # 'follow the Stream JSON Lines tutorial' and a cut flowchart entered keys by the second door, which had neither rule.
 # Parts are what the question asks for, not every fact: asked for 'every part, one fact each', the reader gave 38 facts for 'ways
 # to stream data', most of them details of one way, and 6 of 8 sample questions were rejected as too scattered (sample A, 2026-11-07).
-PARTS_OF_QUESTION = ("Question: {query}\n\n{known}Passage:\n{passage}\n\nWhich parts of the answer does this passage itself state{beyond}? A "
+PARTS_OF_QUESTION = ("Question: {query}\n\n{known}Passage ({place}):\n{passage}\n\nWhich parts of the answer does this passage itself state{beyond}? A "
                      "part is one of the things the question asks for: an item, way, option, reason, step, condition or fact it asks about. "
                      "Details of how a part works, its settings, caveats and examples are not separate parts. Give every such part this "
                      "passage states, one each. Leave out a part the passage only mentions in passing, a neighbouring topic, and a line that "
                      "only points to another page or section for it. For each part: quote, the exact words of the passage that state it, "
                      "copied character for character, as many consecutive sentences as needed to state the whole part and no more, taken from "
                      "its sentences, not from diagram, table or code lines unless the question asks for code; fact, that part in one plain "
-                     "sentence that makes sense alone and says nothing the quote does not state. If none, return an empty list.")
-FULLER = ("Question: {query}\n\nFact: {fact}\n\nShort quote: {quote}\n\nSection:\n{passage}\n\nThe short quote does not state the whole fact "
+                     "sentence that makes sense alone, naming what it is about, and says nothing beyond the quote, except that the subject may "
+                     "be taken from the document's title or headings shown with the passage. If none, return an empty list.")
+FULLER = ("Question: {query}\n\nFact: {fact}\n\nShort quote: {quote}\n\nSection ({place}):\n{passage}\n\nThe short quote does not state the whole fact "
           "on its own. Copy, character for character, the shortest consecutive text from the section that contains the short quote and "
           "states the whole fact. If the section does not state the whole fact, return an empty quote.")
 ONE_TASK = ("A person's need: {need}\n\n{passages}\n\nThis person has this one need in one situation. Which of these passages would they "
             "really use to meet it? Leave out a passage that only mentions the same words, covers a neighbouring topic, or answers a different "
             "need. For each passage kept, give its letter and quote the words that serve the need, exactly as written.")
+
+
+def where(doc, start, corpus):
+    """What every reader of a document knows about a passage: which document it is in and the headings above it. Many passages
+    never repeat their subject (a census paragraph 'There were 158,349 households' under the article 'Fresno'; a policy line
+    'Employees may take 10 days' under 'Sick leave'), so judged alone their fact can't be tied to anything (comparison sample,
+    DECISIONS 2026-11-07). Retrieval benchmarks pair passages with their document title the same way (DPR, arXiv 2004.04906).
+    Any format: the file name is the title when there is no heading. Shown to the judges only; keys stay the passage text."""
+    title = re.sub(r"_+", " ", Path(doc).stem).strip()
+    text = corpus.get(doc, "")
+    line = text.find("\n", start)
+    trail = heading_trail(text, len(text) if line < 0 else line) if text else ""
+    return f"Document: {title}" + (f" | Headings: {trail}" if trail else "")
+
+
+def labelled(s, corpus):
+    """A passage or span with its document and headings above it, for a judge's prompt only, never for a key."""
+    return {**s, "text": f"[{where(s['doc'], s['start'], corpus)}]\n{s['text']}"}
 
 
 def squash(text):
@@ -170,12 +192,13 @@ def confirm(query, fact, span, sec, corpus, mark):
     section ('Now go to /docs' without the next sentence saying what is there was refused, sample A, 2026-11-07) and the wider
     quote, which must contain the first, is judged again. Returns the span that proves the fact, or None."""
     ask = f"{query} (one part of the answer)"
-    if mark.reader_check(ask, fact, [span])[0] == "TRUE":
+    if mark.reader_check(ask, fact, [labelled(span, corpus)])[0] == "TRUE":
         return span
-    r = mark.ask(mark.READER_STANDARD, FULLER.format(query=query, fact=fact, quote=span["text"], passage=sec["text"]), Fuller)
+    r = mark.ask(mark.READER_STANDARD, FULLER.format(query=query, fact=fact, quote=span["text"], passage=sec["text"],
+                                                     place=where(sec["doc"], sec["start"], corpus)), Fuller)
     wide = mark.span_at(sec, r.quote, corpus) if r and r.quote.strip() else None
     if wide and wide["start"] <= span["start"] and wide["end"] >= span["end"] and wide != span \
-            and mark.reader_check(ask, fact, [wide])[0] == "TRUE":
+            and mark.reader_check(ask, fact, [labelled(wide, corpus)])[0] == "TRUE":
         return wide
     return None
 
@@ -186,7 +209,8 @@ def prove_section(query, sec, corpus, mark, known=(), check=True):
     is {fact, span, doc, sec_start}. check=False leaves the reader check to the caller, which first drops repeats."""
     listed = "".join(f"{i}. {f}\n" for i, f in enumerate(known, 1))
     r = mark.ask(mark.READER_STANDARD, PARTS_OF_QUESTION.format(
-        query=query, passage=sec["text"], known=f"Facts already in the answer:\n{listed}\n" if known else "",
+        query=query, passage=sec["text"], place=where(sec["doc"], sec["start"], corpus),
+        known=f"Facts already in the answer:\n{listed}\n" if known else "",
         beyond=", beyond the facts already in the answer" if known else ""), Parts)
     out = []
     for p in (r.parts if r else []):
@@ -298,7 +322,7 @@ def one_page_whole(q, answer, secs, corpus, pool, mark):
     def judge(sec):
         r = mark.ask(mark.READER_STANDARD, WHOLE.format(query=q["query"], answer=answer, doc=sec["doc"], passage=sec["text"]), Link)
         span = mark.span_at(sec, r.quote, corpus) if r and r.yes and r.quote.strip() else None
-        return span if span and mark.reader_check(q["query"], answer, [span])[0] == "TRUE" else None
+        return span if span and mark.reader_check(q["query"], answer, [labelled(span, corpus)])[0] == "TRUE" else None
     return next((s for s in pool.map(judge, high + middle) if s), None)
 
 
@@ -335,6 +359,7 @@ class Sames(BaseModel):
     pairs: list[Same]
 
 
+TAG = ""            # prefix for a run's files (--tag), so a test run keeps the other runs' files
 READ_ONCE = False   # version B (DECISIONS 2026-11-06): each section read once, facts matched without re-reading; a setting until tested
 
 
@@ -407,19 +432,24 @@ def check_composed(row, secs, corpus, pool, mark):
     # No 'does one section answer it?' check here: it rejected 3 of Kanwal's 5 real multi-file questions (a page listing some
     # items looked complete). The pieces are known, so the copy search below asks piece by piece, and 'one file holds every
     # piece' rejects what one page really answers (DECISIONS 2026-11-05).
-    if not mark.natural_pair(q, home):
+    shown = [labelled(h, corpus) for h in home]          # judges see each passage's document and headings; keys do not
+    if not mark.natural_pair(q, shown):
         return None, "not really several pieces: stitched together"
     if row["kind"] == "chain":
-        if not mark.real_chain(q, home):
+        if not mark.real_chain(q, shown):
             return None, "not a chain: the last step stands alone"
         ok, note = mark.absent(row["description"], q, secs, pool, f"Does this passage name something other than {row['name']} that this "
                                "description also fits", skip={(home[0]["doc"], home[0]["start"])})
         if not ok:
             return None, f"description fits something else too: {note[-60:]}"
+    if row["kind"] == "comparison" and not mark.real_comparison(q, shown):
+        return None, "not a comparison: two topics side by side, or one page states both"
     facts, once = None, READ_ONCE and row["kind"] == "spread"
-    if row["kind"] == "spread":     # every item the question asks for, wherever it is. Without it 'ways to stream data' kept 2 of
-        pieces = [{"fact": p["answer"], "span": p["span"]} for p in row["pieces"]]          # 4 ways (2026-11-05)
-        if once:
+    if row["kind"] in ("spread", "comparison"):     # every item the question asks for, wherever it is. Without it 'ways to stream
+        pieces = [{"fact": p["answer"], "span": p["span"]} for p in row["pieces"]]          # data' kept 2 of 4 ways (2026-11-05)
+        if row["kind"] == "comparison":             # closed: the key is the two facts and their places, nothing to grow
+            added = 0
+        elif once:
             pieces, added, cover, note = read_once(q, pieces, home, secs, corpus, pool, mark)
         else:
             pieces, added = grow_key(q, pieces, home, secs, corpus, pool, mark)
@@ -433,19 +463,19 @@ def check_composed(row, secs, corpus, pool, mark):
         pieces = [pieces[k] for k in keep]
         spans, facts = [p["span"] for p in pieces], [p["fact"] for p in pieces]
         home = [next(s for s in secs if s["doc"] == x["doc"] and s["start"] <= x["start"] < s["end"]) for x in spans]
-    answer = mark.expected(q, spans)
+    answer = mark.expected(q, [labelled(s, corpus) for s in spans])
     if mark.writer_voice(answer) or mark.says_silent(answer):
         return None, "writer voice or silence in the answer"
-    verdict, why = mark.reader_check(query, answer, spans)
+    verdict, why = mark.reader_check(query, answer, [labelled(s, corpus) for s in spans])
     if verdict != "TRUE":
         return None, f"reader check {verdict}: {why[:80]}"
     if once:                        # a page whose facts give every piece, found from the one reading, then confirmed
         for (doc, start), got in cover.items():
             sec = next((s for s in secs if s["doc"] == doc and s["start"] == start), None)
-            if sec and set(keep) <= got and mark.reader_check(query, answer, [sec])[0] == "TRUE":
+            if sec and set(keep) <= got and mark.reader_check(query, answer, [labelled(sec, corpus)])[0] == "TRUE":
                 return None, f"one page gives the whole answer: {doc}"
         copies = [p["places"][:mark.MAX_COPIES] for p in pieces]
-    elif row["kind"] == "spread":
+    elif row["kind"] in ("spread", "comparison"):
         whole = one_page_whole(q, answer, secs, corpus, pool, mark)
         if whole:
             return None, f"one page gives the whole answer: {whole['doc']}"
@@ -453,7 +483,8 @@ def check_composed(row, secs, corpus, pool, mark):
         copies, note = mark.find_copies(q, spans, home, secs, corpus, pool, facts=facts)  # asked for the fact, not one page's words
     copies = [mark.piece_copies(q, s, c, pool, secs, answer, fact=f) for s, c, f in zip(spans, copies, facts or [None] * len(spans))]
     gold = mark.dedupe([{**g, "piece": i} for i, (s, extra) in enumerate(zip(spans, copies), 1) for g in [s] + extra])
-    out = {"question": query, "source": "ragas-written", "kind": "chained" if row["kind"] == "chain" else "list", "tags": [],
+    kind = {"chain": "chained", "comparison": "comparison"}.get(row["kind"], "list")
+    out = {"question": query, "source": "ragas-written", "kind": kind, "tags": [],
            "evidence": [], "persona": row.get("persona", ""), "type": "lookup", "gold": gold, "gold_mode": "all",
            "reference_answer": gold[0]["text"], "expected_answer": answer,
            "note": note + (f" {row['added']} further items found elsewhere joined the key." if row.get("added") else "")}
@@ -537,13 +568,13 @@ def spread_links(plans, secs, corpus, mark, pool, over=lambda: False):
         picked = pick_pieces(plan["need"], parts, mark.ask, mark.READER_STANDARD)
         if picked:                                      # read together once per section, not once per part
             homes = list({section_key(p): p for p in picked}.values())
-            used = {section_key(h) for h in one_task(plan["need"], homes, [home_of(h, secs)["text"] for h in homes], mark.ask,
+            used = {section_key(h) for h in one_task(plan["need"], homes, [labelled(home_of(h, secs), corpus)["text"] for h in homes], mark.ask,
                                                      mark.READER_STANDARD)}
             picked = [p for p in picked if section_key(p) in used]
         if len({c["doc"] for c in picked}) < MIN_PIECES:
             outcomes.append(f"parts proven in fewer than two files ({len(parts)} parts)")
             continue
-        links.append({"kind": "spread", "persona": plan["persona"], "need": plan["need"], "pieces": picked})
+        links.append({"kind": plan.get("shape", "spread"), "persona": plan["persona"], "need": plan["need"], "pieces": picked})
         outcomes.append("linked")
     for plan, o in zip(plans, outcomes):
         trace.record("planned question outcome", question=plan["need"], outcome=o)
@@ -562,11 +593,11 @@ def cmd_link(a):
     model = SentenceTransformer(EMBEDDER)
     ans = model.encode([p["answer"] for p in pool_rows], normalize_embeddings=True)
     qs = model.encode([p["query"] for p in pool_rows], normalize_embeddings=True)
-    exact = exact_chains(pool_rows)
+    exact = [] if a.no_chains else exact_chains(pool_rows)
     seen = {(x["id"], y["id"]) for x, y, _ in exact}
-    named = [i for i, p in enumerate(pool_rows) if p["names"]]
+    named = [] if a.no_chains else [i for i, p in enumerate(pool_rows) if p["names"]]
     near = nearest(ans[named], qs, LINK_TOP, lambda i, j: pool_rows[j]["doc"] != pool_rows[named[i]]["doc"]
-                   and (pool_rows[named[i]]["id"], pool_rows[j]["id"]) not in seen)
+                   and (pool_rows[named[i]]["id"], pool_rows[j]["id"]) not in seen) if named else []
     meaning = [(pool_rows[named[i]], pool_rows[j], "") for i, js in enumerate(near) for j in js]
     links, why = [], Counter()
     with ThreadPoolExecutor(16) as pool:
@@ -581,13 +612,13 @@ def cmd_link(a):
             else:
                 links.append({"kind": "chain", "persona": y["persona"], "name": n or w, "words": w, "pieces": [x, y]})
                 why["chain confirmed"] += 1
-        planned = [p for p in load("plans.jsonl") if p["shape"] == "spread"]
+        planned = [p for p in load(a.plans) if p["shape"] in ("spread", "comparison")]
         needs = distinct(planned, model.encode([p["need"] for p in planned], normalize_embeddings=True), mark.ask, mark.READER_STANDARD)
         why["need: asked already"] += len(planned) - len(needs)
         spread, outcomes = spread_links(needs, secs, corpus, mark, pool, over=lambda: mark.spent() >= a.budget)
     links += spread
     why.update(f"need: {o}" for o in outcomes)
-    save("links.jsonl", links)
+    save(TAG + "links.jsonl", links)
     print(f"chains shortlisted: {len(exact)} by exact name, {len(meaning)} by meaning; needs {len(needs)}; ${mark.spent():.2f}")
     print(dict(why), Counter((l["kind"], len(l["pieces"])) for l in links))
 
@@ -651,8 +682,8 @@ def cmd_write(a):
     from evaluation.writer.generate import WRITER, WriterLLM, load_env, usage
     load_env()
     print("trace:", trace.start(WORK, "write"))
-    rows = asyncio.run(write_all(load("links.jsonl"), WriterLLM(WRITER), random.Random(42)))
-    save("composed_written.jsonl", rows)
+    rows = asyncio.run(write_all(load(TAG + "links.jsonl"), WriterLLM(WRITER), random.Random(42)))
+    save(TAG + "composed_written.jsonl", rows)
     from collections import Counter
     print(Counter(("failed" if r.get("failed") else "skip" if r.get("skip") else "written", r["kind"]) for r in rows), json.dumps(usage))
 
@@ -665,7 +696,7 @@ def cmd_check(a):
     from evaluation.writer.settings import CORPUS, ROOT
     mark = setup("check")
     corpus, secs = mark.load_corpus()
-    rows = [r for r in load("composed_written.jsonl") if not r.get("failed") and not r.get("skip") and r.get("query")]
+    rows = [r for r in load(TAG + "composed_written.jsonl") if not r.get("failed") and not r.get("skip") and r.get("query")]
     kept, log = [], []
     with ThreadPoolExecutor(64) as pool, ThreadPoolExecutor(8) as rows_pool:
         def one(row):
@@ -681,10 +712,10 @@ def cmd_check(a):
     ids = [{"id": f"qw-{i:03d}", **r} for i, r in enumerate(kept, 1)]
     split = assign_splits([(r["id"], r["type"]) for r in ids])
     ids = [{**r, "split": split[r["id"]]} for r in ids]
-    save("composed.jsonl", ids)
-    mark.review_page(ids, log, ROOT / "docs" / f"COMPOSED_REVIEW_{CORPUS}.md")
+    save(TAG + "composed.jsonl", ids)
+    mark.review_page(ids, log, ROOT / "docs" / f"COMPOSED_REVIEW_{TAG}{CORPUS}.md")
     print(Counter((x["recipe"], re.sub(r":.*", "", x["outcome"])) for x in log), f"this run ${mark.spent():.2f}")
-    check_questions.FILES = {str((WORK / "composed.jsonl").relative_to(ROOT)).replace("\\", "/"): ("qw-", CORPUS)}
+    check_questions.FILES = {str((WORK / (TAG + "composed.jsonl")).relative_to(ROOT)).replace("\\", "/"): ("qw-", CORPUS)}
     check_questions.main()
 
 
@@ -694,10 +725,17 @@ def main():
     p = sub.add_parser("prove")
     p.add_argument("--in", dest="infile", default="pool_written.jsonl")
     p.add_argument("--budget", type=float, required=True)
-    for name in ("link", "check"):
-        sub.add_parser(name).add_argument("--budget", type=float, required=True)
-    sub.add_parser("write")
+    for name in ("link", "check", "write"):
+        s = sub.add_parser(name)
+        s.add_argument("--tag", default="", help="prefix for this run's files, e.g. comparison_ (keeps other runs' files)")
+        if name != "write":
+            s.add_argument("--budget", type=float, required=True)
+        if name == "link":
+            s.add_argument("--plans", default="plans.jsonl")
+            s.add_argument("--no-chains", action="store_true", help="planned questions only")
     a = ap.parse_args()
+    global TAG
+    TAG = getattr(a, "tag", "")
     {"prove": cmd_prove, "link": cmd_link, "write": cmd_write, "check": cmd_check}[a.cmd](a)
 
 

@@ -566,7 +566,7 @@ def piece_copies(row, piece, copies, pool, secs, answer, fact=None):
             return False
         around = next((s["text"] for s in secs if s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"]), "")
         r = ask(READER_STANDARD, f"Question: {row['query']}\nExpected answer: {answer}\n\nNeeded part: {fact or piece['text']}\n\nPossible copy: {c['text']}\n\n"
-                f"The section it sits in:\n{around}\n\nWould a reader who finds this copy, in its section, get the same needed fact for "
+                f"The section it sits in (document {c['doc']}):\n{around}\n\nWould a reader who finds this copy, in its section, get the same needed fact for "
                 "this answer as from the needed part? Different wording counts, and code counts. Answer no only if it gives a different fact, "
                 "is about a different feature, or doesn't contain the fact. Quote the words if yes.", Verdict)
         return not r or r.yes

@@ -21,6 +21,7 @@ PER_FILE = 4                                          # sections one file may gi
 MIN_NEIGHBOURS = 2                                    # a section with fewer related sections in other files starts no group
 MIN_SECTIONS, MAX_SECTIONS = 2, 4                     # sections one question may need (Kanwal agreed, a setting)
 NEED_WORDS = 20                                       # longest planned question; Kanwal's middleware question has 10 words
+COMPARE_WORDS = 25                                    # a comparison names two things: 6 of 16 sample plans took 21-24 words (2026-11-07)
 PLANS_PER_GROUP = 2                                   # sample of 3 plans: all joined two or three needs, none was a chain; the
                                                       # prompt now asks for one need and a chain where the group holds one
 WEIGHT = {"page_link": 3, "subject_similar": 2, "entities_overlap": 1}   # an author's own link says most, a shared name least
@@ -163,13 +164,42 @@ def planner_prompt(group, secs, persona, shown, n=PLANS_PER_GROUP):
             "summaries state. If no combination is a question this person would really ask, return no plans.")
 
 
+# Closed comparisons (DECISIONS 2026-11-07): one point asked about two named things, each stated in its own section, so the key
+# is exactly two facts and cannot miss an item. The normal build's open 'how does X differ from Y?' rows were stitched or answered
+# by one page (Gate 1 reviews), so the point must be the same for both things and a person must have a reason to ask about both.
+COMPARE_RULE = ("Plan up to {n} comparison questions this person would really ask while doing their work. Each sets two named things of "
+                "the same kind side by side on one specific point, such as whether both allow something, which of the two does something, "
+                "or how the same setting differs between them. The two things are subjects the documents describe for their readers and "
+                "that a person would choose between or look up side by side: options, features, rules or policies, products, places, "
+                "people, organisations or events. Never compare two of the documents' own worked examples, sample data or sample values, "
+                "which only illustrate something; nobody asks how two examples differ. The documents state the point for the first thing "
+                "in one section and for the second thing in a section of a different file. Ask about one point only, with a short answer that comes from both sections "
+                "together; never an open 'how do they differ' or 'what are all the differences'. Do not plan it when one section already "
+                "states the point for both things, or when the two things only share a name. For each plan: shape, always comparison; need, "
+                "the question itself, exactly as this person would type it, at most {words} words; sections, exactly two section numbers, "
+                "the first thing's then the second's; gives, what each states about the point, in a few words; link, the point compared. "
+                "Use only what the summaries state. If no pair is a question this person would really ask, return no plans.")
+
+
+def comparison_prompt(group, secs, persona, n=PLANS_PER_GROUP):
+    """Comparison questions from one group's summaries: no worked examples yet, the rule carries the shape."""
+    listed = "\n\n".join(f"[{k}] file: {secs[i]['doc']} | headings: {secs[i]['trail']}\nsummary: {secs[i]['summary']}\n"
+                         f"themes: {', '.join(secs[i]['themes'])}" for k, i in enumerate(group, 1))
+    return (f"Person: {persona}: {ROLES[persona]} You know what this person knows about their field, and you do not know what these "
+            f"documents say.\n\nSections, each with the headings above it and a summary:\n\n{listed}\n\n"
+            + COMPARE_RULE.format(n=n, words=COMPARE_WORDS))
+
+
 def valid(plan, group, secs):
     """Plain Python: the numbers exist, are 2 to 4, come from at least two files, and each has what it gives. A spread question
     asks one thing within the word limit: the planner's first needs joined two asks in 12 of 22 (DECISIONS 2026-11-05)."""
     from evaluation.writer.examples import one_ask
-    if plan.shape not in ("chain", "spread") or not plan.need.strip():
+    if plan.shape not in ("chain", "spread", "comparison") or not plan.need.strip():
         return False
-    if plan.shape == "spread" and (not one_ask(plan.need) or len(plan.need.split()) > NEED_WORDS):
+    limit = COMPARE_WORDS if plan.shape == "comparison" else NEED_WORDS
+    if plan.shape in ("spread", "comparison") and (not one_ask(plan.need) or len(plan.need.split()) > limit):
+        return False
+    if plan.shape == "comparison" and (len(plan.sections) != 2 or not plan.link.strip()):
         return False
     if not MIN_SECTIONS <= len(set(plan.sections)) == len(plan.sections) <= MAX_SECTIONS:
         return False
@@ -185,9 +215,10 @@ def pick_persona(rng):
     return rng.choices(list(w), list(w.values()))[0]
 
 
-def plan_groups(groups, secs, ask, seed=SEED, pool=None, over=lambda: False):
+def plan_groups(groups, secs, ask, seed=SEED, pool=None, over=lambda: False, shape="spread"):
     """Sonnet plans from each group's summaries. Returns (plans, rejected count). The summary only chooses sections: the writer
-    reads the full sections, and the marking proves every piece from the files. A group asked after the budget is spent is skipped."""
+    reads the full sections, and the marking proves every piece from the files. A group asked after the budget is spent is skipped.
+    shape='comparison' plans closed comparisons instead of spread questions; a plan of the other shape is rejected."""
     from evaluation.writer import examples
     rng = random.Random(f"{seed}plan")
     own = examples.corpus_spread()
@@ -197,8 +228,12 @@ def plan_groups(groups, secs, ask, seed=SEED, pool=None, over=lambda: False):
     def one(k):
         if over():
             return k, []
-        r = ask(PLANNER, planner_prompt(groups[k], secs, personas[k], shown[k]), Plans)
-        return k, (r.plans if r else [])
+        prompt = (comparison_prompt(groups[k], secs, personas[k]) if shape == "comparison"
+                  else planner_prompt(groups[k], secs, personas[k], shown[k]))
+        r = ask(PLANNER, prompt, Plans)
+        if not r:
+            return k, []
+        return k, (r.plans if shape == "spread" else [p for p in r.plans if p.shape == shape])
     mapper = pool.map if pool else map
     out, rejected = [], 0
     for k, plans in mapper(one, range(len(groups))):
@@ -220,6 +255,9 @@ def main():
     g.add_argument("--count", type=int, default=15)
     p = sub.add_parser("plan")
     p.add_argument("--budget", type=float, required=True)
+    p.add_argument("--shape", default="spread", choices=["spread", "comparison"])
+    p.add_argument("--out", default="plans.jsonl")
+    p.add_argument("--sample", type=int, default=0, help="plan only this many groups, drawn at random (seeded): a test sample")
     a = ap.parse_args()
     secs, links = load_sections()
     if a.cmd == "groups":
@@ -240,9 +278,11 @@ def main():
     print("trace:", trace.start(WORK, "plan"))
     index = {s["id"]: i for i, s in enumerate(secs)}
     groups = [[index[x] for x in grp] for grp in json.loads((WORK / "groups.json").read_text(encoding="utf-8"))["groups"]]
+    if a.sample:
+        groups = random.Random(f"{SEED}sample").sample(groups, min(a.sample, len(groups)))
     with ThreadPoolExecutor(8) as pool:
-        plans, rejected = plan_groups(groups, secs, mark.ask, pool=pool, over=lambda: mark.spent() >= a.budget)
-    (WORK / "plans.jsonl").write_text("".join(json.dumps(p, ensure_ascii=False) + "\n" for p in plans), encoding="utf-8")
+        plans, rejected = plan_groups(groups, secs, mark.ask, pool=pool, over=lambda: mark.spent() >= a.budget, shape=a.shape)
+    (WORK / a.out).write_text("".join(json.dumps(p, ensure_ascii=False) + "\n" for p in plans), encoding="utf-8")
     print(f"{len(plans)} plans ({sum(p['shape'] == 'chain' for p in plans)} chain), {rejected} rejected by the Python check; ${mark.spent():.2f}")
 
 
