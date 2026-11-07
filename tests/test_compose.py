@@ -83,12 +83,14 @@ def piece(doc, answer):
     return {"doc": doc, "answer": answer, "query": f"q {answer}?", "span": {"text": f"text of {answer}"}}
 
 
-def test_pieces_for_a_need_drop_repeats_and_need_two_files():
+def test_pieces_for_a_need_drop_repeats_need_two_files_and_keep_every_part_of_a_chosen_section():
     a, b, d = piece("x", "A"), piece("x", "A again"), piece("y", "B")
     no_repeats = lambda *args: c.Repeats(numbers=[])
     assert c.pick_pieces("need", [a, b], no_repeats, "") == []                         # one file only
     assert c.pick_pieces("need", [a, b, d], lambda *args: c.Repeats(numbers=[2]), "") == [a, d]
-    assert c.pick_pieces("need", [a, b, d], no_repeats, "") == [a, d, b]               # one per file first
+    assert c.pick_pieces("need", [a, b, d], no_repeats, "") == [a, b, d]               # both parts of section x are kept
+    many = [{**piece(f"f{i}", str(i)), "sec_start": 0} for i in range(6)]
+    assert len(c.pick_pieces("need", many, no_repeats, "")) == c.MAX_PIECES            # at most MAX_PIECES sections
 
 
 def test_a_quote_counts_only_when_it_is_really_in_the_passage_and_more_than_a_word():
@@ -113,9 +115,141 @@ def parts_mark(gives=("written by Jane Holt", "born in Lisbon"), verdict="TRUE",
             return c.Uses(kept=[c.Use(letter=l, quote={"A": "written by Jane Holt", "B": "born in Lisbon"}[l]) for l in use])
         if schema is c.Repeats:
             return c.Repeats(numbers=[])
+        if schema is c.Fuller:
+            return None
         quote = next((q for q in gives if q in user), "")
-        return c.Part(yes=bool(quote), part=f"She is {quote}." if quote else "", quote=quote)
+        return c.Parts(parts=[c.Part(quote=quote, fact=f"She is {quote}.")] if quote else [])
     return SimpleNamespace(ask=ask, READER_STANDARD="", span_at=base.span_at, reader_check=base.reader_check)
+
+
+TIPS = "# Tips\n\nUse a pen for forms. Use a pencil for drafts. See the Tools page for more. If unsure, use a pen."
+TIPS_SEC = {"doc": "tips.txt", "start": 0, "end": len(TIPS), "text": TIPS}
+
+
+def door_mark(parts, verdict=lambda fact: "TRUE", sent=None):
+    """A fake mark for the one door: the section gives these (quote, fact) parts; the reader check judges each fact."""
+    def ask(system, user, schema):
+        if sent is not None:
+            sent.append(user)
+        if schema is c.Repeats:
+            return c.Repeats(numbers=[])
+        if schema is c.Fuller:
+            return None
+        return c.Parts(parts=[c.Part(quote=q, fact=f) for q, f in parts])
+    return SimpleNamespace(ask=ask, READER_STANDARD="", span_at=fake_mark().span_at, MAX_EXTRA=9,
+                           reader_check=lambda q, fact, spans: (verdict(fact), "q"), jev_bands=lambda q, s: ([], []))
+
+
+def test_the_one_door_gives_every_part_of_a_section_and_proves_each():
+    corpus = {"tips.txt": TIPS}
+    parts = [("Use a pen for forms.", "Use a pen for forms."), ("If unsure, use a pen.", "When unsure, use a pen."),
+             ("Use a pen for letters.", "Use a pen for letters."), ("Use a pencil for drafts.", "Pencils suit drafts.")]
+    got = c.prove_section("What should I write with?", TIPS_SEC, corpus, door_mark(parts, lambda f: "NOT GIVEN" if "Pencils" in f else "TRUE"))
+    assert [p["fact"] for p in got] == ["Use a pen for forms.", "When unsure, use a pen."]   # not in the file; not proven
+    assert got[1]["span"]["text"] == "If unsure, use a pen." and got[1]["doc"] == "tips.txt"
+
+
+def test_the_one_door_asks_only_for_further_parts_and_rejects_signposts_and_diagram_lines():
+    sent = []
+    c.prove_section("What should I write with?", TIPS_SEC, {"tips.txt": TIPS}, door_mark([], sent=sent), known=["Use a pen for forms."])
+    assert "Facts already in the answer:\n1. Use a pen for forms." in sent[0] and "beyond the facts already in the answer" in sent[0]
+    assert "only points to another page" in sent[0] and "not from diagram" in sent[0]
+
+
+def test_a_quote_too_short_for_its_fact_is_asked_for_once_more_in_full_and_judged_again():
+    corpus = {"tips.txt": TIPS}
+    short = fake_mark().span_at(TIPS_SEC, "Use a pen for forms.", corpus)
+    judged = []
+
+    def mark(wider):
+        def reader_check(q, fact, spans):
+            judged.append(spans[0]["text"])
+            return ("TRUE" if "pencil" in spans[0]["text"] else "NOT GIVEN", "q")
+        return SimpleNamespace(READER_STANDARD="", span_at=fake_mark().span_at, reader_check=reader_check,
+                               ask=lambda system, user, schema: c.Fuller(quote=wider))
+    got = c.confirm("q", "A pen for forms, a pencil for drafts.", short, TIPS_SEC, corpus, mark("Use a pen for forms. Use a pencil for drafts."))
+    assert got["text"] == "Use a pen for forms. Use a pencil for drafts." and len(judged) == 2
+    assert c.confirm("q", "x", short, TIPS_SEC, corpus, mark("Use a pencil for drafts.")) is None      # must contain the first quote
+    assert c.confirm("q", "x", short, TIPS_SEC, corpus, mark("")) is None
+
+
+def test_the_key_grows_from_the_pieces_own_sections_even_when_the_scan_sends_none():
+    piece_ = {"fact": "Use a pen for forms.", "span": {"doc": "tips.txt", "start": 0, "end": 20, "text": "Use a pen for forms."}}
+    mark = door_mark([("Use a pen for forms.", "Use a pen for forms."), ("If unsure, use a pen.", "When unsure, use a pen.")])
+    pool = SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+    pieces, added = c.grow_key({"query": "What should I write with?"}, [piece_], [TIPS_SEC], [TIPS_SEC], {"tips.txt": TIPS}, pool, mark)
+    assert added == 1 and [p["fact"] for p in pieces] == ["Use a pen for forms.", "When unsure, use a pen."]
+    mark.MAX_EXTRA = 0
+    assert c.grow_key({"query": "q"}, [piece_], [TIPS_SEC], [TIPS_SEC], {"tips.txt": TIPS}, pool, mark) == (None, 1)
+
+
+def test_a_new_fact_that_repeats_one_already_in_the_key_is_not_added_twice():
+    piece_ = {"fact": "Use a pen for forms.", "span": {"doc": "tips.txt", "start": 0, "end": 20, "text": "Use a pen for forms."}}
+    mark = door_mark([("If unsure, use a pen.", "When unsure, use a pen.")])
+    mark.ask = lambda system, user, schema: c.Repeats(numbers=[2]) if schema is c.Repeats else c.Parts(
+        parts=[c.Part(quote="If unsure, use a pen.", fact="When unsure, use a pen.")])
+    pool = SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+    assert c.grow_key({"query": "q"}, [piece_], [TIPS_SEC], [TIPS_SEC], {"tips.txt": TIPS}, pool, mark) == ([piece_], 0)
+
+
+OTHER = "# Forms\n\nForms need a pen. Pencils suit drafts."
+OTHER_SEC = {"doc": "other.txt", "start": 0, "end": len(OTHER), "text": OTHER}
+
+
+def test_read_once_matches_each_sections_facts_to_the_pieces_without_reading_again():
+    piece_ = {"fact": "Use a pen for forms.", "span": {"doc": "tips.txt", "start": 9, "end": 29, "text": "Use a pen for forms."}}
+    stated = {"tips.txt": [("Use a pen for forms.", "Use a pen for forms."), ("If unsure, use a pen.", "When unsure, use a pen.")],
+              "other.txt": [("Forms need a pen.", "Forms need a pen."), ("Pencils suit drafts.", "Pencils suit drafts.")]}
+    calls = []
+
+    def ask(system, user, schema):
+        calls.append(schema)
+        if schema is c.Fuller:
+            return None
+        if schema is c.Sames:                     # 2 and 4 are piece 1 again; 3 and 5 are new
+            return c.Sames(pairs=[c.Same(number=2, same_as=1), c.Same(number=3, same_as=3), c.Same(number=4, same_as=1),
+                                  c.Same(number=5, same_as=5)])
+        doc = "tips.txt" if "Tips" in user else "other.txt"
+        return c.Parts(parts=[c.Part(quote=q, fact=f) for q, f in stated[doc]])
+    mark = SimpleNamespace(ask=ask, READER_STANDARD="", span_at=fake_mark().span_at, MAX_EXTRA=9, jev_bands=lambda q, s: ([OTHER_SEC], []),
+                           reader_check=lambda q, fact, spans: ("NOT GIVEN" if "Pencils" in fact else "TRUE", "q"))
+    pool = SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+    pieces, added, cover, note = c.read_once({"query": "What should I write with?"}, [piece_], [TIPS_SEC], [TIPS_SEC, OTHER_SEC],
+                                             {"tips.txt": TIPS, "other.txt": OTHER}, pool, mark)
+    assert added == 1 and [p["fact"] for p in pieces] == ["Use a pen for forms.", "When unsure, use a pen."]   # the pencil fact failed
+    assert [s["text"] for s in pieces[0]["places"]] == ["Forms need a pen."] and pieces[1]["places"] == []
+    assert cover == {("tips.txt", 0): {0, 1}, ("other.txt", 0): {0}}
+    assert calls.count(c.Parts) == 2 and calls.count(c.Sames) == 1                             # each section read once
+    assert "2 sections, 4 facts" in note
+
+
+def test_with_read_once_places_come_from_the_reading_and_a_page_giving_every_piece_is_rejected(monkeypatch):
+    place = {"doc": "people.txt", "start": LIFE.index("moved"), "end": LIFE.index("moved") + 14, "text": "moved to Paris"}
+
+    def fake(cover):
+        return lambda q, pieces, home, secs, corpus, pool, mark: (
+            [{**pieces[0], "places": [place]}, {**pieces[1], "places": []}], 0, cover, "read once")
+    monkeypatch.setattr(c, "READ_ONCE", True)
+    monkeypatch.setattr(c, "read_once", fake({("books.txt", 0): {0}, ("people.txt", 0): {1}}))
+    built, why = checked("What is known about the writer Jane Holt?", full_mark(find_copies=None), kind="spread")
+    assert why == "kept" and ("people.txt", "moved to Paris", 1) in [(g["doc"], g["text"], g["piece"]) for g in built["gold"]]
+    monkeypatch.setattr(c, "read_once", fake({("books.txt", 0): {0, 1}}))
+    assert checked("What is known about her?", full_mark(), kind="spread")[1] == "one page gives the whole answer: books.txt"
+    assert checked("What is known about her?", full_mark(reader_check=lambda q, a, s: ("TRUE", "") if s != [SECS[0]] else ("NOT GIVEN", "")),
+                   kind="spread")[1] == "kept"                                                # the reader must confirm the page
+
+
+def test_copies_are_asked_for_the_fact_not_the_wording_of_the_page_it_came_from(monkeypatch):
+    mark = pytest.importorskip("evaluation.writer.mark")
+    sent = []
+    monkeypatch.setattr(mark, "jev_bands", lambda q, s: ([], list(s)))
+    monkeypatch.setattr(mark, "ask", lambda system, user, schema, model=None: sent.append(user) or mark.Copies(stated=[]))
+    pool = SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+    span = {"doc": "tips.txt", "start": 0, "end": 20, "text": "see the defined cookies in the docs UI at /docs"}
+    mark.find_copies({"query": "Where are the docs?"}, [span], [], [TIPS_SEC], {"tips.txt": TIPS}, pool, facts=["The docs UI is at /docs."])
+    assert "1. The docs UI is at /docs." in sent[0] and "cookies" not in sent[0]
+    mark.find_copies({"query": "Where are the docs?"}, [span], [], [TIPS_SEC], {"tips.txt": TIPS}, pool)
+    assert "cookies" in sent[1]                                                               # the normal build is unchanged
 
 
 def test_a_planned_question_is_linked_when_each_section_proves_its_own_part_in_two_files():
@@ -147,10 +281,9 @@ def full_mark(**over):
     m = dict(writer_voice=lambda t: False, says_silent=lambda t: False, real_question=lambda q: True, alone_answers=lambda q, h: False,
              natural_pair=lambda q, h: True, real_chain=lambda q, h: True, absent=lambda *a, **k: (True, "none"),
              expected=lambda q, s: "Lisbon.", reader_check=lambda q, a, s: ("TRUE", "q"),
-             find_copies=lambda q, spans, home, secs, corpus, pool: ([[] for _ in spans], "note"),
-             piece_copies=lambda q, s, cps, pool, secs, a: cps, dedupe=lambda g: g,
-             complete=lambda q, a, s, h, c: (s, False), missing_pieces=lambda q, s, h, secs, c, p: (s, 0), drop_unneeded=lambda q, s: s,
-             jev_bands=lambda q, s: ([], []), ask=lambda *a, **k: None, READER_STANDARD="",
+             find_copies=lambda q, spans, home, secs, corpus, pool, facts=None: ([[] for _ in spans], "note"),
+             piece_copies=lambda q, s, cps, pool, secs, a, fact=None: cps, dedupe=lambda g: g, drop_unneeded=lambda q, s: s,
+             jev_bands=lambda q, s: ([], []), ask=lambda *a, **k: None, READER_STANDARD="", MAX_EXTRA=9, MAX_COPIES=15,
              spread_out=lambda r: len({g["doc"] for g in r["gold"]}) > 1)
     m.update(over)
     return SimpleNamespace(**m)
@@ -176,15 +309,19 @@ def test_a_spread_question_skips_the_chain_checks():
     assert why == "kept" and built["kind"] == "list"
 
 
-def test_a_spread_question_gains_an_item_another_page_gives_and_is_dropped_when_too_scattered():
-    more = {"doc": "people.txt", "start": LIFE.index("moved"), "end": LIFE.index("moved") + 15, "text": "moved to Paris"}
-    grow = full_mark(missing_pieces=lambda q, s, h, secs, c, p: (s + [more], 1))
-    built, why = checked("What is known about the writer Jane Holt?", grow, kind="spread")
+def test_a_spread_question_gains_an_item_another_page_gives_and_is_dropped_when_too_scattered(monkeypatch):
+    more = {"fact": "She moved to Paris.", "span": {"doc": "people.txt", "start": LIFE.index("moved"), "end": LIFE.index("moved") + 14,
+                                                    "text": "moved to Paris"}}
+    monkeypatch.setattr(c, "grow_key", lambda q, pieces, home, secs, corpus, pool, mark: (pieces + [more], 1))
+    copies_asked = []
+    mark = full_mark(find_copies=lambda q, spans, home, secs, corpus, pool, facts=None: copies_asked.append(facts) or ([[] for _ in spans], "n"))
+    built, why = checked("What is known about the writer Jane Holt?", mark, kind="spread")
     assert why == "kept" and [g["piece"] for g in built["gold"]] == [1, 2, 3] and "1 further items" in built["note"]
-    chain, _ = checked("Where was the author of Silent River born?", grow)                     # chains are not searched for more
-    assert [g["piece"] for g in chain["gold"]] == [1, 2]
-    scattered = full_mark(missing_pieces=lambda q, s, h, secs, c, p: (None, 12))
-    assert checked("What is known about her?", scattered, kind="spread")[1].startswith("too scattered")
+    assert copies_asked[0] == ["Jane Holt.", "Lisbon.", "She moved to Paris."]                 # copies are asked for the facts
+    chain, _ = checked("Where was the author of Silent River born?", mark)                     # chains are not searched for more
+    assert [g["piece"] for g in chain["gold"]] == [1, 2] and copies_asked[1] is None
+    monkeypatch.setattr(c, "grow_key", lambda *a: (None, 12))
+    assert checked("What is known about her?", full_mark(), kind="spread")[1].startswith("too scattered")
 
 
 def test_a_spread_question_one_page_answers_whole_is_rejected_but_not_one_with_some_of_the_items():
@@ -193,7 +330,8 @@ def test_a_spread_question_one_page_answers_whole_is_rejected_but_not_one_with_s
     corpus = {**CORPUS, "x.txt": page["text"]}
 
     def mark(verdict):
-        return full_mark(jev_bands=lambda q, s: ([page], []), ask=lambda system, user, schema: c.Link(yes=True, quote="Jane Holt wrote"),
+        return full_mark(jev_bands=lambda q, s: ([page], []),
+                         ask=lambda system, user, schema: c.Link(yes=True, quote="Jane Holt wrote") if schema is c.Link else None,
                          span_at=lambda sec, quote, corp: both, reader_check=lambda q, a, s: (verdict if s == [both] else "TRUE", "q"))
     assert c.one_page_whole({"query": "q?"}, "a", [page], corpus, SimpleNamespace(map=lambda f, xs: [f(x) for x in xs]), mark("TRUE")) == both
     assert checked("What is known about her?", mark("TRUE"), kind="spread")[1] == "one page gives the whole answer: x.txt"

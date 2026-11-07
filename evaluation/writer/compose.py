@@ -113,12 +113,23 @@ SAME_THING = ("Passage A:\n{pa}\n\nQuestion 1: {q1}\nAnswer 1, from passage A: {
               "and the same role as in passage A? Answer no if passage B uses the name for a different purpose or a different case, if it is "
               "only a thing of the same kind, or if the thing is the main subject of these documents, so a reader would never need answer 1 to "
               "know what is meant. If yes, quote the words in question 2 that refer to it, exactly as written there.")
-# The quote holds everything the part says: a part written from the whole passage but proven on a few quoted words failed the
-# reader check in 25 of 29 sections traced (DECISIONS 2026-11-05).
-PART_OF_QUESTION = ("Question: {query}\n\nPassage:\n{passage}\n\nDoes this passage itself answer a real part of this question? Answer no if "
-                    "it only uses the same words, covers a neighbouring topic, or only points to another page for it. If yes: quote, the exact "
-                    "words of the passage that answer that part, copied character for character, as many consecutive sentences as needed and "
-                    "no more; part, that part of the answer in one plain sentence that says nothing the quote does not state.")
+# The one door every fact of a spread key enters by (DECISIONS 2026-11-06). The quote holds everything the part says: a part
+# written from the whole passage but proven on a few quoted words failed the reader check in 25 of 29 sections traced (2026-11-05).
+# Every part, not one: a summary section with four pieces of advice gave one ('a real part'). No signposts and no diagram lines:
+# 'follow the Stream JSON Lines tutorial' and a cut flowchart entered keys by the second door, which had neither rule.
+# Parts are what the question asks for, not every fact: asked for 'every part, one fact each', the reader gave 38 facts for 'ways
+# to stream data', most of them details of one way, and 6 of 8 sample questions were rejected as too scattered (sample A, 2026-11-07).
+PARTS_OF_QUESTION = ("Question: {query}\n\n{known}Passage:\n{passage}\n\nWhich parts of the answer does this passage itself state{beyond}? A "
+                     "part is one of the things the question asks for: an item, way, option, reason, step, condition or fact it asks about. "
+                     "Details of how a part works, its settings, caveats and examples are not separate parts. Give every such part this "
+                     "passage states, one each. Leave out a part the passage only mentions in passing, a neighbouring topic, and a line that "
+                     "only points to another page or section for it. For each part: quote, the exact words of the passage that state it, "
+                     "copied character for character, as many consecutive sentences as needed to state the whole part and no more, taken from "
+                     "its sentences, not from diagram, table or code lines unless the question asks for code; fact, that part in one plain "
+                     "sentence that makes sense alone and says nothing the quote does not state. If none, return an empty list.")
+FULLER = ("Question: {query}\n\nFact: {fact}\n\nShort quote: {quote}\n\nSection:\n{passage}\n\nThe short quote does not state the whole fact "
+          "on its own. Copy, character for character, the shortest consecutive text from the section that contains the short quote and "
+          "states the whole fact. If the section does not state the whole fact, return an empty quote.")
 ONE_TASK = ("A person's need: {need}\n\n{passages}\n\nThis person has this one need in one situation. Which of these passages would they "
             "really use to meet it? Leave out a passage that only mentions the same words, covers a neighbouring topic, or answers a different "
             "need. For each passage kept, give its letter and quote the words that serve the need, exactly as written.")
@@ -142,28 +153,68 @@ def confirm_chain(a, b, name, ask, system, pa, pb):
 
 
 class Part(BaseModel):
-    yes: bool
     quote: str
-    part: str
+    fact: str
+
+
+class Parts(BaseModel):
+    parts: list[Part]
+
+
+class Fuller(BaseModel):
+    quote: str
+
+
+def confirm(query, fact, span, sec, corpus, mark):
+    """The careful reader finds the fact TRUE from the quote alone; if not, the quote is asked for once more in full from its own
+    section ('Now go to /docs' without the next sentence saying what is there was refused, sample A, 2026-11-07) and the wider
+    quote, which must contain the first, is judged again. Returns the span that proves the fact, or None."""
+    ask = f"{query} (one part of the answer)"
+    if mark.reader_check(ask, fact, [span])[0] == "TRUE":
+        return span
+    r = mark.ask(mark.READER_STANDARD, FULLER.format(query=query, fact=fact, quote=span["text"], passage=sec["text"]), Fuller)
+    wide = mark.span_at(sec, r.quote, corpus) if r and r.quote.strip() else None
+    if wide and wide["start"] <= span["start"] and wide["end"] >= span["end"] and wide != span \
+            and mark.reader_check(ask, fact, [wide])[0] == "TRUE":
+        return wide
+    return None
+
+
+def prove_section(query, sec, corpus, mark, known=(), check=True):
+    """The one door: every part of the answer this section states, each proven: the exact quote is in the file and the careful
+    reader finds the fact TRUE from it (confirm). known: facts already in the key, so only further parts are given. Each part
+    is {fact, span, doc, sec_start}. check=False leaves the reader check to the caller, which first drops repeats."""
+    listed = "".join(f"{i}. {f}\n" for i, f in enumerate(known, 1))
+    r = mark.ask(mark.READER_STANDARD, PARTS_OF_QUESTION.format(
+        query=query, passage=sec["text"], known=f"Facts already in the answer:\n{listed}\n" if known else "",
+        beyond=", beyond the facts already in the answer" if known else ""), Parts)
+    out = []
+    for p in (r.parts if r else []):
+        span = mark.span_at(sec, p.quote, corpus) if p.fact.strip() else None
+        span = confirm(query, p.fact, span, sec, corpus, mark) if span and check else span
+        if span:
+            out.append({"fact": p.fact.strip(), "span": span, "doc": sec["doc"], "sec_start": sec["start"]})
+    return out
+
+
+def confirmed(query, found, secs, corpus, pool, mark):
+    """Found parts that pass confirm, each with the span that proves it."""
+    def one(p):
+        sec = next(s for s in secs if s["doc"] == p["doc"] and s["start"] == p["sec_start"])
+        span = confirm(query, p["fact"], p["span"], sec, corpus, mark)
+        return {**p, "span": span} if span else None
+    return [p for p in pool.map(one, found) if p]
 
 
 def prove_parts(plan, secs, corpus, mark, pool):
-    """Each section the planner chose states its own part of the planned question, proven like a one-page question: the exact
-    quote is in the file and the careful reader finds the part TRUE from it alone. Sections that give no part are left out."""
+    """Each section the planner chose states its own parts of the planned question, through the one door. Sections that give
+    no part are left out."""
     by_text = {s["text"]: s for s in secs}
 
     def one(sec):
-        if not sec:
-            return None
-        r = mark.ask(mark.READER_STANDARD, PART_OF_QUESTION.format(query=plan["need"], passage=sec["text"]), Part)
-        if not (r and r.yes and r.part.strip()):
-            return None
-        span = mark.span_at(sec, r.quote, corpus)
-        if not span or mark.reader_check(f"{plan['need']} (one part of the answer)", r.part, [span])[0] != "TRUE":
-            return None
-        return {"query": plan["need"], "answer": r.part.strip(), "persona": plan["persona"], "doc": sec["doc"], "sec_start": sec["start"],
-                "span": span, "names": []}
-    return [p for p in pool.map(one, [by_text.get(t) for t in plan["contexts"]]) if p]
+        return [{"query": plan["need"], "answer": p["fact"], "persona": plan["persona"], "doc": p["doc"], "sec_start": p["sec_start"],
+                 "span": p["span"], "names": []} for p in prove_section(plan["need"], sec, corpus, mark)] if sec else []
+    return [p for ps in pool.map(one, [by_text.get(t) for t in plan["contexts"]]) for p in ps]
 
 
 class Use(BaseModel):
@@ -191,16 +242,23 @@ class Repeats(BaseModel):
     numbers: list[int]
 
 
+def section_key(c):
+    return c["doc"], c.get("sec_start")
+
+
 def pick_pieces(need, candidates, ask, system):
-    """Confirmed pieces for one need: repeats of the same fact dropped, at most MAX_PIECES, from at least two files."""
+    """Confirmed pieces for one need: repeats of the same fact dropped, every part of at most MAX_PIECES sections (a section
+    may give several), the sections from at least two files."""
     if len(candidates) > 1:
         listed = "\n".join(f"{i}. {c['answer']} ({c['span']['text'][:200]})" for i, c in enumerate(candidates, 1))
         r = ask(system, f"Need: {need}\n\nAnswers, each with the passage words it comes from:\n{listed}\n\nWhich numbered answers give the "
                 "same fact as an earlier number, in any wording? Empty if none.", Repeats)
         candidates = [c for i, c in enumerate(candidates, 1) if not r or i not in r.numbers]
+    keys = list(dict.fromkeys(section_key(c) for c in candidates))
     seen = set()
-    first = [c for c in candidates if not (c["doc"] in seen or seen.add(c["doc"]))]      # one per file first, then the rest
-    picked = (first + [c for c in candidates if c not in first])[:MAX_PIECES]
+    first = [k for k in keys if not (k[0] in seen or seen.add(k[0]))]                     # one section per file first, then the rest
+    chosen = (first + [k for k in keys if k not in first])[:MAX_PIECES]
+    picked = [c for k in chosen for c in candidates if section_key(c) == k]
     return picked if len({c["doc"] for c in picked}) >= MIN_PIECES else []
 
 
@@ -244,6 +302,91 @@ def one_page_whole(q, answer, secs, corpus, pool, mark):
     return next((s for s in pool.map(judge, high + middle) if s), None)
 
 
+def grow_key(q, pieces, home, secs, corpus, pool, mark):
+    """Every further part the question asks for, wherever it is, enters through the one door (prove_section). The pieces' own
+    sections are read too: the async page's 'if you just don't know, use normal def' sat in a section already in the key, which
+    the old search skipped, and the old check for leftovers there added one item at most (DECISIONS 2026-11-06). pieces are
+    {fact, span}. Returns (pieces, added), or (None, count) when too many are missing to mark whole."""
+    high, middle = mark.jev_bands(q["query"], secs)
+    read = list({(s["doc"], s["start"]): s for s in list(home) + high + middle}.values())
+    known = [p["fact"] for p in pieces]
+    have = {p["span"]["text"] for p in pieces}
+    found = [p for ps in pool.map(lambda s: prove_section(q["query"], s, corpus, mark, known, check=False), read) for p in ps
+             if p["span"]["text"] not in have]
+    if found:          # the same new fact from two pages is one piece; the other page comes back as its copy in find_copies
+        numbered = "\n".join(f"{i}. {f}" for i, f in enumerate(known + [p["fact"] for p in found], 1))
+        r = mark.ask(mark.READER_STANDARD, f"Question: {q['query']}\n\nFacts:\n{numbered}\n\nWhich numbered facts give the same thing the "
+                     "question asks for as an earlier number: the same item, way, option, reason or step, even in other words or with a "
+                     "further detail about it? Empty if none.", Repeats)       # by item, not by sentence: 'WebSockets with FastAPI' and
+                                                                            # 'send data over a WebSocket' counted as two (sample A)
+        found = [p for i, p in enumerate(found, len(known) + 1) if not r or i not in r.numbers]
+    found = confirmed(q["query"], found, secs, corpus, pool, mark)    # after repeats are dropped: 227 checks in sample A, most wasted
+    if len(found) > mark.MAX_EXTRA:
+        return None, len(found)
+    return pieces + found, len(found)
+
+
+class Same(BaseModel):
+    number: int
+    same_as: int
+
+
+class Sames(BaseModel):
+    pairs: list[Same]
+
+
+READ_ONCE = False   # version B (DECISIONS 2026-11-06): each section read once, facts matched without re-reading; a setting until tested
+
+
+def read_once(q, pieces, home, secs, corpus, pool, mark):
+    """Version B of growing the key and finding places. Each section is read once for every fact it states that answers the
+    question (one call each, instead of up to three). The facts are then matched to the pieces in one call on the sentences
+    alone. A fact matching a piece gives it a place; a fact matching none is a new piece if the careful reader finds it TRUE
+    from its quote. Returns (pieces, added, cover, note): each piece gains 'places' (spans to confirm as copies); cover maps a
+    section to the piece numbers its facts give, so a page giving every piece is found without asking again. (None, count, ...)
+    when too many are missing to mark whole."""
+    high, middle = mark.jev_bands(q["query"], secs)
+    read = list({(s["doc"], s["start"]): s for s in list(home) + high + middle}.values())
+    found = [p for ps in pool.map(lambda s: prove_section(q["query"], s, corpus, mark, check=False), read) for p in ps]
+    n, facts = len(pieces), [p["fact"] for p in pieces] + [f["fact"] for f in found]
+    root = list(range(len(facts)))
+
+    def top(i):
+        while root[i] != i:
+            i = root[i]
+        return i
+    if found:
+        numbered = "\n".join(f"{i}. {f}" for i, f in enumerate(facts, 1))
+        r = mark.ask(mark.READER_STANDARD, f"Question: {q['query']}\n\nFacts:\n{numbered}\n\nThe first {n} are the parts of the answer so "
+                     f"far. For each number after {n}, same_as is the earliest number that gives the same thing the question asks for "
+                     "(the same item, way, option, reason or step, even in other words or with a further detail about it); its own number "
+                     "if no earlier one does. A different item, option or step is not the same.", Sames)
+        for s in sorted(r.pairs if r else [], key=lambda s: s.number):
+            if n < s.number <= len(facts) and 1 <= s.same_as < s.number:
+                root[s.number - 1] = top(s.same_as - 1)
+    new = [i for i in range(n, len(facts)) if top(i) == i]
+    proven = confirmed(q["query"], [{**found[i - n], "i": i} for i in new], secs, corpus, pool, mark)
+    for p in proven:
+        found[p["i"] - n] = {**found[p["i"] - n], "span": p["span"]}
+    new = [p["i"] for p in proven]
+    if len(new) > mark.MAX_EXTRA:
+        return None, len(new), {}, ""
+    ids = list(range(n)) + new                          # fact number -> piece number, by position in the grown key
+    out = [{**p, "places": []} for p in pieces] + [{"fact": facts[i], "span": found[i - n]["span"], "places": []} for i in new]
+    cover = {}
+    for k, h in enumerate(home):                        # a piece's own section gives it
+        cover.setdefault((h["doc"], h["start"]), set()).add(k)
+    for i in range(n, len(facts)):
+        t = top(i)
+        if t not in ids:
+            continue                                    # a new fact the reader check refused, and its repeats
+        k, f = ids.index(t), found[i - n]
+        cover.setdefault((f["doc"], f["sec_start"]), set()).add(k)
+        if f["span"]["text"] != out[k]["span"]["text"]:
+            out[k]["places"].append(f["span"])
+    return out, len(new), cover, f"Read once: {len(read)} sections, {len(found)} facts stated."
+
+
 def check_composed(row, secs, corpus, pool, mark):
     """One composed question to one checked row, or (None, reason). Free checks first, then the paid ones. The key starts from
     the proven pieces; a spread question then gains any item it asks for that another page gives, as list rows do in the normal
@@ -273,30 +416,42 @@ def check_composed(row, secs, corpus, pool, mark):
                                "description also fits", skip={(home[0]["doc"], home[0]["start"])})
         if not ok:
             return None, f"description fits something else too: {note[-60:]}"
-    answer = mark.expected(q, spans)
-    if row["kind"] == "spread":     # every item the question asks for, wherever it is: the normal build's list checks. Without
-        spans, grew = mark.complete(q, answer, spans, home, corpus)        # them 'ways to stream data' kept 2 of 4 ways (2026-11-05)
-        spans, added = mark.missing_pieces(q, spans, home, secs, corpus, pool)
-        if spans is None:
+    facts, once = None, READ_ONCE and row["kind"] == "spread"
+    if row["kind"] == "spread":     # every item the question asks for, wherever it is. Without it 'ways to stream data' kept 2 of
+        pieces = [{"fact": p["answer"], "span": p["span"]} for p in row["pieces"]]          # 4 ways (2026-11-05)
+        if once:
+            pieces, added, cover, note = read_once(q, pieces, home, secs, corpus, pool, mark)
+        else:
+            pieces, added = grow_key(q, pieces, home, secs, corpus, pool, mark)
+        if pieces is None:
             return None, f"too scattered to mark whole: {added} more items elsewhere"
         if added:
             row = {**row, "added": added}
-        kept = mark.drop_unneeded(q, spans)      # always: the review found pieces the question doesn't need (WebSocket as 'streaming')
-        if grew or added or len(kept) < len(spans):
-            spans = kept
-            answer = mark.expected(q, spans)
-            home = [next(s for s in secs if s["doc"] == x["doc"] and s["start"] <= x["start"] < s["end"]) for x in spans]
+        ids = {id(p["span"]): k for k, p in enumerate(pieces)}
+        kept = mark.drop_unneeded(q, [p["span"] for p in pieces])   # always: the review found pieces the question doesn't need
+        keep = [ids[id(k)] for k in kept if id(k) in ids]
+        pieces = [pieces[k] for k in keep]
+        spans, facts = [p["span"] for p in pieces], [p["fact"] for p in pieces]
+        home = [next(s for s in secs if s["doc"] == x["doc"] and s["start"] <= x["start"] < s["end"]) for x in spans]
+    answer = mark.expected(q, spans)
     if mark.writer_voice(answer) or mark.says_silent(answer):
         return None, "writer voice or silence in the answer"
     verdict, why = mark.reader_check(query, answer, spans)
     if verdict != "TRUE":
         return None, f"reader check {verdict}: {why[:80]}"
-    if row["kind"] == "spread":
+    if once:                        # a page whose facts give every piece, found from the one reading, then confirmed
+        for (doc, start), got in cover.items():
+            sec = next((s for s in secs if s["doc"] == doc and s["start"] == start), None)
+            if sec and set(keep) <= got and mark.reader_check(query, answer, [sec])[0] == "TRUE":
+                return None, f"one page gives the whole answer: {doc}"
+        copies = [p["places"][:mark.MAX_COPIES] for p in pieces]
+    elif row["kind"] == "spread":
         whole = one_page_whole(q, answer, secs, corpus, pool, mark)
         if whole:
             return None, f"one page gives the whole answer: {whole['doc']}"
-    copies, note = mark.find_copies(q, spans, home, secs, corpus, pool)
-    copies = [mark.piece_copies(q, s, c, pool, secs, answer) for s, c in zip(spans, copies)]
+    if not once:
+        copies, note = mark.find_copies(q, spans, home, secs, corpus, pool, facts=facts)  # asked for the fact, not one page's words
+    copies = [mark.piece_copies(q, s, c, pool, secs, answer, fact=f) for s, c, f in zip(spans, copies, facts or [None] * len(spans))]
     gold = mark.dedupe([{**g, "piece": i} for i, (s, extra) in enumerate(zip(spans, copies), 1) for g in [s] + extra])
     out = {"question": query, "source": "ragas-written", "kind": "chained" if row["kind"] == "chain" else "list", "tags": [],
            "evidence": [], "persona": row.get("persona", ""), "type": "lookup", "gold": gold, "gold_mode": "all",
@@ -380,8 +535,11 @@ def spread_links(plans, secs, corpus, mark, pool, over=lambda: False):
             continue
         parts = prove_parts(plan, secs, corpus, mark, pool)
         picked = pick_pieces(plan["need"], parts, mark.ask, mark.READER_STANDARD)
-        if picked:
-            picked = one_task(plan["need"], picked, [home_of(p, secs)["text"] for p in picked], mark.ask, mark.READER_STANDARD)
+        if picked:                                      # read together once per section, not once per part
+            homes = list({section_key(p): p for p in picked}.values())
+            used = {section_key(h) for h in one_task(plan["need"], homes, [home_of(h, secs)["text"] for h in homes], mark.ask,
+                                                     mark.READER_STANDARD)}
+            picked = [p for p in picked if section_key(p) in used]
         if len({c["doc"] for c in picked}) < MIN_PIECES:
             outcomes.append(f"parts proven in fewer than two files ({len(parts)} parts)")
             continue

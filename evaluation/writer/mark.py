@@ -95,7 +95,8 @@ def ask(system, user, schema, model=JUDGE, effort="medium"):
         usage[key + "in"] += r.usage.input_tokens
         usage[key + "out"] += r.usage.output_tokens
     out = None if r.stop_reason == "refusal" else r.parsed_output
-    trace.record("model", model=model, effort=effort, prompt=user, reply=trace.reply_of(out), stop=r.stop_reason)
+    trace.record("model", model=model, effort=effort, prompt=user, reply=trace.reply_of(out), stop=r.stop_reason,
+                 tokens_in=r.usage.input_tokens, tokens_out=r.usage.output_tokens)    # cost per check is read, not guessed
     return out
 
 
@@ -249,12 +250,14 @@ def jev_bands(question, secs):
 
 
 @timed("find copies, including its scan")
-def find_copies(row, spans, used, secs, corpus, pool, others=False):
+def find_copies(row, spans, used, secs, corpus, pool, others=False, facts=None):
     """Every other place that gives a needed part. The question is whether a page helps answer, in any wording, the way the
     keys were marked by hand; not whether it repeats one sentence. The home section is read too: answers repeat inside it.
-    With others=True (one-place answers), each page is also asked for a different answer that is right too (review: qw-008)."""
+    With others=True (one-place answers), each page is also asked for a different answer that is right too (review: qw-008).
+    With facts (one plain sentence per piece), pages are asked for the fact, not one page's wording of it: a piece quoted from the
+    cookies page ('see the defined cookies in the docs UI at /docs') matched no page without cookies (trace, DECISIONS 2026-11-06)."""
     high, middle = jev_bands(row["query"], secs)
-    numbered = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans, 1))
+    numbered = "\n".join(f"{i}. {t}" for i, t in enumerate(facts or [s["text"] for s in spans], 1))
     also = (" other_answer: if this passage gives a different answer to the question that is also complete and correct, not a "
             "copy of the needed parts, quote it exactly, understandable alone; otherwise leave it empty.") if others else ""
 
@@ -551,7 +554,7 @@ def whole_copies(row, answer, copies, pool):
     return [c for c, ok in zip(copies, pool.map(holds, copies)) if ok]
 
 
-def piece_copies(row, piece, copies, pool, secs, answer):
+def piece_copies(row, piece, copies, pool, secs, answer, fact=None):
     """A copy of one needed part must give the same needed fact. Removing a real copy is as unfair as keeping a false one: a setup
     that finds it would lose marks. So the judge leans to yes, and says no only for another fact or another feature. The same
     words on another page are judged too, with their section: an identical import line on an unrelated page is not the answer
@@ -562,7 +565,7 @@ def piece_copies(row, piece, copies, pool, secs, answer):
         if leans_back(c["text"]) and not stands_alone(c):
             return False
         around = next((s["text"] for s in secs if s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"]), "")
-        r = ask(READER_STANDARD, f"Question: {row['query']}\nExpected answer: {answer}\n\nNeeded part: {piece['text']}\n\nPossible copy: {c['text']}\n\n"
+        r = ask(READER_STANDARD, f"Question: {row['query']}\nExpected answer: {answer}\n\nNeeded part: {fact or piece['text']}\n\nPossible copy: {c['text']}\n\n"
                 f"The section it sits in:\n{around}\n\nWould a reader who finds this copy, in its section, get the same needed fact for "
                 "this answer as from the needed part? Different wording counts, and code counts. Answer no only if it gives a different fact, "
                 "is about a different feature, or doesn't contain the fact. Quote the words if yes.", Verdict)
