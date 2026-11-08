@@ -48,6 +48,10 @@ FastAPI is much harder than SQuAD. There, smaller single-section chunks and sear
 | `evaluation/fastapi/docs/` | The second corpus: 98 pages of the FastAPI docs (tutorial, advanced and the top-level overview pages), with the code examples inserted; FastAPI's MIT licence in `evaluation/fastapi/LICENSE`. |
 | `evaluation/build_fastapi_set.py` | Builds that corpus from one pinned FastAPI commit. |
 | `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph, for SQuAD and FastAPI (rough leakage check; also checks the `paraphrase` tag). |
+| `evaluation/answers.py` | The answer step: for every question and every compared setup, the passages the search hands over (same 2,000-token budget) go to one fixed writer model, gpt-4o-mini, and its answer is saved with its passages, tokens and cost. Paid (675 FastAPI answers cost $0.28); needs `OPENAI_API_KEY` in `.env`. |
+| `prompts/answer_v1.txt` | The writer's instructions, versioned: a changed prompt gets a new file, and every answer records which one wrote it. |
+| `evaluation/label.py`, `evaluation/label_page.html` | A local page for hand-labeling 60 written answers, blind to the setup; labels go to `evaluation/fastapi/answer_labels.jsonl`. They are the reference the answer judge is checked against. |
+| `Dockerfile`, `ci/check.sh`, `.github/workflows/ci.yml` | The project in one image; on every push GitHub runs the unit tests, the question checks and a small SQuAD evaluation inside it (free, no API key). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
 
 ## Run
@@ -69,6 +73,16 @@ python evaluation/word_overlap.py        # question-vs-passage word overlap, SQu
 python -m pytest -q                      # all unit tests
 python -m evaluation.run                 # every corpus x chunking x search on the dev questions: tables, REPORT.md, CSVs
 python -m evaluation.run --split holdout # the held-back questions: once, at the end of a week that tuned on dev
+python -m evaluation.answers             # written answers, FastAPI dev questions x 9 setups (paid, a few cents)
+python -m evaluation.label               # the hand-labeling page at http://localhost:8765
+```
+
+Or with Docker, no Python setup needed:
+
+```
+docker build -t rag-eval .
+docker run --rm rag-eval                                 # tests, question checks and a small SQuAD run (what CI runs)
+docker run --rm rag-eval python -m evaluation.run        # the full search comparison
 ```
 
 SQuAD v2 and the Wikipedia text are licensed CC BY-SA 4.0.
