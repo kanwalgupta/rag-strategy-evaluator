@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Answer Labels</title>
+<style>
+  :root { --bg: #fafaf8; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc; --accent: #2f5d8a;
+          --pick: #2f5d8a; --pick-ink: #ffffff; --cite: #fff4c2; --ok: #2e7d4f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171716; --card: #20201e; --ink: #ecebe6; --muted: #a09f98; --line: #34332f; --accent: #8db8e3;
+            --pick: #8db8e3; --pick-ink: #10202f; --cite: #4a4120; --ok: #7fcf9d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .question { font-size: 17px; font-weight: 600; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 6px;
+           padding: 6px 12px; cursor: pointer; }
+  button.on { background: var(--pick); color: var(--pick-ink); border-color: var(--pick); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+  .row b { min-width: 170px; }
+  textarea { width: 100%; min-height: 44px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+             border-radius: 6px; padding: 6px; }
+  details { border-top: 1px solid var(--line); padding: 6px 0; }
+  summary { cursor: pointer; }
+  details.cited summary { background: var(--cite); border-radius: 4px; padding: 0 4px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 6px 0 0; }
+  .saved { color: var(--ok); }
+  ul.rubric { margin: 6px 0 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Answer labels</h1>
+    <span id="progress" class="muted"></span>
+  </header>
+
+  <details class="card">
+    <summary><b>How to grade</b> (the rubric, written before labeling)</summary>
+    <ul class="rubric">
+      <li><b>Faithful?</b> <i>yes</i> = every statement in the answer is supported by the passages shown below.
+        <i>no</i> = at least one statement is not in those passages, even if it is true in the real world.</li>
+      <li><b>Correct?</b> compared with the key: <i>correct</i> = says what the key says (other words are fine);
+        <i>partly</i> = some of it, or right with a wrong extra claim; <i>wrong</i> = misses it or contradicts it.</li>
+      <li>If the key says the documents do <i>not</i> answer the question, only an answer that says so (or corrects the
+        question's wrong assumption) is <i>correct</i>.</li>
+      <li>If the key has an answer but this answer says "the passages don't answer it": <i>wrong</i>
+        (it may still be faithful: search did not hand over the right text).</li>
+      <li>You are not told which search setup wrote the answer, on purpose.</li>
+    </ul>
+  </details>
+
+  <div class="card">
+    <div class="label">Question <span id="itemno"></span></div>
+    <div id="question" class="question text"></div>
+  </div>
+
+  <div class="card">
+    <div class="label">The answer to grade</div>
+    <div id="answer" class="text"></div>
+  </div>
+
+  <div class="card">
+    <div class="label">Your grade</div>
+    <div class="row"><b>Faithful to the passages?</b>
+      <button data-f="yes">yes</button><button data-f="no">no</button></div>
+    <div class="row"><b>Correct against the key?</b>
+      <button data-c="correct">correct</button><button data-c="partly">partly</button><button data-c="wrong">wrong</button></div>
+    <textarea id="note" placeholder="Optional note: why (helps when the judge disagrees later)"></textarea>
+    <div class="row">
+      <button id="prev">&larr; Previous</button>
+      <button id="save" class="on">Save and next &rarr;</button>
+      <button id="skip">Next unlabeled</button>
+      <span id="status" class="muted"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">The key</div>
+    <div id="expected" class="text"></div>
+    <div id="keyPassages"></div>
+    <details><summary class="muted">Labeler's note on the key</summary><pre id="keyNote"></pre></details>
+  </div>
+
+  <div class="card">
+    <div class="label">Passages the search handed over (cited ones highlighted and open)</div>
+    <div id="passages"></div>
+  </div>
+</main>
+
+<script>
+let items = [], labels = {}, at = 0, pick = {};
+const $ = id => document.getElementById(id);
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function show() {
+  const it = items[at];
+  const done = Object.keys(labels).length;
+  $("progress").textContent = `${done} of ${items.length} labeled`;
+  $("itemno").textContent = `(item ${it.item} of ${items.length})`;
+  $("question").textContent = it.question;
+  $("answer").textContent = it.answer ?? "(no answer: the call failed)";
+  $("expected").textContent = it.expected_answer || "(no expected answer written)";
+  const kp = $("keyPassages"); kp.replaceChildren();
+  if (!it.key_passages.length) kp.append(el("p", "muted", "Where the answer is: nowhere; the documents do not answer this question."));
+  for (const k of it.key_passages) {
+    const d = el("details"); d.append(el("summary", "", `Where the answer is: ${k.doc}`), el("pre", "", k.text)); kp.append(d);
+  }
+  $("keyNote").textContent = it.key_note || "(none)";
+  const cited = new Set([...(it.answer || "").matchAll(/\[(\d+)\]/g)].map(m => +m[1]));
+  const ps = $("passages"); ps.replaceChildren();
+  it.passages.forEach((p, i) => {
+    const d = el("details", cited.has(i + 1) ? "cited" : "");
+    d.open = cited.has(i + 1);
+    d.append(el("summary", "", `[${i + 1}] ${p.doc}`), el("pre", "", p.text));
+    ps.append(d);
+  });
+  const prior = labels[it.item];
+  pick = prior ? { faithful: prior.faithful, correct: prior.correct } : {};
+  $("note").value = prior ? prior.note : "";
+  $("status").textContent = prior ? `saved ${prior.at}` : "";
+  $("status").className = prior ? "saved" : "muted";
+  paint();
+  window.scrollTo(0, 0);
+}
+
+function paint() {
+  document.querySelectorAll("[data-f]").forEach(b => b.classList.toggle("on", b.dataset.f === pick.faithful));
+  document.querySelectorAll("[data-c]").forEach(b => b.classList.toggle("on", b.dataset.c === pick.correct));
+  $("save").disabled = !(pick.faithful && pick.correct);
+  $("prev").disabled = at === 0;
+}
+
+function nextUnlabeled() {
+  for (let k = 1; k <= items.length; k++) {
+    const j = (at + k) % items.length;
+    if (!labels[items[j].item]) return j;
+  }
+  return null;
+}
+
+document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { pick.faithful = b.dataset.f; paint(); });
+document.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { pick.correct = b.dataset.c; paint(); });
+$("prev").onclick = () => { if (at > 0) { at--; show(); } };
+$("skip").onclick = () => { const j = nextUnlabeled(); if (j !== null) { at = j; show(); } };
+$("save").onclick = async () => {
+  const body = { item: items[at].item, faithful: pick.faithful, correct: pick.correct, note: $("note").value };
+  const r = await fetch("/label", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { $("status").textContent = "not saved: try again"; return; }
+  labels[body.item] = await r.json();
+  const j = nextUnlabeled();
+  if (j === null) { show(); $("status").textContent = "All labeled. Thank you."; return; }
+  at = at + 1 < items.length ? at + 1 : j;
+  show();
+};
+
+fetch("/items").then(r => r.json()).then(d => {
+  items = d.items; labels = d.labels;
+  const j = items.findIndex(it => !labels[it.item]);
+  at = j < 0 ? 0 : j;
+  show();
+});
+</script>
+</body>
+</html>

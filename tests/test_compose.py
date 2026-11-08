@@ -282,6 +282,7 @@ def test_a_planned_question_is_linked_when_each_section_proves_its_own_part_in_t
 
 def test_the_writer_sees_both_questions_of_a_chain_with_their_passages():
     import random
+    pytest.importorskip("ragas")                                      # compose_inputs reads the personas from generate.py
     who, length, text = c.compose_inputs({"kind": "chain", "persona": "Student", "words": "Jane Holt", "pieces": [Q1, Q2]}, random.Random(1))
     assert "Question 1: Who wrote" in text and "Question 2: Where was" in text and length in ("medium", "long")
     assert '"written by Jane Holt"' in text and '"born in Lisbon"' in text
