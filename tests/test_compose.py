@@ -299,7 +299,7 @@ def full_mark(**over):
              expected=lambda q, s: "Lisbon.", reader_check=lambda q, a, s: ("TRUE", "q"),
              find_copies=lambda q, spans, home, secs, corpus, pool, facts=None: ([[] for _ in spans], "note"),
              piece_copies=lambda q, s, cps, pool, secs, a, fact=None: cps, dedupe=lambda g: g, drop_unneeded=lambda q, s: s,
-             jev_bands=lambda q, s: ([], []), ask=lambda *a, **k: None, READER_STANDARD="", MAX_EXTRA=9, MAX_COPIES=15,
+             jev_bands=lambda q, s: ([], []), ask=lambda *a, **k: None, READER_STANDARD="", MAX_EXTRA=9, MAX_COPIES=15, help_scores=lambda q, s: [0.0] * len(s),
              spread_out=lambda r: len({g["doc"] for g in r["gold"]}) > 1)
     m.update(over)
     return SimpleNamespace(**m)
@@ -345,6 +345,78 @@ def test_a_comparison_keeps_its_two_facts_as_a_closed_key_and_must_really_compar
     built, why = checked("Were Silent River and its author both from Lisbon?", full_mark(real_comparison=lambda q, h: True), kind="comparison")
     assert why == "kept" and built["kind"] == "comparison" and [g["piece"] for g in built["gold"]] == [1, 2]
     assert checked("Were they both from Lisbon?", full_mark(real_comparison=lambda q, h: False), kind="comparison")[1].startswith("not a comparison")
+
+
+CITY_A = "# Avon\n\nThe average household size was 2.9."
+CITY_B = "# Bray\n\nThe average household size was 2.1. In 2000 the average household size was 2.4."
+CITY_C = "# Guide\n\nAvon households hold 2.9 people on average."
+CITIES = {"avon.txt": CITY_A, "bray.txt": CITY_B, "guide.txt": CITY_C}
+CITY_SECS = [{"doc": d, "start": 0, "end": len(t), "text": t} for d, t in CITIES.items()]
+
+
+def city_piece(doc, words, fact):
+    at = CITIES[doc].index(words)
+    return {"fact": fact, "span": {"doc": doc, "start": at, "end": at + len(words), "text": words}}
+
+
+def test_places_are_searched_per_fact_and_another_value_for_the_point_is_noticed():
+    scored = []
+
+    def ask(system, user, schema):
+        if "Avon households hold" in user and "Avon's average" in user:
+            return c.Seen(states=True, quote="Avon households hold 2.9 people on average.", other=False, other_quote="")
+        if "In 2000" in user and "Bray's average" in user:
+            return c.Seen(states=True, quote="The average household size was 2.1.", other=True, other_quote="In 2000 the average household size was 2.4.")
+        return c.Seen(states=False, quote="", other=False, other_quote="")
+
+    def help_scores(text, secs):
+        scored.append(text)
+        return [1.0 if text.startswith("Avon") == (s["doc"] != "bray.txt") else 0.0 for s in secs]
+    mark = SimpleNamespace(ask=ask, READER_STANDARD="", span_at=fake_mark().span_at, MAX_COPIES=15, help_scores=help_scores)
+    pieces = [city_piece("avon.txt", "The average household size was 2.9.", "Avon's average household size is 2.9."),
+              city_piece("bray.txt", "The average household size was 2.1.", "Bray's average household size is 2.1.")]
+    copies, others = c.fact_copies({"query": "Which has larger households, Avon or Bray?"}, pieces, CITY_SECS, CITIES,
+                                   SimpleNamespace(map=lambda f, xs: [f(x) for x in xs]), mark)
+    assert scored == [p["fact"] for p in pieces]                                   # each fact gets its own search
+    assert [s["doc"] for s in copies[0]] == ["guide.txt"] and copies[1] == []      # the piece's own words are not its copy
+    assert [s["text"] for s in others[1]] == ["In 2000 the average household size was 2.4."]
+
+
+def test_another_value_for_the_point_needs_the_question_to_name_its_scope():
+    other = [{"doc": "bray.txt", "text": "In 2000 the average household size was 2.4."}]
+    no = SimpleNamespace(READER_STANDARD="", ask=lambda system, user, schema: c.Link(yes=False, quote=""))
+    assert c.scoped({"query": "q"}, "fact", [], no)
+    assert not c.scoped({"query": "Which has larger households?"}, "fact", other, no)
+
+
+def test_a_long_span_is_cut_to_the_fewest_sentences_that_still_prove_its_fact():
+    text = ("There were 46,917 households, of which 16.7% had children. " * 3) + "The average household size was 1.87."
+    corpus = {"town.txt": "# Town\n\n" + text}
+    at = corpus["town.txt"].index("There")
+    span = {"doc": "town.txt", "start": at, "end": at + len(text), "text": text}
+    mark = SimpleNamespace(reader_check=lambda q, fact, s: ("TRUE" if "1.87" in s[0]["text"] else "NOT GIVEN", ""))
+    cut = c.trim(span, "The town's average household size is 1.87.", "q", corpus, mark)
+    assert cut["text"] == "The average household size was 1.87." and corpus["town.txt"][cut["start"]:cut["end"]] == cut["text"]
+    short = {**span, "text": "Short.", "end": at + 6}
+    assert c.trim(short, "f", "q", corpus, mark) is short
+
+
+def test_variety_keeps_one_row_per_pair_of_documents_and_a_few_per_document(monkeypatch):
+    monkeypatch.setattr(c, "MAX_PER_DOC", 2)
+    row = lambda a, b, q: {"kind": "comparison", "question": q, "gold": [{"doc": a, "piece": 1}, {"doc": b, "piece": 2}]}
+    rows = [row("x", "y", "1"), row("y", "x", "2"), row("x", "z", "3"), row("x", "w", "4"), {"kind": "list", "question": "5", "gold": []}]
+    kept, dropped = c.variety(rows)
+    assert [r["question"] for r in kept] == ["1", "3", "5"]
+    assert [why.split(":")[0] for _, why in dropped] == ["variety", "variety"] and "same two documents" in dropped[0][1]
+
+
+def test_a_comparison_searches_places_per_fact_and_needs_a_scope_when_values_differ(monkeypatch):
+    other = {"doc": "people.txt", "start": 0, "end": 4, "text": "# Pe"}
+    monkeypatch.setattr(c, "fact_copies", lambda q, pieces, secs, corpus, pool, mark: ([[] for _ in pieces], [[], [other]]))
+    mark = full_mark(real_comparison=lambda q, h: True, find_copies=None, ask=lambda *a, **k: c.Link(yes=False, quote=""))
+    assert checked("Were they both from Lisbon?", mark, kind="comparison")[1] == "no scope: another value for the point in people.txt"
+    monkeypatch.setattr(c, "fact_copies", lambda q, pieces, secs, corpus, pool, mark: ([[] for _ in pieces], [[], []]))
+    assert checked("Were they both from Lisbon?", full_mark(real_comparison=lambda q, h: True, find_copies=None), kind="comparison")[1] == "kept"
 
 
 def test_a_spread_question_one_page_answers_whole_is_rejected_but_not_one_with_some_of_the_items():

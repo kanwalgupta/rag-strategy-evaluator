@@ -130,7 +130,9 @@ PARTS_OF_QUESTION = ("Question: {query}\n\n{known}Passage ({place}):\n{passage}\
                      "copied character for character, as many consecutive sentences as needed to state the whole part and no more, taken from "
                      "its sentences, not from diagram, table or code lines unless the question asks for code; fact, that part in one plain "
                      "sentence that makes sense alone, naming what it is about, and says nothing beyond the quote, except that the subject may "
-                     "be taken from the document's title or headings shown with the passage. If none, return an empty list.")
+                     "be taken from the document's title or headings shown with the passage. The fact states only the point the question asks "
+                     "about, not further details from the quote: another page states the same point in its own words, and an extra detail "
+                     "would make it look different. If none, return an empty list.")
 FULLER = ("Question: {query}\n\nFact: {fact}\n\nShort quote: {quote}\n\nSection ({place}):\n{passage}\n\nThe short quote does not state the whole fact "
           "on its own. Copy, character for character, the shortest consecutive text from the section that contains the short quote and "
           "states the whole fact. If the section does not state the whole fact, return an empty quote.")
@@ -350,6 +352,116 @@ def grow_key(q, pieces, home, secs, corpus, pool, mark):
     return pieces + found, len(found)
 
 
+# ---------- comparison keys: places per fact, scope, trimmed spans (DECISIONS 2026-11-07) ----------
+
+COPY_TOP = 20          # sections judged per fact, the best JEV scores with no cut-off: scored against the whole question, a
+                       # section about one of the two things fell under the 0.7 band and 1 to 3 sections were judged
+TRIM_FROM = 200        # spans this long are cut to the fewest sentences that still prove the fact
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S)")
+
+SAME_FACT = ("Fact: {fact}\n\nPassage ({place}):\n{passage}\n\nDoes this passage state this fact about the same thing, in any wording? "
+             "Different wording counts and code counts; a related topic or a shared name is not enough. If yes, set states and quote "
+             "the shortest exact words that state it, understandable alone. Separately: does the passage give a different value or "
+             "answer for the same point about exactly the same subject as the fact (the same person, place, product, rule or event), "
+             "such as for another year, version, place or condition? A value about another subject of the same kind does not count "
+             "(another person's prize is not another value for this person). If yes, set other and quote those words in other_quote.")
+SCOPE = ("Question: {query}\n\nThe answer key uses: {fact}\n\nThe documents also state: {other}\n\nDoes the question make clear which of "
+         "these it asks about, for example by naming the year, version, place or condition? Answer no if both would fit the "
+         "question as asked. If yes, quote the words in the question that settle it.")
+
+
+class Seen(BaseModel):
+    states: bool
+    quote: str
+    other: bool
+    other_quote: str
+
+
+def fact_copies(q, pieces, secs, corpus, pool, mark):
+    """For each piece, the places that state its fact and the places that give another value for the same point. Sections are
+    scored by JEV against the piece's own fact, not the whole question, and the best COPY_TOP are judged by Sonnet with no
+    cut-off, plus the piece's own section. Returns (copies per piece, other values per piece)."""
+    copies, others = [], []
+    for p in pieces:
+        scores = mark.help_scores(p["fact"], secs)
+        ranked = [i for _, i in sorted(((s, i) for i, s in enumerate(scores)), key=lambda x: -x[0])][:COPY_TOP]
+        own = next((s for s in secs if s["doc"] == p["span"]["doc"] and s["start"] <= p["span"]["start"] < s["end"]), None)
+        read = list({(s["doc"], s["start"]): s for s in ([own] if own else []) + [secs[i] for i in ranked]}.values())
+
+        def judge(sec):
+            return sec, mark.ask(mark.READER_STANDARD, SAME_FACT.format(fact=p["fact"], passage=sec["text"],
+                                                                         place=where(sec["doc"], sec["start"], corpus)), Seen)
+        found, other = [], []
+        for sec, r in pool.map(judge, read):
+            if r and r.states:
+                s = mark.span_at(sec, r.quote, corpus)
+                if s and s["text"] != p["span"]["text"] and s not in found:
+                    found.append(s)
+            if r and r.other and r.other_quote.strip():
+                s = mark.span_at(sec, r.other_quote, corpus)
+                if s:
+                    other.append(s)
+        trace.record("fact copies", fact=p["fact"], judged=[(s["doc"], s["start"]) for s in read], found=len(found), other_values=len(other))
+        copies.append(found[:mark.MAX_COPIES])
+        others.append(other)
+    return copies, others
+
+
+MAX_PER_DOC = 3        # comparison rows one document may take part in: Fresno was in 8 of 17 kept rows (review, 2026-11-07)
+
+
+def variety(rows):
+    """Comparison rows in the order checked: one per pair of documents, at most MAX_PER_DOC per document, so a few documents
+    don't fill the set. Returns (kept rows, [(dropped row, reason)])."""
+    from collections import Counter
+    pairs, per_doc, out, dropped = set(), Counter(), [], []
+    for r in rows:
+        if r["kind"] != "comparison":
+            out.append(r)
+            continue
+        docs = tuple(sorted({next(g["doc"] for g in r["gold"] if g["piece"] == k) for k in {g["piece"] for g in r["gold"]}}))
+        busy = [d for d in docs if per_doc[d] >= MAX_PER_DOC]
+        if docs in pairs:
+            dropped.append((r, f"variety: the same two documents again ({' + '.join(docs)})"))
+        elif busy:
+            dropped.append((r, f"variety: {busy[0]} already in {MAX_PER_DOC} rows"))
+        else:
+            pairs.add(docs)
+            per_doc.update(docs)
+            out.append(r)
+    return out, dropped
+
+
+def scoped(q, fact, other, mark):
+    """When the documents give another value for the same point, the question must say which one it asks about."""
+    if not other:
+        return True
+    r = mark.ask(mark.READER_STANDARD, SCOPE.format(query=q["query"], fact=fact, other=" | ".join(s["text"] for s in other)), Link)
+    return bool(r and r.yes)
+
+
+def trim(span, fact, query, corpus, mark):
+    """A long span cut to the fewest consecutive sentences (one, then two) that still prove its fact, so a chunk holding half of a
+    long paragraph without the fact can't count as finding it (review: a 458-character span whose fact was its last 35)."""
+    text = span["text"]
+    if len(text) < TRIM_FROM:
+        return span
+    cuts = [0] + [m.end() for m in SENTENCE.finditer(text)] + [len(text)]
+    sentences = list(zip(cuts, cuts[1:]))
+    for size in (1, 2):
+        for i in range(len(sentences) - size + 1):
+            a, b = sentences[i][0], sentences[i + size - 1][1]
+            part = text[a:b].strip()
+            if not part or part == text.strip():
+                continue
+            at = span["start"] + a + (len(text[a:b]) - len(text[a:b].lstrip()))
+            cand = {"doc": span["doc"], "start": at, "end": at + len(part), "text": part}
+            if mark.reader_check(f"{query} (one part of the answer)", fact, [labelled(cand, corpus)])[0] == "TRUE":
+                trace.record("span trimmed", fact=fact, before=len(text), after=len(part))
+                return cand
+    return span
+
+
 class Same(BaseModel):
     number: int
     same_as: int
@@ -461,6 +573,8 @@ def check_composed(row, secs, corpus, pool, mark):
         kept = mark.drop_unneeded(q, [p["span"] for p in pieces])   # always: the review found pieces the question doesn't need
         keep = [ids[id(k)] for k in kept if id(k) in ids]
         pieces = [pieces[k] for k in keep]
+        if row["kind"] == "comparison":              # spans cut to the sentences that prove the fact
+            pieces = [{**p, "span": trim(p["span"], p["fact"], query, corpus, mark)} for p in pieces]
         spans, facts = [p["span"] for p in pieces], [p["fact"] for p in pieces]
         home = [next(s for s in secs if s["doc"] == x["doc"] and s["start"] <= x["start"] < s["end"]) for x in spans]
     answer = mark.expected(q, [labelled(s, corpus) for s in spans])
@@ -479,7 +593,13 @@ def check_composed(row, secs, corpus, pool, mark):
         whole = one_page_whole(q, answer, secs, corpus, pool, mark)
         if whole:
             return None, f"one page gives the whole answer: {whole['doc']}"
-    if not once:
+    if row["kind"] == "comparison":                  # places searched per fact; another value for the point needs a scope
+        copies, others = fact_copies(q, pieces, secs, corpus, pool, mark)
+        for p, other in zip(pieces, others):
+            if not scoped(q, p["fact"], other, mark):
+                return None, f"no scope: another value for the point in {other[0]['doc']}"
+        note = f"Places searched per fact: {sum(map(len, copies))} copies."
+    elif not once:
         copies, note = mark.find_copies(q, spans, home, secs, corpus, pool, facts=facts)  # asked for the fact, not one page's words
     copies = [mark.piece_copies(q, s, c, pool, secs, answer, fact=f) for s, c, f in zip(spans, copies, facts or [None] * len(spans))]
     gold = mark.dedupe([{**g, "piece": i} for i, (s, extra) in enumerate(zip(spans, copies), 1) for g in [s] + extra])
@@ -709,6 +829,10 @@ def cmd_check(a):
             print(f"{row['kind']:7} {why[:70]:70} {row['query'][:60]}  ${mark.spent():.2f}", flush=True)
             if built:
                 kept.append(built)
+    kept, capped = variety(kept)
+    for r, why in capped:
+        log.append({"recipe": f"composed-{r['kind']}", "outcome": why, "question": r["question"]})
+        trace.record("row outcome", kind=r["kind"], question=r["question"], outcome=why)
     ids = [{"id": f"qw-{i:03d}", **r} for i, r in enumerate(kept, 1)]
     split = assign_splits([(r["id"], r["type"]) for r in ids])
     ids = [{**r, "split": split[r["id"]]} for r in ids]

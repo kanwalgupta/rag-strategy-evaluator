@@ -80,7 +80,9 @@ BAD_CHAIN = [
 ]
 
 
-TWO_ASKS = re.compile(r"\?.*\?|,? and (then )?(how|what|which|why|who|when|where|is|are|does|do|can)\b", re.I)
+# Joining words of a second ask, in any document's questions ('…, and did it…', '…, and in what field?'; comparison sample, 2026-11-07)
+TWO_ASKS = re.compile(r"\?.*\?|,? and (then )?(how|what|which|why|who|when|where|is|are|does|do|did|can|was|were|has|have|had|will|would|"
+                      r"should|could|(in|for|on|by|with) (what|which|whom))\b", re.I)
 
 
 def one_ask(question):

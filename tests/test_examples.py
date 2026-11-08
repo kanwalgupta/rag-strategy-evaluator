@@ -10,6 +10,10 @@ def test_a_question_asking_two_things_is_not_an_example():
     assert not e.one_ask("How do I set a cookie, and then how do I read it?")
     assert not e.one_ask("How is it different from Django, what advantages does it offer? Why?")
     assert not e.one_ask("How do I submit a claim and who approves it?")
+    assert not e.one_ask("Did Britain have allies in that war, and did it turn to Japan later?")
+    assert not e.one_ask("Which of the two won a Nobel Prize, and in what field?")
+    assert e.one_ask("Do both annual leave and sick leave need a manager's approval?")         # 'both A and B' is one ask
+    assert e.one_ask("Did Britain in the Seven Years' War and in the Rhineland crisis both avoid war?")
 
 
 def test_own_examples_are_dev_questions_with_two_to_four_pieces_in_different_files(tmp_path, monkeypatch):

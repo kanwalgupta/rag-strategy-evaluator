@@ -26,7 +26,8 @@ ROW = {"id": "qw-001", "question": "Do both sick and annual leave need a manager
 
 def review(**over):
     base = dict(real_question=True, real_question_why="", one_page_answers_all=False, one_page_doc="", one_page_quote="", missing=[],
-                unneeded=[], bad_copies=[], answer_supported=True, answer_why="")
+                unneeded=[], bad_copies=[], answer_supported=True, answer_why="", other_value=False, other_value_doc="",
+                other_value_quote="")
     return f.Review(**{**base, **over})
 
 
@@ -45,6 +46,11 @@ def test_a_finding_counts_only_when_its_quote_is_in_the_document_it_names():
     assert not keep and failed == ["missing: pay.md: pay is asked"] and aside == [("missing", "pay.md", "Bonuses are paid yearly.")]
     keep, failed, aside = f.decide(review(one_page_answers_all=True, one_page_doc="sick.md", one_page_quote="no such words here"), CORPUS)
     assert keep and aside == [("one page answers all", "sick.md", "no such words here")]
+
+
+def test_another_value_for_the_point_that_the_question_does_not_rule_out_drops_the_row():
+    keep, failed, _ = f.decide(review(other_value=True, other_value_doc="pay.md", other_value_quote="Salaries are paid monthly."), CORPUS)
+    assert not keep and failed == ["another value for the point, not ruled out: pay.md"]
 
 
 def test_a_finding_may_name_the_document_by_its_title_and_quote_several_paragraphs():

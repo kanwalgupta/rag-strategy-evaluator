@@ -48,6 +48,9 @@ class Review(BaseModel):
     bad_copies: list[CopyIssue]
     answer_supported: bool
     answer_why: str
+    other_value: bool
+    other_value_doc: str
+    other_value_quote: str
 
 
 SYSTEM = (f"You review test questions for a search benchmark over a set of documents read by {AUDIENCE}. You judge as a smart, "
@@ -81,7 +84,10 @@ missing: items or facts the question asks for that a section above states but th
 unneeded: pieces the question can be fully answered without. For each: piece number and why. Empty if none.
 bad_copies: places in the key that do not state their piece's fact (another feature, another thing, only a related topic, or
   not understandable alone). For each: piece, doc, quote of the place, why. Empty if none.
-answer_supported: does the key's text support every claim in the expected answer, without guessing?"""
+answer_supported: does the key's text support every claim in the expected answer, without guessing?
+other_value: does a section above give a different value or answer for the same point about the same thing (another year,
+  version, place or condition) that the question does not rule out, so the question has two right answers? If yes, give the
+  document in other_value_doc and the words in other_value_quote."""
 
 
 def material(row, secs, corpus, mark):
@@ -142,6 +148,11 @@ def decide(review, corpus):
          else aside.append(("bad copy", b.doc, b.quote)))
     if not review.answer_supported:
         failed.append(f"answer not supported: {review.answer_why}")
+    if review.other_value:
+        if found(review.other_value_doc, review.other_value_quote, corpus):
+            failed.append(f"another value for the point, not ruled out: {review.other_value_doc}")
+        else:
+            aside.append(("another value", review.other_value_doc, review.other_value_quote))
     return not failed, failed, aside
 
 
