@@ -7,8 +7,9 @@
 import argparse
 import json
 import random
+import threading
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from evaluation.run import FASTAPI, ROOT, load_questions
 
@@ -21,6 +22,7 @@ SEED = 42
 PORT = 8765
 FAITHFUL = ("yes", "no")
 CORRECT = ("correct", "partly", "wrong")
+SAVING = threading.Lock()                             # the page server answers on several threads
 
 
 def is_trap(q):
@@ -92,7 +94,7 @@ class Page(BaseHTTPRequestHandler):
             return self.send(400, '{"error": "not a valid label"}')
         line = {"item": label["item"], "faithful": label["faithful"], "correct": label["correct"],
                 "note": label.get("note", ""), "labeler": "Kanwal", "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-        with open(LABELS, "a", encoding="utf-8") as f:
+        with SAVING, open(LABELS, "a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")
         self.send(200, json.dumps(line))
 
@@ -113,8 +115,8 @@ def main():
             f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
         print(f"{len(rows)} answers to label ({sum(r['trap'] for r in rows)} trap questions) -> {SAMPLE.relative_to(ROOT)}")
         return
-    print(f"Labeling page: http://localhost:{PORT}   (Ctrl+C to stop; every click is saved to {LABELS.relative_to(ROOT)})")
-    HTTPServer(("127.0.0.1", PORT), Page).serve_forever()
+    print(f"Labeling page: http://127.0.0.1:{PORT}   (Ctrl+C to stop; every click is saved to {LABELS.relative_to(ROOT)})")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Page).serve_forever()   # threads: a browser holds spare connections open
 
 
 if __name__ == "__main__":

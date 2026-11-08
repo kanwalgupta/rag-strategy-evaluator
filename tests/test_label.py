@@ -1,9 +1,9 @@
-# Kanwal's answer labels (DECISIONS 2026-11-08): the sample rule, the blind page and the saved labels. No API call.
+﻿# Kanwal's answer labels (DECISIONS 2026-11-08): the sample rule, the blind page and the saved labels. No API call.
 import collections
 import json
 import threading
 import urllib.request
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer as HTTPServer
 
 import pytest
 
