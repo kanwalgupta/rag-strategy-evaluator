@@ -95,6 +95,25 @@ def test_judge_row_asks_both_questions_each_run_and_keeps_the_majority():
     assert [r["faithful"] for r in v["runs"]] == ["yes", "no", "yes"]
 
 
+def test_reused_faithful_verdicts_are_kept_and_only_correct_is_asked():
+    row = {"item": 7, "id": "x", "question": "q", "answer": "a", "expected_answer": "k", "passages": PASSAGES}
+    earlier = {"runs": [{"faithful": f, "claims": [], "quotes_missing": 0} for f in ("no", "no", "yes")]}
+    asked = []
+
+    def ask(model, system, user, schema):
+        asked.append(schema)
+        return Correct(points=[], reasoning="r", verdict="wrong")
+    v = judge.judge_row(ask, "m", row, "x", repeats=3, reuse=earlier)
+    assert asked == [Correct] * 3
+    assert (v["faithful"], v["correct"]) == ("no", "wrong") and [r["faithful"] for r in v["runs"]] == ["no", "no", "yes"]
+
+
+def test_the_correct_prompt_has_both_labeling_page_rules():
+    c = judge.CORRECT_PROMPT.read_text(encoding="utf-8")
+    assert judge.CORRECT_PROMPT.name == "judge_correct_v2.txt"
+    assert "says the passages don't answer it: wrong" in c and "right with a wrong extra claim" in c
+
+
 def test_a_failed_reply_is_kept_as_missing_not_as_a_verdict():
     row = {"item": 7, "id": "x", "question": "q", "answer": "a", "expected_answer": "k", "passages": PASSAGES}
     v = judge.judge_row(lambda *a: None, "m", row, "x", repeats=2)
@@ -126,7 +145,7 @@ def test_a_dropped_gemini_connection_is_retried_not_fatal(monkeypatch):
 def test_the_prompts_carry_the_rubric_rules():
     f, c = judge.FAITHFUL_PROMPT.read_text(encoding="utf-8"), judge.CORRECT_PROMPT.read_text(encoding="utf-8")
     assert "Every passage shown counts" in f and "Combining two or more passages counts" in f and "wrong assumption" in f
-    assert "side remark is still correct" in c and "not held against the answer" in c and "wrong assumption" in c
+    assert "side remark is still correct" in c and "never turns an answer that misses the main point" in c and "wrong assumption" in c
 
 
 def test_schema_references_are_written_in_place():

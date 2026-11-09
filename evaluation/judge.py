@@ -25,7 +25,7 @@ from evaluation.writer import trace
 from evaluation.writer.settings import PROFILES
 
 FAITHFUL_PROMPT = ROOT / "prompts" / "judge_faithful_v1.txt"   # versioned files; a changed prompt gets a new file
-CORRECT_PROMPT = ROOT / "prompts" / "judge_correct_v1.txt"
+CORRECT_PROMPT = ROOT / "prompts" / "judge_correct_v2.txt"   # v2 adds two lines of the labeling page's rubric (2026-11-09)
 SAMPLE = ROOT / "evaluation" / "fastapi" / "answer_sample.jsonl"
 LABELS = ROOT / "evaluation" / "fastapi" / "answer_labels.jsonl"
 CANDIDATES = ["gemini-3.8-flash", "gemini-4-argon", "claude-sonnet-5-5"]   # DECISIONS 2026-11-09
@@ -164,18 +164,22 @@ def messages_for(row, audience):
     return faithful, correct
 
 
-def judge_row(ask, model, row, audience, repeats=REPEATS):
-    """One answer, judged `repeats` times by one model: each run's verdicts and the majority."""
+def judge_row(ask, model, row, audience, repeats=REPEATS, reuse=None):
+    """One answer, judged `repeats` times by one model: each run's verdicts and the majority. `reuse`: an earlier run's
+    record for this answer and model, whose faithful verdicts are kept, so only the correct call is asked again."""
     (fs, fu), (cs, cu) = messages_for(row, audience)
     runs = []
     for k in range(repeats):
-        f = ask(model, fs, fu, Faithful)
+        if reuse:
+            run = {key: reuse["runs"][k][key] for key in ("faithful", "claims", "quotes_missing")}
+        else:
+            f = ask(model, fs, fu, Faithful)
+            run = {"faithful": None if f is None else ("yes" if is_faithful(f, row["passages"]) else "no"),
+                   "claims": [x.model_dump() for x in f.claims] if f else None,
+                   "quotes_missing": sum(1 for x in f.claims if x.verdict == "SUPPORTED" and not x.about_passages
+                                         and not quote_found(x.quote, row["passages"])) if f else None}
         c = ask(model, cs, cu, Correct)
-        runs.append({"faithful": None if f is None else ("yes" if is_faithful(f, row["passages"]) else "no"),
-                     "correct": None if c is None else c.verdict,
-                     "claims": [x.model_dump() for x in f.claims] if f else None,
-                     "quotes_missing": sum(1 for x in f.claims if x.verdict == "SUPPORTED" and not x.about_passages
-                                           and not quote_found(x.quote, row["passages"])) if f else None,
+        runs.append({**run, "correct": None if c is None else c.verdict,
                      "points": [x.model_dump() for x in c.points] if c else None, "reason": c.reasoning if c else None})
     fv = [r["faithful"] for r in runs if r["faithful"]]
     cv = [r["correct"] for r in runs if r["correct"]]
@@ -278,10 +282,11 @@ def make_ask(spend):
     return lambda model, system, user, schema: (gemini if model.startswith("gemini") else sonnet)(model, system, user, schema)
 
 
-def report(models, judged_by_model, label_sets_, rows, spend, out):
+def report(models, judged_by_model, label_sets_, rows, spend, out, reused=""):
     lines = ["# Judge test on the 60 hand-labeled answers", "",
              f"Prompts: `{FAITHFUL_PROMPT.name}`, `{CORRECT_PROMPT.name}`; {REPEATS} runs per answer, majority counts; "
-             "default temperature (see DECISIONS 2026-11-09).", "",
+             "default temperature (see DECISIONS 2026-11-09)."
+             + (f" Faithful verdicts reused from `{reused}` (not asked again); spend below is the correct calls only." if reused else ""), "",
              "Faithful: agreement with Kanwal (the bar is 80%), recall on unfaithful (of the answers he marked unfaithful, how many "
              "the judge also flagged; a low recall fails the judge whatever the agreement), Cohen's kappa. Correct: agreement and kappa "
              "over correct / partly / wrong.", ""]
@@ -320,7 +325,12 @@ def main():
     ap.add_argument("--ids", default="", help="these item numbers only, comma separated (a sample)")
     ap.add_argument("--repeats", type=int, default=REPEATS)
     ap.add_argument("--budget", type=float, required=True, help="no new answer is started once this many dollars are spent")
+    ap.add_argument("--reuse-faithful", default="", help="an earlier run's folder: keep its faithful verdicts, ask only correct")
     a = ap.parse_args()
+    earlier = {}
+    if a.reuse_faithful:
+        for v in map(json.loads, open(ROOT / a.reuse_faithful / "verdicts.jsonl", encoding="utf-8")):
+            earlier[(v["model"], v["item"])] = v
     models = a.models.split(",")
     rows = sorted(load_sample(), key=lambda r: r["item"])
     rows = [r for r in rows if not a.ids or str(r["item"]) in a.ids.split(",")][: a.items or None]
@@ -336,7 +346,9 @@ def main():
         m, row = job
         if spend.dollars() >= a.budget:
             return None
-        return judge_row(ask, m, row, audience, a.repeats)
+        if a.reuse_faithful and (m, row["item"]) not in earlier:
+            raise SystemExit(f"{a.reuse_faithful} has no verdict for {m} item {row['item']}")
+        return judge_row(ask, m, row, audience, a.repeats, earlier.get((m, row["item"])))
     with ThreadPoolExecutor(AT_ONCE) as ex, open(out / "verdicts.jsonl", "w", encoding="utf-8") as f:
         for v in ex.map(one, [(m, r) for m in models for r in rows]):
             if v is None:
@@ -346,7 +358,7 @@ def main():
             f.flush()
             print(f"{v['model']:18} item {v['item']:2}  faithful {v['faithful']}  correct {v['correct']}  ${spend.dollars():.2f}", flush=True)
     sets = {k: {i: lab for i, lab in labs.items() if i in {r['item'] for r in rows}} for k, labs in label_sets().items()}
-    report(models, judged_by_model, sets, rows, spend, out)
+    report(models, judged_by_model, sets, rows, spend, out, a.reuse_faithful)
     print(f"saved: {out}  (REPORT.md); spent ${spend.dollars():.2f}")
 
 
