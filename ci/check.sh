@@ -6,3 +6,4 @@ echo "== every question against the grading rules"
 python evaluation/check_questions.py
 echo "== a small evaluation: SQuAD, 500-token chunks, every search (the grading check)"
 python -m evaluation.run --corpus squad --chunking size-500
+python ci/expect.py

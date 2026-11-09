@@ -372,7 +372,10 @@ def main():
         questions = work[corpus]
         answerable = [q for q in questions if q["gold"]]
         if not answerable:
-            print(f"\n=== {corpus}: no answerable {args.split} questions yet, skipped")
+            folder, files = CORPORA[corpus]
+            missing = [f for f in files if not (folder / f).exists()]
+            why = f"question file not found: {', '.join(missing)}" if missing else f"no answerable {args.split} questions yet"
+            print(f"\n=== {corpus}: {why}, skipped")
             continue
         folder = CORPORA[corpus][0] / "docs"
         texts = {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(folder.glob("*")) if p.suffix.lower() in READABLE}

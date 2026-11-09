@@ -43,6 +43,7 @@ from evaluation.writer.recipes import MIX, OUTSIDE_BUILD, RECIPES, TEST_LINKS
 from evaluation.writer.settings import (DOCS, DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, QUESTIONS, ROOT,
                                         SEARCH_SHARE, WORK, persona_weights)
 from evaluation.writer.spans import CHANGE, in_prose, sections
+from evaluation.env import load_env
 
 READER, WRITER = "gpt-6-luna", "gpt-6.1-sol"
 SEED = 42
@@ -74,13 +75,6 @@ def pick_style(rng, recipe, length):
     if length == QueryLength.SHORT and recipe.name in SEARCH_RECIPES and rng.random() < SEARCH_SHARE:
         return QueryStyle.WEB_SEARCH_LIKE
     return QueryStyle.PERFECT_GRAMMAR
-
-
-def load_env():
-    for line in open(ROOT / ".env", encoding="utf-8"):
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ.setdefault(k, v)
 
 
 usage = {}

@@ -1,5 +1,5 @@
 # Never in the image: keys, local environments, caches, results and working notes
-.env
+.env*
 .git
 .venv
 .cache

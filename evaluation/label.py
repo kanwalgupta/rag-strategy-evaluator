@@ -59,14 +59,17 @@ def blind(row):
 def latest_labels():
     labels = {}
     if LABELS.exists():
-        for line in open(LABELS, encoding="utf-8"):
+        with SAVING:
+            lines = open(LABELS, encoding="utf-8").readlines()
+        for line in lines:
             r = json.loads(line)
             labels[r["item"]] = r
     return labels
 
 
 def valid(label):
-    return (isinstance(label.get("item"), int) and label.get("faithful") in FAITHFUL and label.get("correct") in CORRECT
+    item = label.get("item")
+    return (type(item) is int and 1 <= item <= N and label.get("faithful") in FAITHFUL and label.get("correct") in CORRECT
             and isinstance(label.get("note", ""), str))
 
 
@@ -89,8 +92,14 @@ class Page(BaseHTTPRequestHandler):
             self.send(404, "{}")
 
     def do_POST(self):
-        label = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
-        if self.path != "/label" or not valid(label):
+        # Only the page's own JSON request: a form or script on another site cannot send application/json here
+        # without a preflight this server never answers.
+        try:
+            assert self.headers.get("Content-Type", "").startswith("application/json")
+            label = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        except (AssertionError, TypeError, ValueError):
+            return self.send(400, '{"error": "send a JSON label"}')
+        if self.path != "/label" or not isinstance(label, dict) or not valid(label):
             return self.send(400, '{"error": "not a valid label"}')
         line = {"item": label["item"], "faithful": label["faithful"], "correct": label["correct"],
                 "note": label.get("note", ""), "labeler": "Kanwal", "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}

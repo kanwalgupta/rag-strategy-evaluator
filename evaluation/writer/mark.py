@@ -25,6 +25,7 @@ from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
 from evaluation.writer.settings import AUDIENCE, CORPUS, DOCS, LENGTHS, MAX_PARAPHRASE, READER, ROOT, WORK
 from evaluation.writer.spans import (OUTDATED, clean_span, exact_copies, heading_trail, in_prose, key_terms, leans_back, locate,
                                      says_silent, sections, shared_words, spread_out, writer_voice)
+from evaluation.env import load_env
 
 JUDGE = "claude-sonnet-5-5"
 SMALL = "claude-sonnet-5-5"                           # reads sections JEV is sure of; Haiku accepted weak sentences (a setting, to retest)
@@ -795,10 +796,7 @@ def load_saved():
 def main():
     global client, jev
     started = time.perf_counter()
-    for line in open(ROOT / ".env", encoding="utf-8"):
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ.setdefault(k, v)
+    load_env()
     client, jev = anthropic.Anthropic(max_retries=8), TypeSafeClient()   # retries ride out rate limits
     print("trace:", trace.start(WORK, "mark"))
     ap = argparse.ArgumentParser()

@@ -85,3 +85,23 @@ def test_the_prompt_file_holds_the_rules_and_names_no_corpus():
     text = a.PROMPT.read_text(encoding="utf-8")
     assert "only what the passages say" in text and "do not answer" in text
     assert not any(w in text for w in ("FastAPI", "SQuAD", "Python", "API"))
+
+
+def test_prepare_hands_over_the_budget_cut_and_the_budget_found_flag(monkeypatch):
+    """The writer gets exactly what the search score counts: the ranked list cut at the 2,000-token budget, and `found`
+    is the budget score (not top 5); a question with no answer in the documents gets None."""
+    cut = []
+    fake = lambda chunks: NS(search=lambda q: [f"ranked for {q}"])
+    monkeypatch.setattr(a, "load_tokenizer", lambda: None)
+    monkeypatch.setattr(a, "GeneratorTokens", lambda: NS(count=len, keep_end=None))
+    monkeypatch.setattr(a, "chunk_corpus", lambda *args, **kw: ([], None))
+    monkeypatch.setattr(a, "BM25Search", fake)
+    monkeypatch.setattr(a, "EmbeddingSearch", fake)
+    monkeypatch.setattr(a, "HybridSearch", lambda b, e: fake(None))
+    monkeypatch.setattr(a, "grade", lambda q, ranked, gen: {"budget": "budget score", "top5": "top-5 score"})
+    monkeypatch.setattr(a, "within_budget", lambda ranked, budget, count, keep_end: cut.append(budget) or [ranked[0]])
+    unanswerable = {**Q, "id": "fa-2", "gold": []}
+    work = a.prepare([Q, unanswerable], "fastapi", [("size-500", "BM25"), ("structure", "hybrid")])
+    assert len(work) == 4 and set(cut) == {2000}
+    assert [w[3] for w in work] == ["budget score", None, "budget score", None]
+    assert work[0][2] == ["ranked for What is the root path?"]

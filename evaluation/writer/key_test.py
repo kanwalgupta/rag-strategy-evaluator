@@ -14,6 +14,7 @@ import anthropic
 from typesafe_sdk import TypeSafeClient
 
 from evaluation.writer import mark
+from evaluation.env import load_env
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
@@ -32,10 +33,7 @@ def pieces(r):
 
 
 def main():
-    for line in open(ROOT / ".env", encoding="utf-8"):
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ.setdefault(k, v)
+    load_env()
     mark.client, mark.jev = anthropic.Anthropic(), TypeSafeClient()
     ap = argparse.ArgumentParser()
     ap.add_argument("--budget", type=float, required=True)

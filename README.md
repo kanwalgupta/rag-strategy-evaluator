@@ -2,7 +2,7 @@
 
 A tool that measures which retrieval strategy actually works for a given set of documents.
 
-Given a folder of documents and a test set of questions with known answer locations, it runs several retrieval strategies (chunk sizes, keyword, semantic, hybrid, agentic), scores each with deterministic metrics first (recall at a fixed text budget, recall@k, MRR), and produces a ranked table plus the winning configuration.
+Given a folder of documents and a test set of questions with known answer locations, it runs several retrieval strategies (chunk sizes, keyword, semantic, hybrid; agentic retrieval is planned), scores each with deterministic metrics first (recall at a fixed text budget, recall@k, MRR), and produces a ranked table with a recommended setup per question group (a winning-configuration file is planned).
 
 Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists and does something similar; this is a from-scratch harness and a comparison study, not a competing product.
 
@@ -10,7 +10,8 @@ Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists a
 
 Week 1 (done): the test set and the grading rules.
 Week 2 (done, PR #2): grader, chunker, three searches (random, BM25, bge-small) and the run command.
-Week 3 (PR #3, due Oct 27): FastAPI corpus and 107 labeled questions, 200-token and structure chunking, hybrid search, the text budget, margins of error, and a recommendation per question group (REPORT.md). The plan is in `docs/DECISIONS.md`.
+Week 3 (done, PR #3, merged 2026-10-28): FastAPI corpus and 107 labeled questions, 200-token and structure chunking, hybrid search, the text budget, margins of error, and a recommendation per question group (REPORT.md).
+Week 4 (PR #4): the question writer (writes a test set with answer positions for any documents folder; questions answered from one page work, questions needing several pages are a known limit), answers from all nine compared setups by one fixed writer, 60 hand labels on those answers, and Docker + GitHub Actions. The plan is in `docs/DECISIONS.md`.
 
 ## Results so far (directional: small groups)
 
@@ -41,7 +42,7 @@ FastAPI is much harder than SQuAD. There, smaller single-section chunks and sear
 | `evaluation/search.py` | The searches: random order (ruler check), BM25 keyword search, bge-small search by meaning, and hybrid (both merged by reciprocal rank fusion). |
 | `evaluation/run.py` | One command: for each corpus and chunking (500, 200, structure), runs random / BM25 / bge-small / hybrid, grades, and prints tables split by group, answer shape, where the answer sits, question kind and tag, with comparisons to BM25 (sign test, bootstrap range) and search speed. Recommends a setup per question group and saves REPORT.md and CSV files to `results/` (not pushed). Files no parser reads are reported. |
 | `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
-| `tests/` | Unit tests for the grader, parser, chunker, searches, token counting, checker rules, tables and the recommendation (160 tests). |
+| `tests/` | Unit tests for the grader, parser, chunker, searches, token counting, checker rules, tables and the recommendation, the answer step, the label page, and the question writer (258 tests; the writer's model-path tests run only in the writer environment from `requirements-writer.txt` and are skipped in the main environment and in CI). |
 | `evaluation/tokens.py` | Counts tokens with gpt-4o-mini's tokenizer, for the text budget. |
 | `evaluation/splits.py` | The seeded dev/holdout split rule, checked by `check_questions.py`. |
 | `evaluation/rare_word_check.py` | Does BM25's lead on SQuAD come from rare-word questions? (reads the latest results run) |
@@ -51,6 +52,8 @@ FastAPI is much harder than SQuAD. There, smaller single-section chunks and sear
 | `evaluation/answers.py` | The answer step: for every question and every compared setup, the passages the search hands over (same 2,000-token budget) go to one fixed writer model, gpt-4o-mini, and its answer is saved with its passages, tokens and cost. Paid (675 FastAPI answers cost $0.28); needs `OPENAI_API_KEY` in `.env`. |
 | `prompts/answer_v1.txt` | The writer's instructions, versioned: a changed prompt gets a new file, and every answer records which one wrote it. |
 | `evaluation/label.py`, `evaluation/label_page.html` | A local page for hand-labeling 60 written answers, blind to the setup; labels go to `evaluation/fastapi/answer_labels.jsonl`. They are the reference the answer judge is checked against. |
+| `evaluation/fastapi/answer_sample.jsonl`, `evaluation/fastapi/answer_labels.jsonl` | The 60 answers picked for hand labels (all 33 trap questions + 27 drawn with seed 42) and my labels, one line per click. Final labels: faithful 44 yes / 16 no; correct 32 / partly 16 / wrong 12. |
+| `evaluation/writer/` | The question writer: writes a test set with answer positions for any documents folder. Paid (OpenAI, Anthropic and TypeSafe AI's JEV); needs `requirements-writer.txt`. Questions answered from one page work; questions needing several pages are a known limit. |
 | `Dockerfile`, `ci/check.sh`, `.github/workflows/ci.yml` | The project in one image; on every push GitHub runs the unit tests, the question checks and a small SQuAD evaluation inside it (free, no API key). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
 

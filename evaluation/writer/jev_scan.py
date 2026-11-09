@@ -15,6 +15,7 @@ from typesafe_sdk import AsyncTypeSafeClient, Noul
 
 from evaluation.parse import parse
 from evaluation.writer.spans import sections
+from evaluation.env import load_env
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
@@ -84,10 +85,7 @@ async def run(args):
 
 
 def main():
-    for line in open(ROOT / ".env", encoding="utf-8"):
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ.setdefault(k, v)
+    load_env()
     ap = argparse.ArgumentParser()
     ap.add_argument("--questions", type=int, default=3)
     ap.add_argument("--workers", type=int, default=16)

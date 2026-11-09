@@ -81,3 +81,13 @@ def test_the_page_saves_each_click_and_the_latest_label_wins(tmp_path, monkeypat
     assert len(data["items"]) == 60 and "chunking" not in data["items"][0]
     assert data["labels"]["3"]["correct"] == "correct" and "4" not in data["labels"]
     assert len(lb.LABELS.read_text(encoding="utf-8").splitlines()) == 2        # every click kept, the latest wins
+
+
+def test_the_order_is_shuffled_so_position_does_not_reveal_the_trap_questions():
+    traps = [r["trap"] for r in lb.sample(ANSWERS, QUESTIONS)]
+    assert traps != sorted(traps, reverse=True)                                 # unshuffled, all 20 traps come first
+
+
+@pytest.mark.parametrize("item", [0, 61, True])
+def test_a_label_for_an_item_outside_the_sample_is_refused(item):
+    assert not lb.valid({"item": item, "faithful": "yes", "correct": "correct"})

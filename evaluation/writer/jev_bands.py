@@ -14,6 +14,7 @@ from pathlib import Path
 import anthropic
 from pydantic import BaseModel
 from typesafe_sdk import AsyncTypeSafeClient, Choice
+from evaluation.env import load_env
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
@@ -32,10 +33,7 @@ class Verdict(BaseModel):
 
 
 def env():
-    for line in open(ROOT / ".env", encoding="utf-8"):
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ.setdefault(k, v)
+    load_env()
 
 
 def dev_rows():

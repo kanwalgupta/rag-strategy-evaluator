@@ -18,6 +18,7 @@ from evaluation.run import BUDGET, CHUNKINGS, CORPORA, OVERLAP, ROOT, grade, loa
 from evaluation.search import BM25Search, EmbeddingSearch, HybridSearch
 from evaluation.tokens import GeneratorTokens
 from evaluation.writer import trace
+from evaluation.env import load_env
 
 PROMPT = ROOT / "prompts" / "answer_v1.txt"           # versioned file; a changed prompt gets a new file, never an edit
 MODEL = "gpt-4o-mini-2024-07-18"                      # the generator chosen 2026-10-21, pinned to one version
@@ -105,10 +106,7 @@ def main():
     ap.add_argument("--split", choices=["dev"], default="dev")          # holdout stays unseen until the final run
     ap.add_argument("--limit", type=int, default=0, help="first N questions only (0 = all)")
     args = ap.parse_args()
-    for line in open(ROOT / ".env", encoding="utf-8"):
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ.setdefault(k, v)
+    load_env()
     from openai import AsyncOpenAI
 
     questions = load_questions(args.split, args.corpus)
