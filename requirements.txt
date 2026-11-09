@@ -8,3 +8,4 @@ torch==2.14.1
 transformers==5.20.1
 datasets==5.1.0          # only for build_squad_set.py
 openai==1.109.1          # only for the answer step (evaluation/answers.py); tests use fake replies
+anthropic==2.3.0        # only for the judge's Claude candidate (evaluation/judge.py) and pooling; Gemini is called over plain HTTP

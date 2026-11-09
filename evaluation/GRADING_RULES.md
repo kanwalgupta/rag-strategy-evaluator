@@ -289,7 +289,7 @@ As of 2026-11-09. Every code change updates this list in the same commit.
 - a config file for models and corpora, naming one's own documents folder and questions file, and the winning-configuration file (decided 2026-10-24: before the Nov 10 freeze)
 - timing the unanswerable questions (speed is measured on the answerable ones; section 6)
 - the run command repeating the loading checks of section 1 (today `check_questions.py` does them)
-- grading the written answers: the LLM judge, its agreement with the hand labels (agreement, recall on unfaithful, Cohen's kappa; section 10) and answer scores per setup (PR #5)
+- grading the written answers: `evaluation/judge.py` is built (two calls per answer with the prompts `prompts/judge_faithful_v1.txt` and `prompts/judge_correct_v1.txt`; faithful derived in Python from the claim verdicts and their quotes; 3 runs per answer, majority; agreement, recall on unfaithful and Cohen's kappa against the final, independent and never-changed labels, per trap / other group) and was tried on 2 answers (2026-11-09). Not built yet: the full test on the 60 labels, the choice of judge, answer scores per setup
 - pooled judgments in the scoring: `evaluation/pool.py` is built and was tried on a sample of 11 generated several-page questions (2026-11-09): it judges every passage the nine setups hand over that lacks a needed piece and writes the found places into a separate `*_pooled.jsonl` file. Not built: the run reading pooled keys, pooling the checked FastAPI and SQuAD sets, and a check of the judge's yes and no answers against a person's
 - fast and full mode (built with the judge, PR #5)
 

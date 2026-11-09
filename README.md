@@ -1,10 +1,10 @@
-# RAG Strategy Evaluator
+﻿# RAG Strategy Evaluator
 
 A tool that measures which retrieval strategy actually works for a given set of documents.
 
 Given a folder of documents and a test set of questions with known answer locations, it runs several retrieval strategies (chunk sizes, keyword, semantic, hybrid; agentic retrieval is planned), scores each with deterministic metrics first (recall at a fixed text budget, recall@k, MRR), and produces a ranked table with a recommended setup per question group (a winning-configuration file is planned).
 
-Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists and does something similar; this is a from-scratch harness and a comparison study, not a competing product.
+Built in Marina Wyss's Launchpad Build Cohort (Octâ€“Nov 2026). AutoRAG exists and does something similar; this is a from-scratch harness and a comparison study, not a competing product.
 
 ## Status
 
@@ -31,7 +31,7 @@ FastAPI is much harder than SQuAD. There, smaller single-section chunks and sear
 |---|---|
 | `evaluation/GRADING_RULES.md` | How search results are graded: what counts as a hit, the metrics, edge cases, and how questions are labeled. Starts with a one-page summary. |
 | `evaluation/DATA_NOTES.md` | What's in both test sets, how they were made, labeled and checked, hard cases, label fixes, what's missing. |
-| `evaluation/squad/docs/` | The corpus: 32 Wikipedia articles from SQuAD v2, one file per article — 20 the questions come from, plus 12 close-topic distractor articles. |
+| `evaluation/squad/docs/` | The corpus: 32 Wikipedia articles from SQuAD v2, one file per article â€” 20 the questions come from, plus 12 close-topic distractor articles. |
 | `evaluation/squad/questions*.jsonl` | The SQuAD test set: 87 questions, each with the file and character positions of its answer. |
 | `evaluation/fastapi/questions.jsonl` | The FastAPI test set: 107 questions (40 written by me, 67 LLM-written in my style), each with its kind, answer positions and notes on how it was labeled. |
 | `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
@@ -42,7 +42,7 @@ FastAPI is much harder than SQuAD. There, smaller single-section chunks and sear
 | `evaluation/search.py` | The searches: random order (ruler check), BM25 keyword search, bge-small search by meaning, and hybrid (both merged by reciprocal rank fusion). |
 | `evaluation/run.py` | One command: for each corpus and chunking (500, 200, structure), runs random / BM25 / bge-small / hybrid, grades, and prints tables split by group, answer shape, where the answer sits, question kind and tag, with comparisons to BM25 (sign test, bootstrap range) and search speed. Recommends a setup per question group and saves REPORT.md and CSV files to `results/` (not pushed). Files no parser reads are reported. |
 | `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
-| `tests/` | Unit tests for the grader, parser, chunker, searches, token counting, checker rules, tables and the recommendation, the answer step, the label page, pooling, and the question writer (269 tests; the writer's model-path tests run only in the writer environment from `requirements-writer.txt` and are skipped in the main environment and in CI). |
+| `tests/` | Unit tests for the grader, parser, chunker, searches, token counting, checker rules, tables and the recommendation, the answer step, the label page, pooling, the judge, and the question writer (281 tests; the writer's model-path tests run only in the writer environment from `requirements-writer.txt` and are skipped in the main environment and in CI). |
 | `evaluation/tokens.py` | Counts tokens with gpt-4o-mini's tokenizer, for the text budget. |
 | `evaluation/splits.py` | The seeded dev/holdout split rule, checked by `check_questions.py`. |
 | `evaluation/rare_word_check.py` | Does BM25's lead on SQuAD come from rare-word questions? (reads the latest results run) |
