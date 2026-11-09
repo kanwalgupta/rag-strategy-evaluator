@@ -101,6 +101,28 @@ def test_a_failed_reply_is_kept_as_missing_not_as_a_verdict():
     assert (v["faithful"], v["correct"], v["same_every_run"]) == (None, None, False)
 
 
+def test_a_dropped_gemini_connection_is_retried_not_fatal(monkeypatch):
+    import http.client
+    import io
+    import urllib.request
+    pytest.importorskip("anthropic")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setattr(judge.time, "sleep", lambda s: None)
+    reply = {"candidates": [{"content": {"parts": [{"text": Correct(points=[], reasoning="r", verdict="partly").model_dump_json()}]}}],
+             "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5}}
+    calls = []
+
+    def urlopen(req, timeout):
+        calls.append(1)
+        if len(calls) == 1:                       # what Google did on 2026-11-09
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return io.BytesIO(json.dumps(reply).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    ask = judge.make_ask(judge.Spend())
+    assert ask("gemini-4-argon", "s", "u", Correct).verdict == "partly" and len(calls) == 2
+
+
 def test_the_prompts_carry_the_rubric_rules():
     f, c = judge.FAITHFUL_PROMPT.read_text(encoding="utf-8"), judge.CORRECT_PROMPT.read_text(encoding="utf-8")
     assert "Every passage shown counts" in f and "Combining two or more passages counts" in f and "wrong assumption" in f

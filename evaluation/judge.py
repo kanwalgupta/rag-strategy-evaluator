@@ -215,6 +215,7 @@ class Spend:
 def make_ask(spend):
     """The real judges. Gemini through Google's REST API (structured output, no SDK needed), Claude through the Anthropic SDK.
     Every call is traced, with the model version the provider reports."""
+    import http.client
     import os
     import urllib.error
     import urllib.request
@@ -241,8 +242,8 @@ def make_ask(spend):
                 if e.code not in (429, 500, 503):
                     raise
                 error = f"HTTP {e.code}"
-            except (TimeoutError, urllib.error.URLError) as e:     # a call that hangs is retried, not waited on forever
-                error = type(e).__name__
+            except (OSError, http.client.HTTPException, ValueError) as e:   # hung, dropped (RemoteDisconnected, 2026-11-09)
+                error = type(e).__name__                                    # or cut-off replies are retried, not fatal
             time.sleep(min(60, 2 ** attempt))
         if r is None:                                              # kept as a missing verdict and counted, never a crash
             trace.record("judge call failed", model=model, error=error, tries=TRIES, prompt=user)
