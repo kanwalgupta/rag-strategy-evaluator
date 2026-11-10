@@ -339,3 +339,114 @@ def test_grade_counts_the_ks_and_budget_it_is_given():
     g = run.grade(question, ranked, OneTokenPerCharacter(), ks=[2], budget=2200)
     assert g["top2"] is True and "top1" not in g and g["budget"] is True
     assert run.grade(question, ranked, OneTokenPerCharacter(), ks=[2], budget=2000)["budget"] is False
+
+
+# --- pooled keys: graded with when they match the questions file, refused with the reason when not (DECISIONS 2026-11-09) ---
+QUICK = ('[corpus]\nname = "tiny"\ndocuments = "docs"\nquestions = "questions.jsonl"\n[report]\nresults_folder = "out"\n'
+         '[search]\nchunkings = ["size-500"]\nmethods = ["BM25"]\n')
+EXTRA = "Water at the base of the plant in the early morning"
+
+
+def write_pooled(tmp_path, change=None):
+    """questions_pooled.jsonl next to the questions file, as evaluation/pool.py writes it: q1 gains one place. change(rows)
+    may spoil it."""
+    from evaluation import pool
+    rows = [json.loads(line) for line in open(tmp_path / "questions.jsonl", encoding="utf-8")]
+    s = DOCS["garden.md"].index(EXTRA)
+    place = {"doc": "garden.md", "start": s, "end": s + len(EXTRA), "text": EXTRA, "piece": 1, "origin": pool.JUDGED}
+    rows = [pool.pooled_row(r, [place]) if r["id"] == "q1" else r for r in rows]
+    if change:
+        change(rows)
+    (tmp_path / "questions_pooled.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_a_matching_pooled_key_is_graded_with_and_named_in_the_report_and_console(tmp_path, capsys):
+    path = make(tmp_path, config=QUICK)
+    write_pooled(tmp_path)
+    q1, = [q for q in run.config_plan(path)["corpora"]["tiny"]["questions"] if q["id"] == "q1"]
+    assert len(q1["gold"]) == 2 and q1["gold"][1]["text"] == EXTRA
+    out = run.main(["--config", str(path)])
+    line = "Pooled key used: graded with "
+    assert line in capsys.readouterr().out
+    report = (out / "REPORT.md").read_text(encoding="utf-8")
+    assert line in report and "questions_pooled.jsonl instead of" in report
+    assert "pooling added 1 place(s) to the keys of 1 of 8 questions" in report
+    assert json.loads((out / "settings.json").read_text(encoding="utf-8"))["pooled_keys"][0].startswith(line)
+
+
+def test_a_pooled_key_that_does_not_match_is_refused_with_the_reason(tmp_path, capsys):
+    path = make(tmp_path, config=QUICK)
+    write_pooled(tmp_path, lambda rows: rows[1].update(question="Something else?"))
+    plan = run.config_plan(path)
+    said = capsys.readouterr().out
+    assert "Pooled key NOT used" in said and "q2: the question text differs" in said
+    assert all(len(q["gold"]) <= 1 for q in plan["corpora"]["tiny"]["questions"])          # the key written in advance
+    out = run.run(plan)
+    report = (out / "REPORT.md").read_text(encoding="utf-8")
+    assert "Pooled key NOT used" in report and "the key written in advance" in report
+
+
+@pytest.mark.parametrize("spoil, reason", [
+    (lambda rows: rows.pop(2), "not the same questions: 1 missing (q3)"),
+    (lambda rows: rows.append({**rows[1], "id": "q50"}), "1 extra (q50)"),
+    (lambda rows: rows[3].update(expected_answer="Something else."), "q4: expected_answer differ"),
+    (lambda rows: rows[0]["gold"][1].update(end=rows[0]["gold"][1]["end"] + 1), "problem(s) by the checker's rules"),
+])
+def test_every_kind_of_mismatch_is_named(tmp_path, spoil, reason):
+    make(tmp_path)
+    write_pooled(tmp_path, spoil)
+    rows, line = run.pooled_choice(tmp_path / "questions.jsonl", tmp_path / "docs")
+    assert line.startswith("Pooled key NOT used") and reason in line
+    assert rows == [json.loads(x) for x in open(tmp_path / "questions.jsonl", encoding="utf-8")]
+
+
+def test_a_pooled_key_that_lost_a_place_of_the_original_key_is_refused(tmp_path):
+    first = row(1, *QUESTIONS[0])
+    s = DOCS["garden.md"].index(EXTRA)
+    spans = [{**first["gold"][0], "text": first["reference_answer"]},
+             {"doc": "garden.md", "start": s, "end": s + len(EXTRA), "text": EXTRA}]
+    make(tmp_path, [{**first, "gold": spans, "gold_mode": "any"}])
+    other = DOCS["garden.md"].index("Raised beds drain faster than ground beds")
+    lost = {**first, "gold": [spans[0], {"doc": "garden.md", "start": other, "end": other + 41,
+                                         "text": "Raised beds drain faster than ground beds"}], "gold_mode": "any"}
+    (tmp_path / "questions_pooled.jsonl").write_text(json.dumps(lost) + "\n", encoding="utf-8")
+    rows, line = run.pooled_choice(tmp_path / "questions.jsonl", tmp_path / "docs")
+    assert "q1: a place of the original key is missing from the pooled key" in line and len(rows[0]["gold"]) == 2
+    assert rows[0]["gold"][1]["text"] == EXTRA
+
+
+def test_no_pooled_and_the_config_setting_turn_pooled_keys_off_and_say_so(tmp_path, capsys):
+    path = make(tmp_path, config=QUICK)
+    write_pooled(tmp_path)
+    plan = run.config_plan(path, no_pooled=True)
+    assert all(len(q["gold"]) <= 1 for q in plan["corpora"]["tiny"]["questions"])
+    assert "pooled keys are turned off" in plan["pooled"][0]
+    off = QUICK.replace('results_folder = "out"\n', 'results_folder = "out"\nuse_pooled = false\n')
+    plan = run.config_plan(make(tmp_path, config=off))
+    assert all(len(q["gold"]) <= 1 for q in plan["corpora"]["tiny"]["questions"])
+    assert "turned off" in plan["pooled"][0] and "turned off" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as stop:
+        run.config_plan(make(tmp_path, config=QUICK.replace('results_folder = "out"\n',
+                                                            'results_folder = "out"\nuse_pooled = "yes"\n')))
+    assert "report.use_pooled must be true or false" in str(stop.value)
+
+
+def test_without_a_pooled_key_nothing_is_said_and_the_rows_are_the_files(tmp_path):
+    make(tmp_path)
+    rows, line = run.pooled_choice(tmp_path / "questions.jsonl", tmp_path / "docs")
+    assert line is None and rows == [json.loads(x) for x in open(tmp_path / "questions.jsonl", encoding="utf-8")]
+
+
+def test_the_default_run_reads_a_built_in_files_pooled_key_too(tmp_path, monkeypatch, capsys):
+    make(tmp_path)
+    write_pooled(tmp_path)
+    monkeypatch.setitem(run.CORPORA, "tiny", (tmp_path, ["questions.jsonl"]))
+    said = []
+    rows = run.load_questions("dev", "tiny", said=said)
+    assert len([q for q in rows if q["id"] == "q1"][0]["gold"]) == 2 and said[0].startswith("Pooled key used")
+    assert len([q for q in run.load_questions("dev", "tiny", use_pooled=False) if q["id"] == "q1"][0]["gold"]) == 1
+    monkeypatch.setattr(run, "run", lambda plan: plan)
+    plan = run.main(["--corpus", "tiny", "--no-pooled"])
+    assert "turned off" in plan["pooled"][0] and len(plan["corpora"]["tiny"]["questions"][0]["gold"]) == 1
+    plan = run.main(["--corpus", "tiny"])
+    assert plan["pooled"][0].startswith("Pooled key used") and "Pooled key used" in capsys.readouterr().out

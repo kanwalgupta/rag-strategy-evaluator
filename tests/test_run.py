@@ -45,7 +45,7 @@ def test_run_stops_with_a_message_when_there_is_nothing_to_score(monkeypatch):
     # e.g. a new corpus whose questions have no dev split yet: stop before chunking, with a clear message
     import sys
     import evaluation.run as run
-    monkeypatch.setattr(run, "load_questions", lambda split, corpus="squad": [])
+    monkeypatch.setattr(run, "load_questions", lambda split, corpus="squad", **pooled: [])
     monkeypatch.setattr(sys, "argv", ["run"])
     with pytest.raises(SystemExit) as stop:
         run.main()
