@@ -390,10 +390,13 @@ def limits_section(runs, answers):
            f"<li><b>The setup comparison comes from {esc(' and '.join(docs))} only.</b> The right setup differs per "
            "document set, which is why the tool measures instead of guessing; these results are not a general "
            "ranking.</li>",
-           "<li><b>Questions needing several pages</b> are not written by the question writer yet; it writes "
-           "questions answered from one page.</li>",
+           "<li><b>Questions needing several pages</b> are written by the question writer but stay below the 70% usable "
+           "bar in independent reviews, so none is scored; its questions answered from one page are.</li>",
+           "<li><b>Answer scores</b> come from an LLM judge that agrees with the owner's 60 hand labels on 93% (faithful) "
+           "and 88% (correct), but calls about a fifth of partly-correct or wrong answers correct, so they are likely "
+           "somewhat generous.</li>",
            "<li><b>Not built yet:</b> agentic retrieval (a model that reads results and searches again), a second, API "
-           "embedding model, and re-ranking.</li>",
+           "embedding model, and a paid re-ranker (the local re-ranker is built).</li>",
            "<li><b>Formats:</b> plain text and Markdown only; other files are reported as not read. PDF is next.</li>",
            "<li><b>Public documents.</b> The writer model has likely seen these documents in training, so it may know "
            "an answer the passages don't give; faithfulness is still judged only against the passages.</li>"]

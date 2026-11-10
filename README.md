@@ -20,10 +20,14 @@ Main score: the share of questions whose answer is inside the first 2,000 tokens
 | Question group | Answerable (dev) | Best setup on dev | Score | BM25, 500-token chunks | Holdout (scored once) |
 |---|---|---|---|---|---|
 | FastAPI, my questions | 20 | structure chunks + bge-small | 65% | 45% | 9 questions: all setups 56% except BM25 and bge-small at 500 tokens (44%); too few to separate |
-| FastAPI, LLM-written | 39 | structure chunks + hybrid | 79% | 62% | 16 questions: best 500-token chunks + hybrid 75%; the dev pick 69%, not clearly worse |
+| FastAPI, LLM-written | 39 | structure chunks + re-ranking (tied at 79% with structure + hybrid; picked on its higher MRR, 0.59 vs 0.53, at about 6.5 s per question vs 25 ms) | 79% | 62% | 16 questions: best 500-token chunks + hybrid 75%; the dev pick 69%, not clearly worse |
 | SQuAD | 28 | 500-token chunks + hybrid | 100% | 93% | 12 questions: 6 of 9 setups at 100%, the rest 92%; none clearly worse |
 
-FastAPI is much harder than SQuAD. There, smaller single-section chunks and search by meaning (alone or mixed with keywords) do best, and keyword search alone is clearly worse on the LLM-written questions. Each run writes `results/<date>_<split>/REPORT.md` (a plain-language summary) plus CSV files; `results/` is not pushed, so run the command to reproduce.
+Dev run: `results/2026-11-10_004942_dev`. FastAPI is much harder than SQuAD. There, smaller single-section chunks and search by meaning (alone or mixed with keywords) do best, and keyword search alone is clearly worse on the LLM-written questions. Re-ranking hybrid's top 20 is clearly better than hybrid alone only for the LLM-written questions at 500-token chunks (67% to 77%); elsewhere the difference could be luck. All 59 FastAPI questions together pick structure chunks + bge-small (75%).
+
+Answer quality (75 FastAPI dev questions x 9 setups, judged by Gemini 4 Argon, `results/2026-11-09_153031_answer_scores`): the best setups give a good answer (faithful and correct) 61% of the time, two setups are clearly worse, and the ranking agrees with the search scores. The judge agrees with my 60 hand labels 93% on faithful and 88% on correct, but it is lenient on correctness: it calls 6 of the 28 answers I marked partly or wrong correct, so these shares are likely somewhat generous.
+
+Each run writes `results/<date>_<split>/REPORT.md` (a plain-language summary) plus CSV files; `results/` is not pushed, so run the command to reproduce.
 
 ## What's here
 
