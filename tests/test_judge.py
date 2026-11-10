@@ -169,6 +169,25 @@ def test_an_empty_account_stops_at_once_but_a_busy_spell_is_retried(monkeypatch)
     assert ask("gemini-4-argon", "s", "u", Correct) is None and len(calls) == judge.TRIES
 
 
+def test_no_wait_after_the_last_try(monkeypatch):
+    """A busy spell is waited out between tries; after the last try the verdict is missing at once (the last wait was 32
+    seconds per call for nothing)."""
+    import io
+    import urllib.error
+    import urllib.request
+    pytest.importorskip("anthropic")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    waits = []
+    monkeypatch.setattr(judge.time, "sleep", waits.append)
+
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 503, "busy", {}, io.BytesIO(b"high demand"))
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert judge.make_ask(judge.Spend())("gemini-4-argon", "s", "u", Correct) is None
+    assert waits == [1, 2, 4, 8, 16]                      # between the 6 tries, none after the last
+
+
 def test_a_bad_gemini_key_stops_the_run_like_an_empty_account(monkeypatch):
     """Google answers a key it doesn't accept with HTTP 400 INVALID_ARGUMENT, reason API_KEY_INVALID, not 401 / 403. Every
     later call fails the same way, so it is an account refusal (the run stops with its reason), not a crash."""

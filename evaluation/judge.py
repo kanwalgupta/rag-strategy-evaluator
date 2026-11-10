@@ -268,7 +268,8 @@ def make_ask(spend):
                     raise
             except (OSError, http.client.HTTPException, ValueError) as e:   # hung, dropped (RemoteDisconnected, 2026-11-09)
                 error = type(e).__name__                                    # or cut-off replies are retried, not fatal
-            time.sleep(min(60, 2 ** attempt))
+            if attempt < TRIES - 1:                                # no wait after the last try
+                time.sleep(min(60, 2 ** attempt))
         if r is None:                                              # kept as a missing verdict and counted, never a crash
             trace.record("judge call failed", model=model, error=error[:500], tries=TRIES, prompt=user)
             return None
