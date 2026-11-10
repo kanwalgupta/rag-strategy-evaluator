@@ -171,6 +171,7 @@ def run_full(plan, resume=None):
         out = search.run(plan)
         started = {"config": str(plan["config"]), "generator": generator, "judge": judge, "setups": chosen,
                    "questions": [q["id"] for q in questions], "runs": []}
+        (out / RUN_FILE).write_text(json.dumps(started, indent=1), encoding="utf-8")   # before any paid step: a crash resumes
     hint = (f"`python -m evaluation.run --config {plan['config']} --mode full --resume {search.shown(out)}` "
             "(it pays only for what this folder is missing)")
     rows, spent_writing, stopped = write_answers(out, plan, questions, chosen, generator, old, budget)

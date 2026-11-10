@@ -88,7 +88,7 @@ def read(path):
     if not path.is_file():
         raise ConfigError(f"Config file not found: {path}")
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))   # -sig: a byte order mark (Windows editors) is dropped
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path} is not valid TOML: {e}") from None
 
@@ -220,6 +220,8 @@ def toml_value(v):
         v = v.as_posix()
     if isinstance(v, str):
         v = v.replace("\\", "/") if re.match(r"^[A-Za-z]:\\", v) else v   # a Windows path: forward slashes read the same
+    if isinstance(v, float) and v in (float("inf"), float("-inf")):
+        return "inf" if v > 0 else "-inf"                 # JSON's Infinity is not TOML
     return json.dumps(v, ensure_ascii=False)
 
 

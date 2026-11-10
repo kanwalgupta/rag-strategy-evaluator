@@ -140,6 +140,58 @@ def test_saved_skips_unjudged_lines_and_the_last_line_wins(tmp_path):
     assert s.saved(path) == {3: verdict("yes", "correct")} and s.saved(tmp_path / "none.jsonl") == {}
 
 
+def test_a_line_cut_off_by_a_crash_is_not_a_verdict_and_the_next_save_starts_on_a_new_line(tmp_path):
+    """A process killed while appending leaves half a line. The resume must read every finished verdict, and the next
+    verdict saved must not be glued onto the half line (it would be lost and paid for again)."""
+    path = tmp_path / "verdicts.jsonl"
+    rows = [row(1, "a"), row(2, "b"), row(3, "c")]
+    one = {**verdict("yes", "correct"), "item": 1, "runs": [{}]}
+    path.write_text(json.dumps({"item": 1, "verdict": one}) + "\n" + json.dumps({"item": 2, "verdict": one})[:30],
+                    encoding="utf-8")
+    assert set(s.saved(path)) == {1}
+    s.saver(path, rows)({**verdict("yes", "wrong"), "item": 3, "runs": [{}]})
+    assert set(s.saved(path)) == {1, 3}
+
+
+def test_a_run_with_no_verdict_names_no_best_and_counts_every_answer_as_not_judged(tmp_path):
+    rows = [row(1, "a"), row(2, "b", answer=None), row(3, "c")]
+    text = s.report_text(rows, {1: verdict("yes", None)}, {"n": 0}, Spend(), tmp_path, "x")
+    assert "Is the best setup clearly better?" not in text and "3 of 3 answers have no verdict" in text
+    assert "| size-500 + BM25 | 3 | 0 | - | - | - | - | - | 100% |" in text and "No answers judged a second time." in text
+
+
+def test_the_repeat_check_counts_only_the_second_judgments_that_came_back(tmp_path):
+    rows = [{**row(i, f"q{i}"), "question": f"q{i}"} for i in range(1, 21)]
+    first = {i: verdict("yes", "correct") for i in range(1, 21)}
+
+    def ask(model, system, user, schema):                     # every odd item's second correct call fails
+        if schema is Correct and int(user.split("Question: q")[1].split("\n")[0]) % 2:
+            return None
+        return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict="correct")
+    check = s.repeat_check(ask, rows, first, "x", share=0.2)
+    came_back = [i for i in check["items"] if i % 2 == 0]
+    assert check["of"] == 4 and check["n"] == len(came_back) and 0 < check["n"] < 4
+    text = s.report_text(rows, first, check, Spend(), tmp_path, "x")
+    assert f"{check['n']} answers judged a second time (of 4 picked)" in text
+
+
+def test_folder_spend_adds_every_trace_file_of_a_resumed_run(tmp_path):
+    (tmp_path / "traces").mkdir()
+    for name in ("first.jsonl", "resumed.jsonl"):
+        (tmp_path / "traces" / name).write_text(json.dumps({"event": "judge", "model": "gemini-4-argon",
+                                                            "tokens_in": 1_000_000, "tokens_out": 0}) + "\n", encoding="utf-8")
+    assert s.folder_spend(tmp_path).dollars() == pytest.approx(4.0)
+
+
+def test_folder_spend_reads_a_trace_a_crash_cut_off(tmp_path):
+    """The trace of a killed run can end in half a line; the resumed run's report reads every trace of the folder, so that
+    half line must not stop it (the results page reads the traces of a run still writing too)."""
+    (tmp_path / "traces").mkdir()
+    full_line = json.dumps({"event": "judge", "model": "gemini-4-argon", "tokens_in": 1_000_000, "tokens_out": 0})
+    (tmp_path / "traces" / "killed.jsonl").write_text(full_line + "\n" + full_line[:25], encoding="utf-8")
+    assert s.folder_spend(tmp_path).dollars() == pytest.approx(2.0)
+
+
 def test_estimate_and_folder_spend_by_hand(tmp_path):
     rows = [row(i, f"q{i}") for i in range(1, 21)] + [row(21, "q21", answer=None)]
     todo, repeats, dollars = s.estimate(rows, done={1: 1, 2: 1}, repeats_done={1: 1}, share=0.1)
@@ -231,6 +283,39 @@ def test_a_folder_saved_with_the_old_mode_key_resumes_with_its_judgment_count(tm
     assert f"{done} answers already judged; to judge: {9 - done} answers" in printed
     assert s.how_judged(runs) in printed
     assert s.read_run(tmp_path / "run.json")["judge_runs"] == runs and "mode" not in s.read_run(tmp_path / "run.json")
+
+
+def test_the_estimate_counts_the_one_repeat_a_small_run_always_makes():
+    """repeat_check judges at least one answer again (max(1, ...)); with 4 answers and 10% the estimate must count it."""
+    rows = [row(i, f"q{i}") for i in range(1, 5)]
+    assert s.repeat_check(counting_ask()[0], rows, {i: verdict("yes", "correct") for i in range(1, 5)}, "x", 0.1)["n"] == 1
+    assert s.estimate(rows, {}, {}, share=0.1)[1] == 1
+    assert s.estimate([row(1, "q1", answer=None)], {}, {}, share=0.1)[1] == 0       # nothing to judge: no repeat either
+
+
+@pytest.mark.parametrize("share", ["0", "1.5", "-0.1"])
+def test_the_repeat_share_must_be_above_0_and_at_most_1(tmp_path, monkeypatch, capsys, share):
+    """As in the config (judge.repeat_share). 1.5 used to fail only after every answer was judged and paid for."""
+    monkeypatch.setattr(s, "load_answers", lambda *a: [row(1, "q1")])
+    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--estimate", "--repeat-share", share])
+    with pytest.raises(SystemExit):
+        s.main()
+    assert "--repeat-share must be" in capsys.readouterr().err
+
+
+def test_a_setup_better_on_the_shared_questions_is_not_called_luck():
+    """With missing verdicts the best share can come from other questions than the ones two setups share; a gap whose whole
+    range is below 0 means the other setup did better on those, and the report must not say 'could be luck'."""
+    a, b = ("size-500", "BM25"), ("structure", "hybrid")
+    rows = [row(i, f"q{i}", a) for i in range(1, 31)] + [row(30 + i, f"q{i}", b) for i in range(1, 31)]
+    v = {i: verdict("yes", "correct" if i in (1, 2) or i > 10 else "wrong") for i in range(1, 31)}   # a: 22 of 30
+    v.update({30 + i: verdict("yes", "correct" if i <= 6 else "wrong") for i in range(1, 11)})       # b: 6 of 10 judged
+    best, gaps = s.compare_to_best(rows, v, s.per_setup(rows, v))
+    g, = [x for x in gaps if x["setup"] == "structure + hybrid"]
+    # a is best (73% against 60%), but on q1-q10, the questions both have judged, a has 2 good and b 6: gap -40 points
+    assert best == "size-500 + BM25" and g["gap"] == pytest.approx(-0.4) and g["high"] < 0
+    text = s.report_text(rows, v, {"n": 0}, Spend(), s.ROOT, "x", runs=1)
+    assert "could be luck" not in text.split("Is the best setup clearly better?")[1].split("##")[0]
 
 
 def test_judge_runs_must_be_one_or_odd(tmp_path, monkeypatch, capsys):

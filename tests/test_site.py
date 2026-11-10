@@ -134,6 +134,15 @@ def test_read_search_takes_numbers_from_the_files(search_run):
     assert ("size-500", "random") not in check["configs"]
 
 
+def test_the_all_group_of_a_config_run_gets_its_top_5_from_every_question(search_run):
+    """A config run with several groups adds an "all" group to recommendation.csv; per_question.csv rows carry their own
+    group, never "all", so its Top 5 is read from every question of the corpus."""
+    recs = list(csv.DictReader(open(search_run / "recommendation.csv", encoding="utf-8")))
+    write_csv(search_run / "recommendation.csv", recs + [{**r, "group": "all"} for r in recs])
+    g = next(g for g in site.read_search(search_run)["groups"] if g["group"] == "all")
+    assert g["setups"][0]["top5"] == 0.5                  # the same 4 questions: 2 with top5 True
+
+
 def test_page_numbers_equal_the_source(search_run, tmp_path):
     page = site.build([search_run], [], tmp_path / "site").read_text(encoding="utf-8")
     recs = list(csv.DictReader(open(search_run / "recommendation.csv", encoding="utf-8")))
@@ -174,6 +183,42 @@ def test_read_answers_uses_answer_scores_and_skips_the_unfinished_line(scores_ru
     assert a["writer_cost"] == pytest.approx(0.005) and a["judge_spend"] == 0
     assert a["judges"] == ["gemini-4-argon"] and a["writers"] == ["gpt-4o-mini-2024-07-18"]
     assert a["repeat"] is None
+
+
+def test_only_the_setups_that_were_answered_are_listed(scores_run):
+    """A full-mode run may compare fewer than nine setups (a config's methods); a setup with no answers is not a row."""
+    a = site.read_answers(scores_run)
+    assert [s["setup"] for s in a["tables"][None]] == ["size-500 + BM25", "structure + hybrid"]
+    assert all(len(t) == 2 for t in a["tables"].values())
+
+
+def test_three_judgments_per_answer_are_not_reported_as_unmeasured(search_run, scores_run, tmp_path):
+    """With 3 judgments per answer there is no repeat check by design; the page must not say stability is unmeasured."""
+    lines = [json.dumps({"item": i, "id": "x", "setup": "x", "verdict": {"item": i, "model": "gemini-4-argon",
+                         "faithful": "yes", "correct": "correct", "same_every_run": True, "runs": [{}, {}, {}]}})
+             for i in (1, 2, 3, 4)]
+    (scores_run / "verdicts.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (scores_run / "repeat_check.json").write_text(json.dumps({"n": 0, "faithful_match": None, "correct_match": None}),
+                                                   encoding="utf-8")
+    page = site.build([search_run], [scores_run], tmp_path / "site").read_text(encoding="utf-8")
+    assert "no answers judged a second time yet" not in page
+    assert "every answer was judged 3 times and the majority counts" in page
+
+
+def test_a_search_run_with_no_group_big_enough_still_builds(search_run, tmp_path):
+    (search_run / "recommendation.csv").write_text("\n", encoding="utf-8")       # every group under 5 questions
+    page = site.build([search_run], [], tmp_path / "site").read_text(encoding="utf-8")
+    assert "<h2>Limits</h2>" in page
+
+
+def test_a_gap_wholly_below_0_is_not_called_luck():
+    """Possible with missing verdicts (answer_scores.compare_to_best): the other setup did better on the shared questions."""
+    a = {"rows": 2, "judged": 2, "writers": [], "judges": [], "tables": {None: [], True: [], False: []},
+         "best": "size-500 + BM25", "repeat": None, "runs": 1, "label": "x", "answers_label": "y",
+         "gaps": [{"setup": "structure + hybrid", "questions": 10, "gap": -0.4, "low": -0.7, "high": -0.1,
+                   "clearly_worse": False}]}
+    page = "".join(site.answers_section(a))
+    assert "better on these questions" in page and "could be luck" not in page
 
 
 def test_answers_source_prefers_run_json(scores_run):

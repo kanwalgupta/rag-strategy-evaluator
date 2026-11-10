@@ -191,6 +191,23 @@ def test_user_questions_keep_the_split_and_note_windows_line_endings(tmp_path, c
     assert "Windows line endings" in capsys.readouterr().out
 
 
+def test_a_line_separator_inside_a_json_text_does_not_split_the_row(tmp_path):
+    """JSON allows U+2028 / U+2029 / U+0085 unescaped inside text, and json.dumps(ensure_ascii=False) writes them so (the
+    question writer saves that way). A row is one line ending in "\\n", as check_questions.py reads it."""
+    q = {**row(1, *QUESTIONS[0]), "question": "How often should tomatoes be watered in summer\u0085?"}
+    make(tmp_path, [q])
+    (tmp_path / "questions.jsonl").write_text(json.dumps(q, ensure_ascii=False) + "\n", encoding="utf-8")
+    kept = run.user_questions(tmp_path / "questions.jsonl", tmp_path / "docs", "dev")
+    assert [r["question"] for r in kept] == [q["question"]]
+
+
+def test_a_questions_file_saved_with_a_byte_order_mark_is_read(tmp_path):
+    make(tmp_path, [row(1, *QUESTIONS[0])])
+    path = tmp_path / "questions.jsonl"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    assert [q["id"] for q in run.user_questions(path, tmp_path / "docs", "dev")] == ["q1"]
+
+
 def test_groups_follow_the_writer_only_when_the_file_has_several():
     one = [{"source": "hand-written"}, {"source": "hand-written"}]
     two = one + [{"source": "llm-written"}]
@@ -213,6 +230,16 @@ def test_pick_takes_all_questions_by_default_and_the_named_group_when_asked():
 def test_without_an_all_group_the_one_group_there_is_picks():
     assert run.pick([rec("tiny", 7)], "c")["group"] == "tiny"
     assert run.pick([rec("b", 7), rec("a", 7)], "c")["group"] == "a"
+
+
+def test_no_winner_file_when_no_group_is_big_enough_or_the_named_group_has_none(tmp_path, capsys):
+    plan = {"corpora": {"c": {}}, "settings": cfg.load(make(tmp_path)), "split": "dev"}
+    assert run.export_winner(plan, [], tmp_path) is None
+    assert "no question group has 5 or more answerable questions" in capsys.readouterr().out
+    plan["settings"]["report"]["pick_group"] = "z"
+    assert run.export_winner(plan, [rec("a", 5)], tmp_path) is None
+    assert "report.pick_group = \"z\" is not a question group with a recommendation (groups: ['a'])" in capsys.readouterr().out
+    assert not (tmp_path / "winning_config.toml").exists()
 
 
 def test_new_folder_never_reuses_an_earlier_runs_folder(tmp_path):

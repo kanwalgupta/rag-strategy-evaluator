@@ -101,6 +101,8 @@ def test_a_named_questions_file_must_exist(tmp_path):
     ('[judge]\nruns = "3"', "judge.runs"),
     ('[judge]\naudience = " "', "judge.audience must not be empty"),
     ('[spending]\nbudget_usd = -1', "spending.budget_usd"),
+    ('[spending]\nbudget_usd = nan', "spending.budget_usd"),             # not a number: no budget gate could hold
+    ('[spending]\nbudget_usd = "5"', "spending.budget_usd"),
     ('[question_writer]\nwriter = " "', "question_writer.writer must not be empty"),
 ])
 def test_a_bad_value_stops_with_a_message_naming_the_setting(tmp_path, line, words):
@@ -153,6 +155,23 @@ def test_a_written_config_reads_back_to_the_same_settings(tmp_path):
     again = tmp_path / "again.toml"
     again.write_text(text, encoding="utf-8")
     assert cfg.load(again) == s
+
+
+def test_a_config_saved_with_a_byte_order_mark_loads(tmp_path):
+    """Windows PowerShell 5.1 (Set-Content / Out-File -Encoding utf8) and Notepad's 'UTF-8 with BOM' start the file with
+    a byte order mark; TOML itself then fails with 'Invalid statement (at line 1, column 1)'."""
+    path = write(tmp_path, "")
+    path.write_bytes(b"\xef\xbb\xbf" + b'[corpus]\ndocuments = "docs"\n')
+    assert cfg.load(path)["corpus"]["name"] == "docs"
+
+
+def test_an_unlimited_budget_reads_back(tmp_path):
+    """TOML spells an unlimited number `inf`; the config accepts it, so the winning-configuration file must write it so
+    that it reads back (JSON's spelling, Infinity, is not TOML)."""
+    s = cfg.load(write(tmp_path, '[corpus]\ndocuments = "docs"\n[spending]\nbudget_usd = inf\n'))
+    again = tmp_path / "again.toml"
+    again.write_text(cfg.to_toml(s), encoding="utf-8")
+    assert cfg.load(again)["spending"]["budget_usd"] == float("inf")
 
 
 def test_the_example_config_loads_and_names_every_setting():

@@ -259,7 +259,8 @@ def make_ask(spend):
                 except Exception:
                     detail = ""
                 error = f"HTTP {e.code}: {detail}"                 # Google's reason goes into the trace, not only the code
-                if e.code in (401, 403) or (e.code == 429 and any(w in detail.lower() for w in ACCOUNT_WORDS)):
+                if e.code in (401, 403) or (e.code == 429 and any(w in detail.lower() for w in ACCOUNT_WORDS)) or \
+                        (e.code == 400 and "api_key_invalid" in detail.lower()):   # Google's answer to a bad key
                     trace.record("judge call stopped", model=model, error=error, prompt=user)
                     raise AccountError(error) from None
                 if e.code not in (429, 500, 503):
@@ -267,7 +268,8 @@ def make_ask(spend):
                     raise
             except (OSError, http.client.HTTPException, ValueError) as e:   # hung, dropped (RemoteDisconnected, 2026-11-09)
                 error = type(e).__name__                                    # or cut-off replies are retried, not fatal
-            time.sleep(min(60, 2 ** attempt))
+            if attempt < TRIES - 1:                                # no wait after the last try
+                time.sleep(min(60, 2 ** attempt))
         if r is None:                                              # kept as a missing verdict and counted, never a crash
             trace.record("judge call failed", model=model, error=error[:500], tries=TRIES, prompt=user)
             return None

@@ -402,7 +402,7 @@ def user_questions(path, docs, split):
     exactly), then cut to the split. Stops with the problems listed, never with a traceback."""
     texts = read_documents(docs)
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = Path(path).read_text(encoding="utf-8-sig").split("\n")   # not splitlines(): JSON text may hold U+2028
     except UnicodeDecodeError:
         raise SystemExit(f"{path} is not UTF-8 text: save it as UTF-8 and run again.") from None
     rows, problems = check_rows(lines, texts, Path(path).name)

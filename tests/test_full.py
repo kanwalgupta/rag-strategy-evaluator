@@ -157,6 +157,28 @@ def test_a_generator_refusal_stops_before_the_judge_and_a_resume_asks_only_the_u
     assert len(scores.saved(out / "verdicts.jsonl")) == N
 
 
+def test_a_crash_in_the_judge_step_leaves_a_folder_that_resumes(tmp_path, monkeypatch):
+    """Not an account refusal but a crash (an error the judge does not catch, or the process stopped): the answers and the
+    verdicts paid for are on disk, so --resume must accept the folder and pay only for the rest."""
+    def crashing(model, system, user, schema):
+        if len(calls) >= 20:
+            raise RuntimeError("HTTP 400: bad request")
+        calls.append(model)
+        return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict="correct")
+    calls = []
+    path, client, _ = setup(tmp_path, monkeypatch, 5, judge=(crashing, calls))
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        run.main(["--config", str(path), "--mode", "full"])
+    out, = (tmp_path / "out").iterdir()
+    assert len(scores.saved(out / "verdicts.jsonl")) == 10 and len(full.read_answers(out)) == N
+    client2, judge2 = FakeClient(), fake_judge()
+    monkeypatch.setattr(full, "make_client", lambda: client2)
+    monkeypatch.setattr(scores, "make_ask", lambda spend: judge2[0])
+    assert run.main(["--config", str(path), "--mode", "full", "--resume", str(out)]) == out
+    assert client2.sent == [] and len(judge2[1]) == 2 * ((N - 10) + 7)
+    assert len(json.loads((out / full.RUN_FILE).read_text(encoding="utf-8"))["runs"]) == 1
+
+
 def test_three_judge_runs_from_the_config_take_the_majority_and_skip_the_repeat_check(tmp_path, monkeypatch, capsys):
     path, client, calls = setup(tmp_path, monkeypatch, 10, extra="")
     text = path.read_text(encoding="utf-8").replace('audience = "a home gardener"\n', 'audience = "a home gardener"\nruns = 3\n')
@@ -212,6 +234,27 @@ def test_full_mode_and_resume_need_their_partners(tmp_path, capsys):
     with pytest.raises(SystemExit):
         run.main(["--config", "x.toml", "--resume", "somewhere"])
     assert "use it with --mode full" in capsys.readouterr().err
+
+
+def test_resume_refuses_a_folder_started_with_other_questions_before_anything_runs(tmp_path, monkeypatch):
+    path, client, calls = setup(tmp_path, monkeypatch, 5)
+    folder = tmp_path / "earlier"
+    folder.mkdir()
+    (folder / full.RUN_FILE).write_text(json.dumps({"generator": {"model": "gpt-4o-mini-2024-07-18"}, "judge": {},
+                                                    "setups": [], "questions": ["other"], "runs": []}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="The questions differ"):
+        run.main(["--config", str(path), "--mode", "full", "--resume", str(folder)])
+    assert client.sent == [] and calls == [] and not (tmp_path / "out").exists()
+
+
+def test_answers_that_do_not_match_the_runs_questions_and_setups_are_refused_before_any_call(tmp_path, monkeypatch):
+    path, client, calls = setup(tmp_path, monkeypatch, 5)
+    plan = run.config_plan(path)
+    questions = plan["corpora"]["tiny"]["questions"]
+    old = [{"id": "zz", "chunking": "size-500", "method": "BM25", "answer": None}]
+    with pytest.raises(SystemExit, match="does not match this run's questions and setups"):
+        full.write_answers(tmp_path, plan, questions, [("size-500", "BM25")], {"model": "m", "prompt": "p"}, old, 5)
+    assert client.sent == []
 
 
 def test_resume_refuses_a_folder_that_is_not_a_full_run(tmp_path, monkeypatch):

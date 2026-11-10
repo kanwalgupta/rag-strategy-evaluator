@@ -49,18 +49,29 @@ def load_answers(folder, corpus, split):
 
 def saved(path, repeats=1):
     """Verdicts already paid for, from a run's file: item -> verdict. Only complete ones count (both checks answered, with
-    at least `repeats` judgments); the last line for an item wins. A missing file is an empty start."""
+    at least `repeats` judgments); the last line for an item wins. A missing file is an empty start. A line a crash cut off
+    (no newline at its end) is not a verdict: that answer is judged again."""
     done = {}
     if path.exists():
-        for line in map(json.loads, open(path, encoding="utf-8")):
+        for line in finished_lines(path):
             if good(line["verdict"]) is not None and len(line["verdict"].get("runs", [1])) >= repeats:
                 done[line["item"]] = line["verdict"]
     return done
 
 
+def finished_lines(path):
+    """A JSONL file's lines that end in a newline, read as JSON: the piece after the last newline may be half written."""
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")[:-1] if line.strip()]
+
+
 def saver(path, rows):
-    """Appends one verdict line the moment it arrives, so a crash or a stop loses nothing that was paid for."""
+    """Appends one verdict line the moment it arrives, so a crash or a stop loses nothing that was paid for. A line a crash
+    left half written is cut off first, so the next verdict starts on a line of its own."""
     lock, by_item = threading.Lock(), {r["item"]: r for r in rows}
+    if path.exists():
+        raw = path.read_bytes()
+        if raw and not raw.endswith(b"\n"):
+            path.write_bytes(raw[:raw.rfind(b"\n") + 1])
 
     def save(v):
         r = by_item[v["item"]]
@@ -117,10 +128,11 @@ def repeat_check(ask, rows, verdicts, audience, share=REPEAT_SHARE, seed=42, mod
 
 
 def folder_spend(out):
-    """Every dollar spent in a run folder, from the token counts in all its traces (a resumed run adds a trace file)."""
+    """Every dollar spent in a run folder, from the token counts in all its traces (a resumed run adds a trace file). A line
+    a crash cut off has no token counts yet and is skipped."""
     spend = Spend()
     for path in sorted((out / "traces").glob("*.jsonl")):
-        for line in map(json.loads, open(path, encoding="utf-8")):
+        for line in finished_lines(path):
             if line.get("event") == "judge" and line.get("model") in PRICES:
                 spend.add(line["model"], line.get("tokens_in") or 0, line.get("tokens_out") or 0)
     return spend
@@ -131,7 +143,8 @@ def estimate(rows, done, repeats_done, share=REPEAT_SHARE, runs=JUDGE_RUNS, cost
     judgments to make x the cost of one (two calls; measured with gemini-4-argon)."""
     todo = sum(1 for r in rows if r.get("answer") is not None and r["item"] not in done)
     judged_after = sum(1 for r in rows if r.get("answer") is not None)
-    repeats = max(0, round(share * judged_after) - len(repeats_done)) if runs == 1 else 0
+    picked = max(1, round(share * judged_after)) if judged_after else 0     # as repeat_check picks: at least one
+    repeats = max(0, picked - len(repeats_done)) if runs == 1 else 0
     return todo, repeats, (todo * runs + repeats) * cost
 
 
@@ -219,7 +232,8 @@ def report_text(rows, verdicts, check, spend, out, folder, model=JUDGE, bar=REPE
                   "the same questions (gap in good answers, 95% range of the bootstrap):", "",
                   "| setup | questions | gap | range | clearly worse |", "|---|---|---|---|---|"]
         lines += [f"| {g['setup']} | {g['questions']} | {g['gap']:+.0%} | {g['low']:+.0%} to {g['high']:+.0%} | "
-                  f"{'yes' if g['clearly_worse'] else 'no, could be luck'} |" for g in gaps]
+                  f"{'yes' if g['clearly_worse'] else 'no, better on these questions' if g['high'] < 0 else 'no, could be luck'} |"
+                  for g in gaps]
         lines.append("")
     if runs != 1:
         judged = [v for v in (verdicts.get(r["item"]) for r in rows) if good(v) is not None]
@@ -311,6 +325,8 @@ def main():
         rows = [r for r in rows if r["id"] in keep]
     if not valid_runs(a.judge_runs):
         ap.error(f"--judge-runs must be 1 or an odd number of 3 or more, not {a.judge_runs}")
+    if not 0 < a.repeat_share <= 1:                        # as judge.repeat_share in the config
+        ap.error(f"--repeat-share must be above 0 and at most 1 (0.10 = one answer in ten), not {a.repeat_share}")
     done, repeats_done = saved(out / "verdicts.jsonl", a.judge_runs), saved(out / "repeat_verdicts.jsonl")
     todo, repeats, dollars = estimate(rows, done, repeats_done, a.repeat_share, a.judge_runs)
     print(f"{len(done)} answers already judged; to judge: {todo} answers + about {repeats} repeat-check answers, "

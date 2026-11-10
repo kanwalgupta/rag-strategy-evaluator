@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 from evaluation import answer_scores as scores
-from evaluation.run import CHUNKING_NAMES, METHOD_NAMES, ROOT
+from evaluation.run import ALL, CHUNKING_NAMES, METHOD_NAMES, ROOT
 
 CORPUS_NAMES = {"squad": "SQuAD (Wikipedia)", "fastapi": "FastAPI docs", "fastapi-written": "FastAPI docs"}
 GROUP_NAMES = {"FastAPI hand-written": "questions written by hand",
@@ -65,7 +65,11 @@ def read_search(folder):
         for r in recs:
             if (r["corpus"], r["group"]) != (corpus, group):
                 continue
-            mine = by_setup.get((corpus, group, r["chunking"], r["method"]), [])
+            if group == ALL:                          # a config run's "all" group: every question of the corpus
+                mine = [x for (c, _, ch, m), xs in by_setup.items() if (c, ch, m) == (corpus, r["chunking"], r["method"])
+                        for x in xs]
+            else:
+                mine = by_setup.get((corpus, group, r["chunking"], r["method"]), [])
             setups.append({
                 "chunking": r["chunking"], "method": r["method"], "n": int(r["n"]), "budget": float(r["budget"]),
                 "mrr": float(r["mrr"]), "top5": statistics.mean(boolean(x["top5"]) for x in mine) if mine else None,
@@ -131,7 +135,8 @@ def read_answers(folder):
         snap = Path(tmp) / "verdicts.jsonl"
         snap.write_text("".join(line + "\n" for line in complete_lines(folder / "verdicts.jsonl")), encoding="utf-8")
         verdicts = scores.saved(snap)
-    tables = {flag: scores.per_setup(rows, verdicts, flag) for flag in (None, True, False)}
+    chosen = list(dict.fromkeys((r["chunking"], r["method"]) for r in rows))   # the setups answered, not always nine
+    tables = {flag: scores.per_setup(rows, verdicts, flag, chosen) for flag in (None, True, False)}
     best, gaps = scores.compare_to_best(rows, verdicts, tables[None])
     check_file = folder / "repeat_check.json"
     judges = sorted({v.get("model") for v in verdicts.values() if v.get("model")})
@@ -139,6 +144,7 @@ def read_answers(folder):
             "judged": sum(1 for r in rows if scores.good(verdicts.get(r["item"])) is not None),
             "tables": tables, "best": best, "gaps": gaps,
             "repeat": json.loads(check_file.read_text(encoding="utf-8")) if check_file.exists() else None,
+            "runs": max((len(v.get("runs") or [1]) for v in verdicts.values()), default=1),   # judgments per answer
             "judge_spend": scores.folder_spend(folder).dollars(), "judges": judges,
             "writer_cost": sum(r.get("cost") or 0 for r in rows),
             "writers": sorted({r["model"] for r in rows if r.get("model")})}
@@ -328,12 +334,16 @@ def answers_section(a):
         out.append(f"<p>Best by good answers: <b>{esc(setup_name(*split_setup(a['best'])))}</b>. Each other setup "
                    "against it on the questions both have judged (95% paired bootstrap range of the gap):</p>")
         body = [[esc(setup_name(*split_setup(g["setup"]))), g["questions"], gap_text(g["gap"], g["low"], g["high"]),
-                 "clearly worse" if g["clearly_worse"] else "could be luck"] for g in a["gaps"]]
+                 "clearly worse" if g["clearly_worse"] else "better on these questions" if g["high"] < 0 else "could be luck"]
+                for g in a["gaps"]]
         out.append(table(["Setup", "Questions", "Points behind best [95% range]", "Verdict"], body))
     r = a["repeat"]
     if r and r.get("n"):
         out.append(f"<p>Repeat check: {r['n']} answers judged a second time; faithful the same {pct(r['faithful_match'])}, "
                    f"correct the same {pct(r['correct_match'])}.</p>")
+    elif a["runs"] > 1:
+        out.append(f"<p>Repeat check: not run, by design: every answer was judged {a['runs']} times and the majority "
+                   "counts.</p>")
     else:
         out.append("<p>Repeat check: no answers judged a second time yet, so how stable one judgment per answer is on "
                    "these documents is not measured here.</p>")
@@ -371,7 +381,8 @@ def cost_section(runs, answers):
 
 def limits_section(runs, answers):
     sizes = [g["n"] for run in runs for g in run["groups"]]
-    sizes = ", ".join(map(str, sizes[:-1])) + f" and {sizes[-1]}" if len(sizes) > 1 else str(sizes[0])
+    sizes = (", ".join(map(str, sizes[:-1])) + f" and {sizes[-1]}" if len(sizes) > 1 else str(sizes[0]) if sizes
+             else "every group under 5")
     docs = sorted({CORPUS_NAMES.get(g["corpus"], g["corpus"]) for run in runs for g in run["groups"]})
     out = ["<h2>Limits</h2>", "<ul>",
            f"<li><b>Directional, not proof.</b> The question groups are small ({sizes} questions), so most setups can't "
