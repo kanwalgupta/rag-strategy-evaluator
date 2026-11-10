@@ -246,6 +246,39 @@ def test_a_folder_saved_with_the_old_mode_key_resumes_with_its_judgment_count(tm
     assert s.read_run(tmp_path / "run.json")["judge_runs"] == runs and "mode" not in s.read_run(tmp_path / "run.json")
 
 
+def test_the_estimate_counts_the_one_repeat_a_small_run_always_makes():
+    """repeat_check judges at least one answer again (max(1, ...)); with 4 answers and 10% the estimate must count it."""
+    rows = [row(i, f"q{i}") for i in range(1, 5)]
+    assert s.repeat_check(counting_ask()[0], rows, {i: verdict("yes", "correct") for i in range(1, 5)}, "x", 0.1)["n"] == 1
+    assert s.estimate(rows, {}, {}, share=0.1)[1] == 1
+    assert s.estimate([row(1, "q1", answer=None)], {}, {}, share=0.1)[1] == 0       # nothing to judge: no repeat either
+
+
+@pytest.mark.parametrize("share", ["0", "1.5", "-0.1"])
+def test_the_repeat_share_must_be_above_0_and_at_most_1(tmp_path, monkeypatch, capsys, share):
+    """As in the config (judge.repeat_share). 1.5 used to fail only after every answer was judged and paid for."""
+    monkeypatch.setattr(s, "load_answers", lambda *a: [row(1, "q1")])
+    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--estimate", "--repeat-share", share])
+    with pytest.raises(SystemExit):
+        s.main()
+    assert "--repeat-share must be" in capsys.readouterr().err
+
+
+def test_a_setup_better_on_the_shared_questions_is_not_called_luck():
+    """With missing verdicts the best share can come from other questions than the ones two setups share; a gap whose whole
+    range is below 0 means the other setup did better on those, and the report must not say 'could be luck'."""
+    a, b = ("size-500", "BM25"), ("structure", "hybrid")
+    rows = [row(i, f"q{i}", a) for i in range(1, 31)] + [row(30 + i, f"q{i}", b) for i in range(1, 31)]
+    v = {i: verdict("yes", "correct" if i in (1, 2) or i > 10 else "wrong") for i in range(1, 31)}   # a: 22 of 30
+    v.update({30 + i: verdict("yes", "correct" if i <= 6 else "wrong") for i in range(1, 11)})       # b: 6 of 10 judged
+    best, gaps = s.compare_to_best(rows, v, s.per_setup(rows, v))
+    g, = [x for x in gaps if x["setup"] == "structure + hybrid"]
+    # a is best (73% against 60%), but on q1-q10, the questions both have judged, a has 2 good and b 6: gap -40 points
+    assert best == "size-500 + BM25" and g["gap"] == pytest.approx(-0.4) and g["high"] < 0
+    text = s.report_text(rows, v, {"n": 0}, Spend(), s.ROOT, "x", runs=1)
+    assert "could be luck" not in text.split("Is the best setup clearly better?")[1].split("##")[0]
+
+
 def test_judge_runs_must_be_one_or_odd(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(s, "load_answers", lambda *a: [row(1, "q1")])
     monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--estimate", "--judge-runs", "2"])

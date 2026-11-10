@@ -211,6 +211,16 @@ def test_a_search_run_with_no_group_big_enough_still_builds(search_run, tmp_path
     assert "<h2>Limits</h2>" in page
 
 
+def test_a_gap_wholly_below_0_is_not_called_luck():
+    """Possible with missing verdicts (answer_scores.compare_to_best): the other setup did better on the shared questions."""
+    a = {"rows": 2, "judged": 2, "writers": [], "judges": [], "tables": {None: [], True: [], False: []},
+         "best": "size-500 + BM25", "repeat": None, "runs": 1, "label": "x", "answers_label": "y",
+         "gaps": [{"setup": "structure + hybrid", "questions": 10, "gap": -0.4, "low": -0.7, "high": -0.1,
+                   "clearly_worse": False}]}
+    page = "".join(site.answers_section(a))
+    assert "better on these questions" in page and "could be luck" not in page
+
+
 def test_answers_source_prefers_run_json(scores_run):
     (scores_run / "run.json").write_text(json.dumps({"answers": "results/answers/other"}), encoding="utf-8")
     assert site.answers_source(scores_run) == "results/answers/other"

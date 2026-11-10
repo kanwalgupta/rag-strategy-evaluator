@@ -334,7 +334,8 @@ def answers_section(a):
         out.append(f"<p>Best by good answers: <b>{esc(setup_name(*split_setup(a['best'])))}</b>. Each other setup "
                    "against it on the questions both have judged (95% paired bootstrap range of the gap):</p>")
         body = [[esc(setup_name(*split_setup(g["setup"]))), g["questions"], gap_text(g["gap"], g["low"], g["high"]),
-                 "clearly worse" if g["clearly_worse"] else "could be luck"] for g in a["gaps"]]
+                 "clearly worse" if g["clearly_worse"] else "better on these questions" if g["high"] < 0 else "could be luck"]
+                for g in a["gaps"]]
         out.append(table(["Setup", "Questions", "Points behind best [95% range]", "Verdict"], body))
     r = a["repeat"]
     if r and r.get("n"):
