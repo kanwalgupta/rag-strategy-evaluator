@@ -2,6 +2,12 @@
 #   python -m evaluation.run --config my_config.toml
 # The run compares every chunking x search method below on your questions, writes REPORT.md and CSV files into a new
 # results folder, and writes winning_config.toml there: this same file with the search narrowed to the recommended setup.
+# That is fast mode (the default): retrieval scores only, local and free. Full mode adds the paid steps:
+#   python -m evaluation.run --config my_config.toml --mode full
+# It also writes an answer for every question x compared setup ([generator]) and judges each answer ([judge]), into the
+# same results folder and REPORT.md. It first prints the estimated cost and refuses to start unless [spending] budget_usd
+# covers it. A run stopped by the provider (no credit, a spend cap) keeps everything paid for; finish it with
+#   python -m evaluation.run --config my_config.toml --mode full --resume results/<that folder>
 #
 # Every setting is optional except corpus.documents; a setting left out keeps the value shown here. A setting the tool
 # does not know (a typo) stops the run with a message, so nothing is silently ignored.
@@ -46,18 +52,20 @@ embedding_revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
 budget_tokenizer = "gpt-4o-mini"
 
 [report]
-# The question group the winning configuration is picked on. Questions are grouped by who wrote them (the rows'
-# "source" field) when the file holds more than one writer. Leave it "" to use the group with the most answerable
-# questions; the other groups' picks are listed as comments in winning_config.toml.
+# Which questions the winning configuration is picked on. Leave it "" to pick on all answerable questions together
+# (more questions leave less to luck). Questions are also grouped by who wrote them (the rows' "source" field) when the
+# file holds more than one writer; REPORT.md and the comments in winning_config.toml show each group's own pick. To pick
+# on one group instead, name it here as REPORT.md does, e.g. "fastapi-example hand-written".
 pick_group = ""
 # Where results folders are created (one new folder per run; earlier runs are never overwritten).
 results_folder = "results"
 
-# The settings below are for the paid steps: writing answers, judging them, writing questions. The search run above
-# makes no paid call and does not use them yet; they are read and checked here so every model is named in one place.
+# The settings below are for the paid steps: writing answers and judging them (full mode), and writing questions. Fast
+# mode makes no paid call and does not use them; they are read and checked on every run, so every model is named in one place.
 
 [generator]
 # The model that writes an answer from the chunks a setup returns, and its instructions (a versioned prompt file).
+# Full mode needs a model with a known price (gpt-4o-mini-2024-07-18 today), so its spending can be held to the budget.
 model = "gpt-4o-mini-2024-07-18"
 prompt = "prompts/answer_v1.txt"
 
@@ -67,19 +75,22 @@ prompt = "prompts/answer_v1.txt"
 model = "gemini-4-argon"
 faithful_prompt = "prompts/judge_faithful_v1.txt"
 correct_prompt = "prompts/judge_correct_v2.txt"
-# "fast": each answer judged once, and a random share of answers (repeat_share) judged a second time to check the judge
-# repeats itself. "full": each answer judged full_runs times and the majority verdict counts (about 3x the cost).
-mode = "fast"
-# Fast mode: the share of answers judged twice (0.10 = one in ten).
+# Who the documents are written for. The judge reads as a careful person with that background: their vocabulary, but
+# not the answers ("a developer who reads code" for software docs, "an employee" for HR policies).
+audience = "a developer who reads code"
+# Judgments per answer. 1: each answer judged once, and a random share of answers (repeat_share) judged a second time
+# to check the judge repeats itself. 3: each answer judged 3 times and the majority verdict counts (about 3x the cost;
+# any odd number of 3 or more works).
+runs = 1
+# With runs = 1: the share of answers judged twice (0.10 = one in ten).
 repeat_share = 0.10
-# Fast mode: if fewer than this share of repeated verdicts match, the report warns and advises full mode.
+# With runs = 1: if fewer than this share of repeated verdicts match, the report warns and advises runs = 3.
 repeat_bar = 0.90
-# Full mode: judgments per answer; an odd number, so there is always a majority.
-full_runs = 3
 
 [spending]
-# The most a paid step may spend, in US dollars: once a run has spent this much it starts no new call. 0 = no paid
-# step may run.
+# The most full mode may spend, in US dollars (answers and judging together). Full mode prints its estimate first and
+# refuses to start unless this covers it; during the run, no new call starts once this much is spent. 0 = no paid step
+# may run. On a resume it is the most that resume may spend.
 budget_usd = 0.0
 
 [question_writer]

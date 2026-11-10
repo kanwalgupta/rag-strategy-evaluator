@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
@@ -160,20 +161,24 @@ def scores(judged, labels, rows):
     return out
 
 
-def messages_for(row, audience):
+def messages_for(row, audience, prompts=None):
+    """The two calls' (system, user) texts. prompts = (faithful prompt file, correct prompt file), a config's; default:
+    FAITHFUL_PROMPT and CORRECT_PROMPT."""
+    faithful_prompt, correct_prompt = prompts or (FAITHFUL_PROMPT, CORRECT_PROMPT)
     passages = numbered(row["passages"])
-    faithful = (FAITHFUL_PROMPT.read_text(encoding="utf-8").replace("{audience}", audience),
+    faithful = (Path(faithful_prompt).read_text(encoding="utf-8").replace("{audience}", audience),
                 f"Passages shown to the writer:\n\n{passages}\n\nQuestion: {row['question']}\n\nAnswer to check:\n{row['answer']}")
-    correct = (CORRECT_PROMPT.read_text(encoding="utf-8").replace("{audience}", audience),
+    correct = (Path(correct_prompt).read_text(encoding="utf-8").replace("{audience}", audience),
                f"Passages shown to the writer:\n\n{passages}\n\nQuestion: {row['question']}\n\nExpected answer (the key):\n"
                f"{row['expected_answer']}\n\nAnswer to grade:\n{row['answer']}")
     return faithful, correct
 
 
-def judge_row(ask, model, row, audience, repeats=REPEATS, reuse=None):
+def judge_row(ask, model, row, audience, repeats=REPEATS, reuse=None, prompts=None):
     """One answer, judged `repeats` times by one model: each run's verdicts and the majority. `reuse`: an earlier run's
-    record for this answer and model, whose faithful verdicts are kept, so only the correct call is asked again."""
-    (fs, fu), (cs, cu) = messages_for(row, audience)
+    record for this answer and model, whose faithful verdicts are kept, so only the correct call is asked again.
+    prompts: see messages_for."""
+    (fs, fu), (cs, cu) = messages_for(row, audience, prompts)
     runs = []
     for k in range(repeats):
         if reuse:

@@ -90,6 +90,53 @@ def test_end_to_end_a_config_run_writes_the_report_and_a_winning_config_that_run
     assert settings["config"] == str(win_path.resolve()) and settings["methods"] == [best["method"]]
 
 
+def two_writers():
+    """The 7 questions written twice, by two writers (sources), with their own ids: two groups of 7, 14 in all."""
+    return [row(i, *q) for i, q in enumerate(QUESTIONS, 1)] + \
+        [{**row(i, *q, source="llm-written"), "id": f"q{i}b"} for i, q in enumerate(QUESTIONS, 1)]
+
+
+def test_the_winner_is_picked_on_all_questions_together_and_each_groups_pick_is_shown(tmp_path):
+    out = run.main(["--config", str(make(tmp_path, two_writers()))])
+    recs = csv_rows(out / "recommendation.csv")
+    assert [g for g in dict.fromkeys(r["group"] for r in recs)] == [run.ALL, "tiny hand-written", "tiny llm-written"]
+    every = [r for r in recs if r["group"] == run.ALL]
+    assert len(every) == 9 and {r["n"] for r in every} == {"14"}
+    # the all-questions score of a setup is its mean over all 14 questions, from per_question.csv: the same rule, more questions
+    per_q = csv_rows(out / "per_question.csv")
+    for r in every:
+        mine = [float(x["budget"] == "True") for x in per_q if (x["chunking"], x["method"]) == (r["chunking"], r["method"])]
+        assert len(mine) == 14 and float(r["budget"]) == pytest.approx(sum(mine) / 14)
+    best, = [r for r in every if r["recommended"] == "True"]
+    assert float(best["budget"]) == max(float(r["budget"]) for r in every)
+    win = cfg.load(out / "winning_config.toml")
+    assert (win["search"]["chunkings"], win["search"]["methods"]) == ([best["chunking"]], [best["method"]])
+    text = (out / "winning_config.toml").read_text(encoding="utf-8")
+    assert "Picked on: all 14 answerable dev questions together (every question group)." in text
+    assert 'Question group "tiny hand-written" on its own (7 answerable) picked' in text
+    assert 'Question group "tiny llm-written" on its own (7 answerable) picked' in text
+    report = (out / "REPORT.md").read_text(encoding="utf-8")
+    assert report.index("## tiny: all questions (14 answerable") < report.index("## tiny: hand-written questions (7 answerable")
+    assert "picked on all 14 answerable dev questions together" in report and "Each other group's own pick" in report
+    assert "- tiny llm-written (7 answerable):" in report
+
+
+def test_pick_group_still_names_one_group_and_the_all_questions_pick_is_listed_beside_it(tmp_path):
+    config = ('[corpus]\nname = "tiny"\ndocuments = "docs"\nquestions = "questions.jsonl"\n'
+              '[report]\nresults_folder = "out"\npick_group = "tiny llm-written"\n')
+    out = run.main(["--config", str(make(tmp_path, two_writers(), config))])
+    text = (out / "winning_config.toml").read_text(encoding="utf-8")
+    assert 'Picked on: the "tiny llm-written" questions, 7 answerable dev questions.' in text
+    assert "All questions together (14 answerable) picked" in text
+
+
+def test_all_questions_pick_a_winner_even_when_every_group_alone_is_too_small(tmp_path):
+    rows = [row(i, *q, source="hand-written" if i <= 3 else "llm-written") for i, q in enumerate(QUESTIONS, 1)]
+    out = run.main(["--config", str(make(tmp_path, rows))])
+    assert {r["group"] for r in csv_rows(out / "recommendation.csv")} == {run.ALL}
+    assert "Picked on: all 7 answerable dev questions together" in (out / "winning_config.toml").read_text(encoding="utf-8")
+
+
 def test_a_config_without_questions_explains_how_to_get_them(tmp_path):
     path = make(tmp_path, config='[corpus]\ndocuments = "docs"\n')
     with pytest.raises(SystemExit) as stop:
@@ -155,14 +202,16 @@ def rec(group, n, chunking="structure", method="hybrid", recommended=True, corpu
     return {"corpus": corpus, "group": group, "n": n, "chunking": chunking, "method": method, "recommended": recommended}
 
 
-def test_pick_takes_the_largest_group_by_default_and_the_named_one_when_asked():
-    recs = [rec("a", 5), rec("b", 9), rec("b", 9, method="BM25", recommended=False), rec("c", 9, corpus="other")]
-    assert run.pick(recs, "c")["group"] == "b"
-    assert run.pick(recs, "c", "a")["group"] == "a"
+def test_pick_takes_all_questions_by_default_and_the_named_group_when_asked():
+    recs = [rec("a", 5), rec("b", 9), rec(run.ALL, 14, method="BM25"), rec("b", 9, method="BM25", recommended=False),
+            rec("c", 40, corpus="other")]
+    assert run.pick(recs, "c")["group"] == run.ALL                 # not the largest single group, b
+    assert run.pick(recs, "c", "a")["group"] == "a" and run.pick(recs, "c", "b")["group"] == "b"
     assert run.pick(recs, "c", "z") is None and run.pick([], "c") is None
 
 
-def test_pick_breaks_a_tie_in_size_by_group_name():
+def test_without_an_all_group_the_one_group_there_is_picks():
+    assert run.pick([rec("tiny", 7)], "c")["group"] == "tiny"
     assert run.pick([rec("b", 7), rec("a", 7)], "c")["group"] == "a"
 
 
@@ -189,7 +238,8 @@ def test_winning_config_narrows_the_search_and_says_why_in_its_comments(tmp_path
     assert "# Score: found within the 2,000-token budget for 86% of these questions; MRR 0.50; 12 ms" in text
     assert "1 other setup not clearly worse" in text and "1 clearly worse" in text
     assert "200-token chunks + keyword (BM25), 71%, behind it by +0.14 [-0.14, +0.43], cheaper alternative" in text
-    assert '"tiny llm-written" (5 answerable) picked 500-token chunks + meaning (bge-small), 80%' in text
+    assert 'Question group "tiny llm-written" on its own (5 answerable) picked 500-token chunks + meaning (bge-small), 80%' \
+        in text
     path = tmp_path / "win.toml"
     path.write_text(text, encoding="utf-8")
     win = cfg.load(path)

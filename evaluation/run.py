@@ -4,6 +4,9 @@
 #   python -m evaluation.run --split holdout        holdout: once, at the end of a week that tuned settings on dev
 #   python -m evaluation.run --config my.toml       your own documents folder and questions file (config.example.toml);
 #                                                   also writes winning_config.toml, the recommended setup in the same format
+#   python -m evaluation.run --config my.toml --mode full      the same, then answers from every compared setup and the
+#                                                   judge (paid; evaluation/full.py), all in one results folder
+# --mode fast (the default) is the retrieval scores only: local and free (DECISIONS 2026-10-28, 2026-11-09).
 # For each corpus that has answerable questions and each chunking (500 tokens, 200 tokens, structure), it runs random /
 # BM25 / bge-small / hybrid, grades every ranked list, and prints tables split by group, by where the answer sits, by
 # question kind and by tag, with each method compared to BM25 question by question, and search speed. Results go to results/.
@@ -42,6 +45,7 @@ BUDGET = 2000                                         # tokens the generator rea
 TOO_FEW = 5                                           # groups smaller than this are shown as "too few to compare"
 SPEED_ROUNDS = 5                                      # timed rounds after one discarded warm-up (Marina, PR #3)
 GRADING_CHECK = {"squad"}                             # proves the grading, never picks a strategy (Marina, PR #3)
+ALL = "all"                                           # a config run's group of every answerable question (DECISIONS 2026-11-09)
 
 
 def load_questions(split, corpus="squad"):
@@ -192,7 +196,7 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
             continue
         for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
-            rows = [r for r in per_question if r["corpus"] == corpus and r["group"] == group]
+            rows = [r for r in per_question if r["corpus"] == corpus and group in (ALL, r["group"])]
             best, = [r for r in recs if r["recommended"]]
             tied = [r for r in recs if r["tied_with_best"] and not r["recommended"]]
             cheaper = [r for r in recs if r["cheaper_alternative"]]
@@ -450,7 +454,7 @@ def config_plan(path):
     return {"split": c["split"], "chunkings": s["chunkings"], "methods": [m for m in METHODS if m in s["methods"]],
             "ks": s["ks"], "budget": s["budget_tokens"], "tokenizer": s["budget_tokenizer"],
             "results": Path(settings["report"]["results_folder"]), "folder": f"{c['name']}_{c['split']}",
-            "grading_check": set(), "settings": settings, "config": Path(path).resolve(),
+            "grading_check": set(), "settings": settings, "config": Path(path).resolve(), "all_group": True,
             "corpora": {c["name"]: {"docs": Path(c["documents"]), "files": [Path(c["questions"])], "questions": questions,
                                     "group": group_by_source(c["name"], questions)}}}
 
@@ -467,25 +471,34 @@ def new_folder(parent, name):
 
 def pick(recommendations, corpus, group=""):
     """The recommended setup the winning-configuration file is built from, by the run's own rule (recommend()): for the
-    named question group, or by default for the group with the most answerable questions (the first by name on a tie).
+    named question group, or by default on all answerable questions together (the "all" group; DECISIONS 2026-11-09,
+    "Which questions pick the winner"). A run with one question group has no "all" group: that group is all of them.
     None when no group was big enough to compare."""
     best = [r for r in recommendations if r["corpus"] == corpus and r["recommended"] and (not group or r["group"] == group)]
-    return min(best, key=lambda r: (-r["n"], r["group"]), default=None)
+    return min(best, key=lambda r: (r["group"] != ALL, -r["n"], r["group"]), default=None)
 
 
 def setup_name(r):
     return f"{CHUNKING_NAMES[r['chunking']]} + {METHOD_NAMES.get(r['method'], r['method'])}"
 
 
+def questions_named(r, split):
+    """Which questions a recommendation was picked on, in words."""
+    if r["group"] == ALL:
+        return f"all {r['n']} answerable {split} questions together (every question group)"
+    return f"the \"{r['group']}\" questions, {r['n']} answerable {split} questions"
+
+
 def winner_header(best, recs, others, split, budget, out_dir):
-    """The comments at the top of winning_config.toml: what was picked, on which questions, by how much, and how sure."""
+    """The comments at the top of winning_config.toml: what was picked, on which questions, by how much, and how sure;
+    then each other group's own pick."""
     tied = [r for r in recs if r["tied_with_best"] and not r["recommended"]]
     worse = [r for r in recs if not r["tied_with_best"]]
     lines = [f"Winning configuration, written by python -m evaluation.run on {datetime.now():%Y-%m-%d %H:%M}.",
              "Run it again with: python -m evaluation.run --config <this file>",
              "",
              f"Recommended: {setup_name(best)} (search.chunkings and search.methods below).",
-             f"Picked on: the \"{best['group']}\" questions, {best['n']} answerable {split} questions.",
+             f"Picked on: {questions_named(best, split)}.",
              "Rule (REPORT.md, \"How to read this\"): the best found-within-budget score, then the higher MRR, then the faster.",
              f"Score: found within the {budget:,}-token budget for {best['budget']:.0%} of these questions; MRR "
              f"{best['mrr']:.2f}; {best['median_ms']:.0f} ms per question (median).",
@@ -495,8 +508,9 @@ def winner_header(best, recs, others, split, budget, out_dir):
               f"[{r['gap_low']:+.2f}, {r['gap_high']:+.2f}]" + (", cheaper alternative (2x faster or more in every round)"
                                                                if r["cheaper_alternative"] else "") for r in tied]
     lines += ["Results are directional, not proof: with few questions, setups close to this one may do as well."]
-    lines += [f"Other question group: \"{r['group']}\" ({r['n']} answerable) picked {setup_name(r)}, {r['budget']:.0%}."
-              for r in others]
+    lines += [(f"All questions together ({r['n']} answerable)" if r["group"] == ALL else
+               f"Question group \"{r['group']}\" on its own ({r['n']} answerable)")
+              + f" picked {setup_name(r)}, {r['budget']:.0%}." for r in others]
     lines += [f"Results folder: {Path(out_dir).as_posix()}"]
     return lines
 
@@ -526,10 +540,13 @@ def export_winner(plan, recommendations, out_dir):
     others = [r for r in recommendations if r["corpus"] == corpus and r["recommended"] and r["group"] != best["group"]]
     path = out_dir / "winning_config.toml"
     path.write_text(winning_config(plan["settings"], best, recs, others, plan["split"], out_dir), encoding="utf-8")
+    own = "".join(f"\n- {'all questions together' if r['group'] == ALL else r['group']} ({r['n']} answerable): "
+                  f"{setup_name(r)}, {r['budget']:.0%} found within budget" for r in others)
     with open(out_dir / "REPORT.md", "a", encoding="utf-8") as f:
-        f.write(f"\n## Winning configuration\n\n`winning_config.toml` in this folder: {setup_name(best)}, picked on the "
-                f"{best['group']} questions ({best['n']} answerable). It is the config this run used, with the search narrowed "
-                f"to that setup; run it again with `python -m evaluation.run --config winning_config.toml`.\n")
+        f.write(f"\n## Winning configuration\n\n`winning_config.toml` in this folder: {setup_name(best)}, picked on "
+                f"{questions_named(best, plan['split'])}. It is the config this run used, with the search narrowed "
+                f"to that setup; run it again with `python -m evaluation.run --config winning_config.toml`.\n"
+                + (f"\nEach other group's own pick (its section above has the details):\n{own}\n" if others else ""))
     return path
 
 
@@ -540,7 +557,15 @@ def main(argv=None):
     ap.add_argument("--chunking", choices=["all"] + list(CHUNKINGS))
     ap.add_argument("--config", help="a TOML file naming your documents folder, questions file and settings "
                                      "(config.example.toml); the other options then come from it")
+    ap.add_argument("--mode", choices=["fast", "full"], default="fast",
+                    help="fast: retrieval scores only (free); full: also answers from every compared setup and the judge "
+                         "(paid; needs --config, refuses unless spending.budget_usd covers the estimate)")
+    ap.add_argument("--resume", help="full mode: a results folder a stopped full run left; only what it misses is paid for")
     args = ap.parse_args(argv)
+    if args.mode == "full" and not args.config:
+        ap.error("--mode full needs --config: the generator, judge and spending budget are set there")
+    if args.resume and args.mode != "full":
+        ap.error("--resume finishes a stopped full run: use it with --mode full")
     if args.config:
         if args.split or args.corpus or args.chunking:
             ap.error("--config names the split, corpus and chunkings itself: use it without --split, --corpus, --chunking")
@@ -548,6 +573,9 @@ def main(argv=None):
     else:
         args.split, args.corpus, args.chunking = args.split or "dev", args.corpus or "all", args.chunking or "all"
         plan = default_plan(args)
+    if args.mode == "full":
+        from evaluation import full                                    # the paid steps load only when asked for
+        return full.run_full(plan, args.resume)
     return run(plan)
 
 
@@ -633,8 +661,12 @@ def run(plan):
         mine = [r for r in per_question if r["corpus"] == corpus]
         print(f"\n=== {corpus}: recommendation per group (main score = found within the {budget}-token budget; "
               f"[range] = 95% bootstrap range of the gap to the best; best score wins; tied = the gap could be luck)")
-        for group in sorted({r["group"] for r in mine}):
-            part = [r for r in mine if r["group"] == group]
+        groups = sorted({r["group"] for r in mine})
+        if plan.get("all_group") and len(groups) > 1:              # a config run: all questions together pick the winner
+            groups = [ALL] + groups
+            skipped_by_corpus[corpus][ALL] = sum(skipped_by_corpus[corpus].values())
+        for group in groups:
+            part = mine if group == ALL else [r for r in mine if r["group"] == group]
             n = len({r["id"] for r in part})
             if n < TOO_FEW:
                 print(f"  {group}: n = {n}, too few to compare")

@@ -1,14 +1,16 @@
 # Answer scores per setup (DECISIONS 2026-11-09): every written answer of the answer step is judged once by the chosen
 # judge (faithful? correct / partly / wrong against the key), and the nine setups are compared by the answers a user would
 # get. One run per answer was measured to score like the 3-run majority on the 60 labels; because that was one corpus, a
-# random share of answers is judged a second time and the report says how often the two verdicts match. That is the fast
-# mode; the full mode judges every answer 3 times and the majority counts (Marina, PR #3: a fast and a full mode). The judge
-# reads language only; every share, gap and range here is plain Python.
+# random share of answers is judged a second time and the report says how often the two verdicts match (--judge-runs 1, the
+# default); --judge-runs 3 judges every answer 3 times and the majority counts, with no repeat check (DECISIONS 2026-11-09,
+# "Judgments per answer"; not to be confused with the run's fast / full mode, evaluation.run --mode). The judge reads
+# language only; every share, gap and range here is plain Python. The full mode of evaluation.run calls score() with a
+# config's judge model, prompts and settings; the constants below are the defaults.
 #   python -m evaluation.answer_scores --limit 2 --budget 1     the first 2 questions' answers, to read the trace first
 #   python -m evaluation.answer_scores --budget 20              every answer of the answers run
 #   python -m evaluation.answer_scores --resume results/<run> --estimate    what a resumed run would judge and cost (free)
 #   python -m evaluation.answer_scores --resume results/<run> --budget 6    judge only what that run is missing
-#   python -m evaluation.answer_scores --mode full --estimate                 3 judgments per answer: what it would cost
+#   python -m evaluation.answer_scores --judge-runs 3 --estimate              3 judgments per answer: what it would cost
 import argparse
 import json
 import random
@@ -20,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from evaluation.answers import setups
+from evaluation.config import valid_runs
 from evaluation.judge import PRICES, AccountError, Spend, judge_row, make_ask
 from evaluation.run import ROOT, load_questions, paired_bootstrap
 from evaluation.writer import trace
@@ -27,7 +30,8 @@ from evaluation.writer.settings import PROFILES
 
 JUDGE = "gemini-4-argon"                              # chosen on the 60 labels (DECISIONS 2026-11-09)
 ANSWERS = "results/answers/2026-11-07_222633_fastapi_dev"   # the 675 answers: 75 FastAPI dev questions x 9 setups
-MODES = {"fast": 1, "full": 3}                       # judgments per answer; full takes the majority (a setting)
+JUDGE_RUNS = 1                                        # judgments per answer: 1 plus the repeat check, or 3 with a majority (a setting)
+RUNS_OF_OLD_MODE = {"fast": 1, "full": 3}             # a run.json saved before that option's rename holds "mode"
 REPEAT_SHARE = 0.10                                   # share of answers judged a second time (a setting)
 REPEAT_BAR = 0.90                                     # below this match rate the report advises 3 runs (a setting)
 AT_ONCE = 8                                           # answers in flight
@@ -67,7 +71,7 @@ def saver(path, rows):
     return save
 
 
-def judge_each(ask, rows, audience, budget, spend, stopped, done, save, model, repeats=1):
+def judge_each(ask, rows, audience, budget, spend, stopped, done, save, model, repeats=1, prompts=None):
     """One judgment per row, in parallel. Rows in `done` are not asked again. No new row starts once the budget is spent or
     the provider refused the account (`stopped` gets its reason); those rows stay unjudged and are counted."""
     def one(r):
@@ -76,7 +80,7 @@ def judge_each(ask, rows, audience, budget, spend, stopped, done, save, model, r
         if r.get("answer") is None or stopped or spend.dollars() >= budget:
             return None
         try:
-            v = judge_row(ask, model, r, audience, repeats=repeats)
+            v = judge_row(ask, model, r, audience, repeats=repeats, prompts=prompts)
         except AccountError as e:
             stopped.append(str(e))
             return None
@@ -87,14 +91,15 @@ def judge_each(ask, rows, audience, budget, spend, stopped, done, save, model, r
         return dict(zip((r["item"] for r in rows), ex.map(one, rows)))
 
 
-def judge_all(ask, rows, audience, budget, spend, model=JUDGE, done=None, save=None, stopped=None, repeats=1):
-    """`repeats` judgments per answer (the majority counts); `done` holds verdicts already paid for (a resumed run)."""
+def judge_all(ask, rows, audience, budget, spend, model=JUDGE, done=None, save=None, stopped=None, repeats=1, prompts=None):
+    """`repeats` judgments per answer (the majority counts); `done` holds verdicts already paid for (a resumed run).
+    prompts = (faithful, correct) prompt files; default: judge.py's."""
     return judge_each(ask, rows, audience, budget, spend, [] if stopped is None else stopped, done or {}, save, model,
-                      repeats)
+                      repeats, prompts)
 
 
 def repeat_check(ask, rows, verdicts, audience, share=REPEAT_SHARE, seed=42, model=JUDGE, budget=float("inf"), spend=None,
-                 done=None, save=None, stopped=None):
+                 done=None, save=None, stopped=None, prompts=None):
     """A random share of the judged answers, judged again: how often faithful and correct come out the same. The sample
     depends only on the seed and the judged answers, so a resumed run picks the same answers and reuses `done`."""
     judged = [r for r in rows if good(verdicts.get(r["item"])) is not None]
@@ -102,7 +107,7 @@ def repeat_check(ask, rows, verdicts, audience, share=REPEAT_SHARE, seed=42, mod
         return {"n": 0, "faithful_match": None, "correct_match": None}
     sample = random.Random(seed).sample(judged, max(1, round(share * len(judged))))
     again = judge_each(ask, sample, audience, budget, spend or Spend(), [] if stopped is None else stopped, done or {}, save,
-                       model)
+                       model, prompts=prompts)
     pairs = [(verdicts[r["item"]], again[r["item"]]) for r in sample if good(again[r["item"]]) is not None]
     if not pairs:
         return {"n": 0, "faithful_match": None, "correct_match": None}
@@ -121,13 +126,13 @@ def folder_spend(out):
     return spend
 
 
-def estimate(rows, done, repeats_done, share=REPEAT_SHARE, mode="fast"):
-    """Answers still to judge, repeat-check answers still to judge (fast mode only), and the expected cost: judgments to
-    make x the measured cost of one (two calls)."""
+def estimate(rows, done, repeats_done, share=REPEAT_SHARE, runs=JUDGE_RUNS, cost=COST_PER_ANSWER):
+    """Answers still to judge, repeat-check answers still to judge (one judgment per answer only), and the expected cost:
+    judgments to make x the cost of one (two calls; measured with gemini-4-argon)."""
     todo = sum(1 for r in rows if r.get("answer") is not None and r["item"] not in done)
     judged_after = sum(1 for r in rows if r.get("answer") is not None)
-    repeats = max(0, round(share * judged_after) - len(repeats_done)) if mode == "fast" else 0
-    return todo, repeats, (todo * MODES[mode] + repeats) * COST_PER_ANSWER
+    repeats = max(0, round(share * judged_after) - len(repeats_done)) if runs == 1 else 0
+    return todo, repeats, (todo * runs + repeats) * cost
 
 
 def good(v):
@@ -137,10 +142,11 @@ def good(v):
     return 1 if v["faithful"] == "yes" and v["correct"] == "correct" else 0
 
 
-def per_setup(rows, verdicts, answerable=None):
-    """Each setup's shares over its judged answers (answerable: True / False / None for all questions)."""
+def per_setup(rows, verdicts, answerable=None, chosen=None):
+    """Each setup's shares over its judged answers (answerable: True / False / None for all questions). chosen = the
+    (chunking, method) setups compared; default: all nine."""
     out = []
-    for chunking, method in setups():
+    for chunking, method in chosen or setups():
         mine = [r for r in rows if (r["chunking"], r["method"]) == (chunking, method)
                 and (answerable is None or r["answerable"] == answerable)]
         vs = [verdicts.get(r["item"]) for r in mine]
@@ -178,34 +184,36 @@ def compare_to_best(rows, verdicts, table):
     return best["setup"], gaps
 
 
-def how_judged(mode):
-    if mode == "fast":
-        return "one judgment per answer (fast mode)"
-    return f"{MODES[mode]} judgments per answer, the majority counts (full mode)"
+def how_judged(runs):
+    if runs == 1:
+        return "one judgment per answer, plus the repeat check"
+    return f"{runs} judgments per answer, the majority counts"
 
 
-def report(rows, verdicts, check, spend, out, folder, model=JUDGE, bar=REPEAT_BAR, stopped=None, mode="fast"):
+def report_text(rows, verdicts, check, spend, out, folder, model=JUDGE, bar=REPEAT_BAR, stopped=None, runs=JUDGE_RUNS,
+                chosen=None, resume=None):
+    """REPORT.md's text. chosen: see per_setup. resume = how to finish a stopped run (default: answer_scores --resume)."""
     pct = lambda x: "-" if x is None else f"{x:.0%}"
     missing = sum(1 for r in rows if good(verdicts.get(r["item"])) is None)
     lines = ["# Answer scores per setup", ""]
     if stopped:
+        where = out.relative_to(ROOT).as_posix() if out.is_relative_to(ROOT) else out
+        resume = resume or f"`python -m evaluation.answer_scores --resume {where} --estimate`, then the same with `--budget`"
         lines += ["## Stopped early", "", f"The provider refused the account: `{stopped[0][:300]}`", "",
-                  f"Every verdict paid for is kept. After fixing the account: `python -m evaluation.answer_scores --resume "
-                  f"{out.relative_to(ROOT).as_posix() if out.is_relative_to(ROOT) else out} --estimate`, then the same "
-                  "with `--budget`.", ""]
+                  f"Every verdict paid for is kept. After fixing the account: {resume}.", ""]
     lines += [
-             f"Answers: `{folder}` ({len(rows)} answers); judge `{model}`, {how_judged(mode)}. "
+             f"Answers: `{folder}` ({len(rows)} answers); judge `{model}`, {how_judged(runs)}. "
              "Good = faithful and correct (the main score). Found = the answer text was among the passages handed to the writer "
              "(answerable questions only).", ""]
     for title, flag in (("All questions", None), ("Questions the documents answer", True),
                         ("Questions the documents don't answer (traps)", False)):
-        table = per_setup(rows, verdicts, flag)
+        table = per_setup(rows, verdicts, flag, chosen)
         lines += [f"## {title}", "", "| setup | answers | judged | good | correct | partly | wrong | faithful | found |",
                   "|---|---|---|---|---|---|---|---|---|"]
         lines += [f"| {s['setup']} | {s['answers']} | {s['judged']} | {pct(s['good'])} | {pct(s['correct'])} | {pct(s['partly'])} | "
                   f"{pct(s['wrong'])} | {pct(s['faithful'])} | {pct(s['found'])} |" for s in table]
         lines.append("")
-    best, gaps = compare_to_best(rows, verdicts, per_setup(rows, verdicts))
+    best, gaps = compare_to_best(rows, verdicts, per_setup(rows, verdicts, None, chosen))
     if best:
         lines += ["## Is the best setup clearly better?", "", f"Best by the main score: **{best}**. Against each other setup on "
                   "the same questions (gap in good answers, 95% range of the bootstrap):", "",
@@ -213,14 +221,14 @@ def report(rows, verdicts, check, spend, out, folder, model=JUDGE, bar=REPEAT_BA
         lines += [f"| {g['setup']} | {g['questions']} | {g['gap']:+.0%} | {g['low']:+.0%} to {g['high']:+.0%} | "
                   f"{'yes' if g['clearly_worse'] else 'no, could be luck'} |" for g in gaps]
         lines.append("")
-    if mode != "fast":
+    if runs != 1:
         judged = [v for v in (verdicts.get(r["item"]) for r in rows) if good(v) is not None]
         same = sum(1 for v in judged if v["same_every_run"]) / len(judged) if judged else None
-        lines += ["## The judge against itself", "", f"Same faithful and correct verdict in all {MODES[mode]} runs: "
+        lines += ["## The judge against itself", "", f"Same faithful and correct verdict in all {runs} runs: "
                   f"{pct(same)} of {len(judged)} judged answers.", ""]
     lines += ["## Repeat check", ""]
-    if mode != "fast":
-        lines.append("Not run in full mode: every answer is already judged several times.")
+    if runs != 1:
+        lines.append(f"Not run with {runs} judgments per answer: every answer is already judged several times.")
     elif check["n"]:
         of = f" (of {check['of']} picked)" if check.get("of", check["n"]) != check["n"] else ""
         lines.append(f"{check['n']} answers judged a second time{of}: faithful the same {pct(check['faithful_match'])}, "
@@ -233,7 +241,49 @@ def report(rows, verdicts, check, spend, out, folder, model=JUDGE, bar=REPEAT_BA
     lines += ["", "## Not judged", "", f"{missing} of {len(rows)} answers have no verdict (a failed answer, a failed judge call, "
               "or the budget reached); they are left out of the shares above.", "", "## Spend", "",
               f"- {model}: ${spend.dollars():.2f} (every run in this folder, from the traces' token counts)", ""]
-    (out / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
+    return "\n".join(lines)
+
+
+def report(rows, verdicts, check, spend, out, folder, model=JUDGE, bar=REPEAT_BAR, stopped=None, runs=JUDGE_RUNS):
+    (out / "REPORT.md").write_text(report_text(rows, verdicts, check, spend, out, folder, model, bar, stopped, runs),
+                                   encoding="utf-8")
+
+
+def score(rows, out, budget, audience, answers_label, model=JUDGE, runs=JUDGE_RUNS, repeat_share=REPEAT_SHARE,
+          repeat_bar=REPEAT_BAR, prompts=None, chosen=None, resume=None):
+    """Judge every answer of `rows` not yet judged in `out`, each verdict saved the moment it arrives; then the repeat check
+    when there is one judgment per answer. No new answer is judged once `budget` dollars are spent by this call, or once the
+    provider refused the account. Returns the verdicts, the repeat check, the refusal (if any), the dollars spent and the
+    report's text; the caller writes REPORT.md."""
+    done, repeats_done = saved(out / "verdicts.jsonl", runs), saved(out / "repeat_verdicts.jsonl")
+    out.mkdir(parents=True, exist_ok=True)
+    print("trace:", trace.start(out, "answer_scores"))
+    spend, stopped = Spend(), []
+    try:
+        ask = make_ask(spend)
+        verdicts = judge_all(ask, rows, audience, budget, spend, model=model, done=done,
+                             save=saver(out / "verdicts.jsonl", rows), stopped=stopped, repeats=runs, prompts=prompts)
+        check = {"n": 0, "faithful_match": None, "correct_match": None}
+        if not stopped and runs == 1:
+            check = repeat_check(ask, rows, verdicts, audience, repeat_share, model=model, budget=budget, spend=spend,
+                                 done=repeats_done, save=saver(out / "repeat_verdicts.jsonl", rows), stopped=stopped,
+                                 prompts=prompts)
+    finally:
+        trace.stop()
+    (out / "repeat_check.json").write_text(json.dumps(check, indent=1), encoding="utf-8")
+    text = report_text(rows, verdicts, check, folder_spend(out), out, answers_label, model, repeat_bar, stopped, runs, chosen,
+                       resume)
+    return {"verdicts": verdicts, "check": check, "stopped": stopped, "spent": spend.dollars(), "text": text}
+
+
+def read_run(path):
+    """The settings a folder was started with (run.json). One saved before the rename holds "mode" ("fast" / "full"); it is
+    read as judge_runs 1 / 3, so an old folder resumes as it was started."""
+    settings = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "mode" in settings:
+        settings.setdefault("judge_runs", RUNS_OF_OLD_MODE[settings["mode"]])
+        del settings["mode"]
+    return settings
 
 
 def main():
@@ -243,8 +293,8 @@ def main():
     ap.add_argument("--split", default="dev")
     ap.add_argument("--limit", type=int, default=0, help="the first n questions' answers only (a sample)")
     ap.add_argument("--repeat-share", type=float, default=REPEAT_SHARE)
-    ap.add_argument("--mode", choices=sorted(MODES), default="fast",
-                    help="fast: one judgment per answer plus the repeat check; full: 3 judgments per answer, majority")
+    ap.add_argument("--judge-runs", type=int, default=JUDGE_RUNS,
+                    help="judgments per answer: 1 (plus the repeat check) or 3 (the majority counts, no repeat check)")
     ap.add_argument("--budget", type=float, help="no new answer is judged once this run has spent this many dollars")
     ap.add_argument("--resume", help="an earlier answer_scores folder: its saved verdicts are kept, only the rest is judged")
     ap.add_argument("--estimate", action="store_true", help="print what would be judged and its cost, call nothing")
@@ -252,17 +302,19 @@ def main():
     if a.resume:                                           # the settings the folder was started with win over the defaults
         out = Path(a.resume) if Path(a.resume).is_absolute() else ROOT / a.resume
         if (out / "run.json").exists():
-            vars(a).update({k: v for k, v in json.loads((out / "run.json").read_text(encoding="utf-8")).items()})
+            vars(a).update(read_run(out / "run.json"))
     else:
         out = ROOT / "results" / f"{datetime.now():%Y-%m-%d_%H%M%S}_answer_scores"
     rows = load_answers(a.answers, a.corpus, a.split)
     if a.limit:
         keep = list(dict.fromkeys(r["id"] for r in rows))[: a.limit]
         rows = [r for r in rows if r["id"] in keep]
-    done, repeats_done = saved(out / "verdicts.jsonl", MODES[a.mode]), saved(out / "repeat_verdicts.jsonl")
-    todo, repeats, dollars = estimate(rows, done, repeats_done, a.repeat_share, a.mode)
+    if not valid_runs(a.judge_runs):
+        ap.error(f"--judge-runs must be 1 or an odd number of 3 or more, not {a.judge_runs}")
+    done, repeats_done = saved(out / "verdicts.jsonl", a.judge_runs), saved(out / "repeat_verdicts.jsonl")
+    todo, repeats, dollars = estimate(rows, done, repeats_done, a.repeat_share, a.judge_runs)
     print(f"{len(done)} answers already judged; to judge: {todo} answers + about {repeats} repeat-check answers, "
-          f"about ${dollars:.2f} at ${COST_PER_ANSWER} per judgment, {a.mode} mode")
+          f"about ${dollars:.2f} at ${COST_PER_ANSWER} per judgment, {how_judged(a.judge_runs)}")
     if a.estimate:
         return
     if a.budget is None:
@@ -270,22 +322,14 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if not a.resume:
         (out / "run.json").write_text(json.dumps({k: getattr(a, k) for k in ("answers", "corpus", "split", "limit",
-                                                                           "repeat_share", "mode")}, indent=1), encoding="utf-8")
-    print("trace:", trace.start(out, "answer_scores"))
-    spend, stopped = Spend(), []
-    ask = make_ask(spend)
-    audience = PROFILES[a.corpus]["audience"]
-    verdicts = judge_all(ask, rows, audience, a.budget, spend, done=done, save=saver(out / "verdicts.jsonl", rows),
-                         stopped=stopped, repeats=MODES[a.mode])
-    check = {"n": 0, "faithful_match": None, "correct_match": None}
-    if not stopped and a.mode == "fast":
-        check = repeat_check(ask, rows, verdicts, audience, a.repeat_share, budget=a.budget, spend=spend, done=repeats_done,
-                             save=saver(out / "repeat_verdicts.jsonl", rows), stopped=stopped)
-    (out / "repeat_check.json").write_text(json.dumps(check, indent=1), encoding="utf-8")
-    report(rows, verdicts, check, folder_spend(out), out, a.answers, stopped=stopped, mode=a.mode)
-    print(f"saved: {out}  (REPORT.md); this run spent ${spend.dollars():.2f}")
-    if stopped:
-        sys.exit(f"STOPPED: the provider refused the account: {stopped[0][:300]}")
+                                                                           "repeat_share", "judge_runs")}, indent=1),
+                                      encoding="utf-8")
+    result = score(rows, out, a.budget, PROFILES[a.corpus]["audience"], a.answers, runs=a.judge_runs,
+                   repeat_share=a.repeat_share)
+    (out / "REPORT.md").write_text(result["text"], encoding="utf-8")
+    print(f"saved: {out}  (REPORT.md); this run spent ${result['spent']:.2f}")
+    if result["stopped"]:
+        sys.exit(f"STOPPED: the provider refused the account: {result['stopped'][0][:300]}")
 
 
 if __name__ == "__main__":
