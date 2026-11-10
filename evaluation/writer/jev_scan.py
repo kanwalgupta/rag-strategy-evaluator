@@ -16,14 +16,14 @@ from typesafe_sdk import AsyncTypeSafeClient, Noul
 from evaluation.parse import parse
 from evaluation.writer.spans import sections
 from evaluation.env import load_env
+from evaluation.writer import prompts
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
 QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
 OUT = ROOT / "evaluation" / "fastapi" / "generated"
 CUTOFFS = [0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7]
-ASK = ("Does the passage answer the question, fully or in part? Yes only if a careful reader could take at least part of "
-       "the answer from this passage alone.")
+ASK = prompts.text(prompts.FOLDER / "jev_answers_v1.txt")                # versioned files (DECISIONS section 4)
 
 
 def corpus():
@@ -80,7 +80,8 @@ async def run(args):
         k = sum(x["by_cutoff"][c]["known_kept"] for x in kept)
         n = sum(x["known"] for x in kept)
         print(f"{c:7}{k / max(n, 1):12.0%}{statistics.mean(x['by_cutoff'][c]['sections'] for x in kept):24.1f}")
-    print(f"{secs_time:.0f}s, {tokens} tokens, ${tokens * 0.042 / 1e6:.3f} at $0.042 per million, {errors} failed calls")
+    print(f"{secs_time:.0f}s, {tokens} tokens, ${tokens * 0.042 / 1e6:.3f} at $0.042 per million, {errors} failed calls; "
+          f"prompts {', '.join(prompts.loaded())}")
     (OUT / "jev_scan.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
 
 

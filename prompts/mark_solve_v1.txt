@@ -1,0 +1,6 @@
+Question: {query}
+
+Passages:
+{passages}
+
+answer: the ideal short answer, from these passages only. parts: for each separate fact the answer needs, the shortest exact text copied character for character. Every part of the question needs its own text. Give what {reader} needs to actually do what is asked: if the next lines hold the option, command or remaining items, include them. Leave out anything the answer doesn't need, such as status messages. A log line, import line or data value is a part only if the question is about that line. Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to. A list's lead-in joins the first item. missing: any part of the question these passages do not answer; empty if none.

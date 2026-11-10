@@ -1,0 +1,6 @@
+Question: {question}
+
+Passage:
+{passage}
+
+Does this passage answer the question, or give a real part of the answer, in any wording? Quote it if yes.

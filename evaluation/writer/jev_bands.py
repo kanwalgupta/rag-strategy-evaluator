@@ -15,16 +15,16 @@ import anthropic
 from pydantic import BaseModel
 from typesafe_sdk import AsyncTypeSafeClient, Choice
 from evaluation.env import load_env
+from evaluation.writer import prompts
+from evaluation.writer.prompts import fill
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
 OUT = ROOT / "evaluation" / "fastapi" / "generated" / "jev_scores.json"
 AT_ONCE = 16
 CUTOFFS = [0.1, 0.2, 0.3, 0.5, 0.7, 0.8, 0.9]
-ASK = Choice(instructions="Would this passage help answer the question? Different wording counts. Code counts. Read only what the passage says.",
-             criteria={"full": "The passage alone answers the whole question.",
-                       "part": "The passage gives a real part of the answer: one needed fact, step or item, in any wording.",
-                       "none": "The passage gives no part of the answer, even if it is on a related topic."})
+ASK = Choice(**prompts.choice(prompts.FOLDER / "jev_helps_v1.txt"))       # versioned files (DECISIONS section 4)
+SAMPLE_SYSTEM, SAMPLE = prompts.FOLDER / "jev_bands_sample_system_v1.txt", prompts.FOLDER / "jev_bands_sample_v1.txt"
 
 
 class Verdict(BaseModel):
@@ -107,12 +107,12 @@ def sample(args):
         right, cost = 0, 0.0
         for rid, i in pool[:args.size]:
             r = client.messages.parse(model="claude-sonnet-5-5", max_tokens=2000, output_format=Verdict, output_config={"effort": "medium"},
-                                      system="You judge as a careful developer who reads code but doesn't know the answers. Use only the passage.",
-                                      messages=[{"role": "user", "content": f"Question: {rows[rid]['question']}\n\nPassage:\n{secs[i]['text']}\n\n"
-                                                 "Does this passage answer the question, or give a real part of the answer, in any wording? Quote it if yes."}])
+                                      system=prompts.text(SAMPLE_SYSTEM),
+                                      messages=[{"role": "user", "content": fill(SAMPLE, question=rows[rid]["question"], passage=secs[i]["text"])}])
             cost += r.usage.input_tokens * 2 / 1e6 + r.usage.output_tokens * 10 / 1e6
             right += bool(r.parsed_output and r.parsed_output.yes and r.parsed_output.quote in secs[i]["text"])
         print(f"score {low}-{high}: {len(pool)} sections not in the key; of {min(args.size, len(pool))} read, Sonnet says {right} really help (${cost:.2f})", flush=True)
+    print("prompts:", ", ".join(prompts.loaded()))
 
 
 def main():

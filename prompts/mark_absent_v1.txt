@@ -1,0 +1,6 @@
+{ask}: {what}
+
+Passage ({doc}):
+{passage}
+
+Quote the exact words if yes. If not, answer no.

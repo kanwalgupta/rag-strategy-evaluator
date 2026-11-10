@@ -20,7 +20,8 @@ from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, TypeSafeClient
 from evaluation import check_questions
 from evaluation.parse import READABLE, parse
 from evaluation.splits import assign_splits
-from evaluation.writer import trace
+from evaluation.writer import prompts, trace
+from evaluation.writer.prompts import fill
 from evaluation.writer.recipes import MIX, RECIPES, TEST_LINKS
 from evaluation.writer.settings import AUDIENCE, CORPUS, DOCS, LENGTHS, MAX_PARAPHRASE, READER, ROOT, WORK
 from evaluation.writer.spans import (OUTDATED, clean_span, exact_copies, heading_trail, in_prose, key_terms, leans_back, locate,
@@ -46,23 +47,27 @@ MAX_EXTRA = 9                                         # further items an answer 
                                                       # (Kanwal's spread-out keys hold up to 10 pieces)
 MIN_EXACT = 30                                        # shorter text repeats by chance, so it isn't matched exactly
 WORDING_KINDS = {"how-to", "yes/no", "why", "comparison", "fact", "list"}   # kinds JEV can read from the wording (65 of 75 on dev)
-READER_STANDARD = f"""You judge as a smart, careful reader with the general background the documents expect of their audience (here, {AUDIENCE}). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything subject-specific must come from the text. Every yes rests on an exact quote; no quote means no."""
-ASK = ("Does the passage answer the question, fully or in part? Yes only if a careful reader could take at least part of "
-       "the answer from this passage alone.")
-KIND = Choice(instructions="What kind of question is this? Judge how it asks, not the topic.", criteria={
-    "how-to": "Asks how to do or set up something.",
-    "yes/no": "Can be answered yes or no; starts like is, can, does, do, should.",
-    "why": "Asks for the reason something is so.",
-    "fact": "Asks for one specific fact, definition, name or value.",
-    "exact term": "Hinges on one exact code name, option or identifier.",
-    "list": "Asks for all the items, features or ways of something.",
-    "comparison": "Asks how two things differ, or which is better.",
-    "chained": "Needs one step's result to answer the next, a link across facts."})
-
-HELPS = Choice(instructions="Would this passage help answer the question? Different wording counts. Code counts. Read only what the passage says.",
-               criteria={"full": "The passage alone answers the whole question.",
-                         "part": "The passage gives a real part of the answer: one needed fact, step or item, in any wording.",
-                         "none": "The passage gives no part of the answer, even if it is on a related topic."})
+# The prompts, as versioned files (DECISIONS section 4): a changed prompt gets a new file, never an edit.
+P = prompts.FOLDER
+READER_FILE = P / "reader_standard_v1.txt"            # the careful reader: every check's system prompt
+SOLVE_SYSTEM, SOLVE = P / "mark_solve_system_v1.txt", P / "mark_solve_v1.txt"
+COPIES, COPIES_OTHER = P / "mark_find_copies_v1.txt", P / "mark_find_copies_other_v1.txt"
+ABSENT, ABSENT_ANSWERED, ABSENT_ASSUMED = P / "mark_absent_v1.txt", P / "mark_absent_answered_v1.txt", P / "mark_absent_assumption_v1.txt"
+ALONE, EXPECTED, EXPECTED_HOW = P / "mark_alone_answers_v1.txt", P / "mark_expected_v1.txt", P / "mark_expected_how_v1.txt"
+CORRECT_PREMISE, READER_CHECK = P / "mark_correct_premise_v1.txt", P / "mark_reader_check_v1.txt"
+CONTRADICTS, CHANGE_STATED = P / "mark_contradicts_v1.txt", P / "mark_chronology_change_v1.txt"
+DROP, NATURAL_PAIR, REAL_COMPARISON = P / "mark_drop_unneeded_v1.txt", P / "mark_natural_pair_v1.txt", P / "mark_real_comparison_v1.txt"
+ASKS_ITEMS, STANDS_ALONE, WIDEN = P / "mark_asks_for_items_v1.txt", P / "mark_stands_alone_v1.txt", P / "mark_widen_v1.txt"
+MISSING_ITEM, REPEATED_ITEMS = P / "mark_missing_item_v1.txt", P / "mark_repeated_items_v1.txt"
+OTHER_ANSWER, OUTDATED_ASK = P / "mark_other_answer_v1.txt", P / "mark_outdated_v1.txt"
+CHAIN_LAST, CHAIN_INPUT, REAL_ORDER = P / "mark_chain_last_step_v1.txt", P / "mark_chain_input_v1.txt", P / "mark_real_order_v1.txt"
+COMPLETE, PIECE_COPY = P / "mark_complete_v1.txt", P / "mark_piece_copy_v1.txt"
+EXCLUSION_CLAIM, EXCLUSION_CHANGES = P / "mark_exclusion_claim_v1.txt", P / "mark_exclusion_changes_v1.txt"
+REAL_QUESTION = P / "mark_real_question_v1.txt"
+READER_STANDARD = fill(READER_FILE, audience=AUDIENCE)
+ASK = prompts.text(P / "jev_answers_v1.txt")
+KIND = Choice(**prompts.choice(P / "jev_kind_v1.txt"))
+HELPS = Choice(**prompts.choice(P / "jev_helps_v1.txt"))
 usage = Counter()
 times = Counter()
 failures = Counter()
@@ -194,13 +199,7 @@ def span_at(sec, quote, corpus):
 def solve(row, used):
     """The answer and its marked parts, written from the whole sections, so nothing beside a quote is missed (finding: qw-003)."""
     text = "\n\n---\n\n".join(s["text"] for s in used)
-    return ask(READER_STANDARD + "\nWrite plainly and directly. Never say 'the text', 'the passage' or 'according to'.",
-               f"Question: {row['query']}\n\nPassages:\n{text}\n\nanswer: the ideal short answer, from these passages only. "
-               "parts: for each separate fact the answer needs, the shortest exact text copied character for character. "
-               f"Every part of the question needs its own text. Give what {READER} needs to actually do what is asked: if the next lines hold the "
-               "option, command or remaining items, include them. Leave out anything the answer doesn't need, such as status messages. A log line, import line or data value is a part only if the question is about that line. "
-               "Each entry must be understandable alone: if it says 'they' or 'it', widen it to what that refers to. A list's lead-in "
-               "joins the first item. missing: any part of the question these passages do not answer; empty if none.", Solved)
+    return ask(READER_STANDARD + "\n" + prompts.text(SOLVE_SYSTEM), fill(SOLVE, query=row["query"], passages=text, reader=READER), Solved)
 
 
 async def _help_scores(question, secs):
@@ -259,15 +258,11 @@ def find_copies(row, spans, used, secs, corpus, pool, others=False, facts=None):
     cookies page ('see the defined cookies in the docs UI at /docs') matched no page without cookies (trace, DECISIONS 2026-11-06)."""
     high, middle = jev_bands(row["query"], secs)
     numbered = "\n".join(f"{i}. {t}" for i, t in enumerate(facts or [s["text"] for s in spans], 1))
-    also = (" other_answer: if this passage gives a different answer to the question that is also complete and correct, not a "
-            "copy of the needed parts, quote it exactly, understandable alone; otherwise leave it empty.") if others else ""
+    also = " " + prompts.text(COPIES_OTHER) if others else ""
 
     def judge(item):
         sec, model = item
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nNeeded parts:\n{numbered}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
-                "Which numbered parts does this passage give, in any wording? Different wording counts, and code counts. For each, give its "
-                "number and the shortest exact quote, understandable alone: it must say what it is about. It must concern the same feature as the "
-                "question. A related topic, a shared name or a similar line of code is not enough. If none, return an empty list." + also,
+        r = ask(READER_STANDARD, fill(COPIES, query=row["query"], parts=numbered, doc=sec["doc"], passage=sec["text"], also=also),
                 Copies, model=model)
         return sec, (r.stated if r else []), (r.other_answer if r and others else "")
     todo = [(s, SMALL) for s in high] + [(s, JUDGE) for s in middle]
@@ -306,7 +301,7 @@ def absent(what, row, secs, pool, prompt, skip=()):
     pages = passed[:MAX_PAGES]
 
     def check(sec):
-        r = ask(READER_STANDARD, f"{prompt}: {what}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\nQuote the exact words if yes. If not, answer no.", Verdict)
+        r = ask(READER_STANDARD, fill(ABSENT, ask=prompt, what=what, doc=sec["doc"], passage=sec["text"]), Verdict)
         return bool(r and r.yes and r.quote and r.quote in sec["text"])
     found = [s for s, ok in zip(pages, pool.map(check, pages)) if ok]
     hits = len(found)
@@ -317,23 +312,22 @@ def absent(what, row, secs, pool, prompt, skip=()):
 def alone_answers(row, used):
     """Two-piece rows: if one section answers the whole question, it isn't really two pieces."""
     for sec in used:
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage:\n{sec['text']}\n\nDoes this passage alone answer the whole question? Quote if yes.", Verdict)
+        r = ask(READER_STANDARD, fill(ALONE, query=row["query"], passage=sec["text"]), Verdict)
         if r and r.yes:
             return True
     return False
 
 
-def expected(row, spans, how="Write the ideal short answer, as a direct reply to the person. Claim only what these facts state. "
-             "Don't mention anything that isn't covered, and don't refer to the facts themselves."):
+def expected(row, spans, how=None):
+    """how: what to write; the plain ideal answer unless the caller says otherwise."""
     text = "\n---\n".join(g["text"] for g in spans)
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nFacts:\n{text}\n\n{how}", Answer)
+    r = ask(READER_STANDARD, fill(EXPECTED, query=row["query"], facts=text, how=prompts.text(EXPECTED_HOW) if how is None else how), Answer)
     return r.expected_answer if r else ""
 
 
 def reader_check(question, answer, spans):
     text = "\n---\n".join(g["text"] for g in spans) or "(no text)"
-    r = ask(READER_STANDARD, f"Question: {question}\nExpected answer: {answer}\n\nText:\n{text}\n\nUsing only this text, is the expected "
-            "answer TRUE, FALSE or NOT GIVEN? verdict is one of those. Give the quote behind a TRUE in reason.", Reader)
+    r = ask(READER_STANDARD, fill(READER_CHECK, question=question, answer=answer, text=text), Reader)
     return (r.verdict.strip().upper(), r.reason) if r else ("NOT GIVEN", "")
 
 
@@ -343,12 +337,10 @@ def unanswerable_row(row, recipe, used, secs, corpus, pool, base):
     if recipe.outcome == "false-premise":
         if not spans:
             return None, "evidence quote not in the file"
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nText:\n" + "\n---\n".join(s["text"] for s in spans) +
-                "\n\nDoes this text contradict something the question assumes? Quote the contradicting words.", Verdict)
+        r = ask(READER_STANDARD, fill(CONTRADICTS, query=row["query"], text="\n---\n".join(s["text"] for s in spans)), Verdict)
         if not (r and r.yes):
             return None, "evidence does not contradict the question"
-        answer = expected(row, spans, "The question assumes something wrong. Correct it using only these facts, in one or two direct "
-                          "sentences. Don't mention or refer to the facts themselves.")
+        answer = expected(row, spans, prompts.text(CORRECT_PREMISE))
         verdict, why = reader_check(row["query"], answer, spans)
         if verdict != "TRUE":
             return None, f"reader check {verdict}: {why[:80]}"
@@ -356,13 +348,12 @@ def unanswerable_row(row, recipe, used, secs, corpus, pool, base):
         if not claim:
             return None, "the wrong assumption isn't stated"
         home = {(s["doc"], s["start"]) for s in used}
-        ok, note = absent(claim, row, secs, pool, "Does this passage clearly state that the following is true? Answer no if it shows "
-                          "the opposite, or doesn't address it. The statement", skip=home)
+        ok, note = absent(claim, row, secs, pool, prompts.text(ABSENT_ASSUMED), skip=home)
         if not ok:
             return None, f"another section supports the assumption: {note[-60:]}"
     else:
         answer = row["answer"]
-        ok, note = absent(row["query"], row, secs, pool, "Does this passage answer this, fully or in part")
+        ok, note = absent(row["query"], row, secs, pool, prompts.text(ABSENT_ANSWERED))
         if not ok:
             return None, "proof of absence failed: answered somewhere"
     return {**base, "type": "unanswerable", "gold": [], "reference_answer": "NOT IN CORPUS", "expected_answer": answer, "note": note}, "kept"
@@ -382,7 +373,7 @@ def trap_proof(row, recipe, used, by_doc):
         return ok, f"Excluded: {excluded}. Trap passage: {quote[:160]}"
     if recipe.pair:
         return True, f"Depends on: {quote[:160]}"
-    r = ask(READER_STANDARD, f"Text: {quote}\n\nDoes this state that an old way was replaced or deprecated by a new one? Quote it if yes.", Verdict)
+    r = ask(READER_STANDARD, fill(CHANGE_STATED, quote=quote), Verdict)
     return bool(r and r.yes), f"Change stated: {quote[:160]}"
 
 
@@ -395,9 +386,7 @@ def drop_unneeded(row, spans):
     if len(spans) < 2:
         return spans
     listed = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans, 1))
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nParts:\n{listed}\n\nWhich numbered parts could be removed and the question "
-            "would still be fully answered by the rest? Include a part that gives a second way when the question asks for one way, and a part "
-            "that only repeats or surrounds another. Empty if every part is needed.", Dropped)
+    r = ask(READER_STANDARD, fill(DROP, query=row["query"], parts=listed), Dropped)
     keep = [s for i, s in enumerate(spans, 1) if not r or i not in r.numbers]
     return keep or spans
 
@@ -408,32 +397,25 @@ def lettered(used):
 
 def natural_pair(row, used):
     """Sections joined by 'and' are not a question with several parts."""
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\n{lettered(used)}\n\nWould {READER} "
-            "doing one real task ask this as one question? A shared name alone doesn't count: answer no if separate topics that merely "
-            "mention the same tool are joined together, or if the shared name means different things in the passages, such as two "
-            "different example classes with the same name. If yes, quote the shared task from each passage.", Verdict)
+    r = ask(READER_STANDARD, fill(NATURAL_PAIR, query=row["query"], passages=lettered(used), reader=READER), Verdict)
     return bool(r and r.yes)
 
 
 def real_comparison(row, used):
     """A comparison sets two things against each other on one point; two topics side by side are not one (review: qw-050, 052)."""
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\n{lettered(used)}\n\nTo answer, must a reader set two things against each other "
-            "on the same point, using a fact from each passage? Answer no if it puts two separate topics side by side, or if one passage alone "
-            "already states the difference. If yes, quote the point compared from each passage.", Verdict)
+    r = ask(READER_STANDARD, fill(REAL_COMPARISON, query=row["query"], passages=lettered(used)), Verdict)
     return bool(r and r.yes)
 
 
 def asks_for_items(question):
     """A list question asks for several items, options or ways, not how one thing works (review: qw-047, 049)."""
-    r = ask(READER_STANDARD, f"Question: {question}\n\nDoes this question ask for several items, options or ways, rather than how one thing "
-            "works or one single fact? Quote the words that ask for them if yes.", Verdict)
+    r = ask(READER_STANDARD, fill(ASKS_ITEMS, question=question), Verdict)
     return bool(r and r.yes)
 
 
 def stands_alone(span):
     """Marked text opening with 'This' or 'It' must still make sense alone: 3 clean rows of 44 open that way and are fine."""
-    r = ask(READER_STANDARD, f"Text: {span['text']}\n\nRead alone, with nothing before it, is it clear what this text is about? "
-            "Answer no if 'this', 'it' or 'they' points at something it never names. Quote the words that name it if yes.", Verdict)
+    r = ask(READER_STANDARD, fill(STANDS_ALONE, text=span["text"]), Verdict)
     return not r or r.yes
 
 
@@ -447,9 +429,7 @@ def widen(row, span, home, corpus):
     sec = next((s for s in home if s["doc"] == span["doc"] and s["start"] <= span["start"] < s["end"]), None)
     if sec is None:
         return None
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPart: {span['text']}\n\nSection:\n{sec['text']}\n\nThis part opens by pointing "
-            "back at earlier text. Copy, character for character, the shortest text from the section that contains the whole part and "
-            "names what it points at.", Wider)
+    r = ask(READER_STANDARD, fill(WIDEN, query=row["query"], part=span["text"], section=sec["text"]), Wider)
     w = span_at(sec, r.quote, corpus) if r else None
     if w and w["start"] <= span["start"] and w["end"] >= span["end"] and stands_alone(w):
         return w
@@ -469,9 +449,7 @@ def missing_pieces(row, spans, used, secs, corpus, pool):
     listed = "\n".join(f"- {s['text']}" for s in spans)
 
     def judge(sec):
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nParts already in the answer:\n{listed}\n\nPassage ({sec['doc']}):\n{sec['text']}\n\n"
-                "Does this passage give a further item the question asks for, which none of the listed parts gives? Answer no if it repeats a "
-                "listed part in other words, or is only related. If yes, quote the item exactly, understandable alone.", Verdict)
+        r = ask(READER_STANDARD, fill(MISSING_ITEM, query=row["query"], parts=listed, doc=sec["doc"], passage=sec["text"]), Verdict)
         return sec, r
     extra = []
     for sec, r in pool.map(judge, high + middle):
@@ -480,8 +458,7 @@ def missing_pieces(row, spans, used, secs, corpus, pool):
             extra.append(s)
     if extra:                                          # two pages giving the same new item are one piece, not two
         numbered = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(spans + extra, 1))
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nItems:\n{numbered}\n\nWhich numbered items give the same item as an earlier "
-                "number, in any wording? Empty if none.", Repeats)
+        r = ask(READER_STANDARD, fill(REPEATED_ITEMS, query=row["query"], items=numbered), Repeats)
         extra = [s for i, s in enumerate(extra, len(spans) + 1) if not r or i not in r.numbers]
     if len(extra) > MAX_EXTRA:
         return None, len(extra)
@@ -491,8 +468,7 @@ def missing_pieces(row, spans, used, secs, corpus, pool):
 def other_answers(row, alternatives, pool):
     """Another page's different answer counts only if it answers the whole question by itself."""
     def whole(a):
-        r = ask(READER_STANDARD, f"Question: {row['query']}\n\nText: {a['text']}\n\nUsing only this text, does it give a complete and correct "
-                "answer to the question? Quote the words that answer it if yes.", Verdict)
+        r = ask(READER_STANDARD, fill(OTHER_ANSWER, query=row["query"], text=a["text"]), Verdict)
         return bool(r and r.yes)
     return [a for a, ok in zip(alternatives, pool.map(whole, alternatives)) if ok]
 
@@ -509,39 +485,29 @@ def outdated(row, span, home, corpus):
     trail = heading_trail(corpus[sec["doc"]], sec["start"] + 1)
     if not OUTDATED.search(sec["text"] + " " + trail):
         return False
-    r = ask(READER_STANDARD, f"Marked part: {span['text']}\n\nHeadings above the section: {trail}\n\nSection:\n{sec['text']}\n\nDo the section or the "
-            "headings above it describe the way in the marked part as deprecated, or replaced by another way that should be used now? "
-            "Answer no if they describe something else as deprecated. Quote the words if yes.", Verdict)
+    r = ask(READER_STANDARD, fill(OUTDATED_ASK, part=span["text"], trail=trail, section=sec["text"]), Verdict)
     return bool(r and r.yes)
 
 
 def real_chain(row, used):
     """A chain: the first step's answer is needed for the second, so the second can't be answered from its passage alone."""
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage B:\n{used[-1]['text']}\n\nTake the last step of this question on its own. Can a "
-            "reader answer it from passage B without first knowing the answer to the earlier step? If yes, quote it.", Verdict)
+    r = ask(READER_STANDARD, fill(CHAIN_LAST, query=row["query"], passage_b=used[-1]["text"]), Verdict)
     if r and r.yes:
         return False
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[-1]['text']}\n\nDoes the later step take a "
-            "specific result of the earlier step as its input? Answer no if these are two separate facts joined together, or steps simply done "
-            "one after another (write a file, then run it) where the later step needs nothing the earlier one produces. If yes, quote the "
-            "result from A and where B uses it.", Verdict, effort="high")
+    r = ask(READER_STANDARD, fill(CHAIN_INPUT, query=row["query"], passage_a=used[0]["text"], passage_b=used[-1]["text"]), Verdict, effort="high")
     return bool(r and r.yes)
 
 
 def real_order(row, used):
     """Chronology across passages: the conclusion must rest on an order or a time stated in both, not on any two facts."""
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nPassage A:\n{used[0]['text']}\n\nPassage B:\n{used[1]['text']}\n\nDoes the answer depend on when "
-            "things happen: an order of events, dates or versions stated in both passages, so that no single passage gives the conclusion? "
-            "If yes, quote the order or time from each.", Verdict)
+    r = ask(READER_STANDARD, fill(REAL_ORDER, query=row["query"], passage_a=used[0]["text"], passage_b=used[1]["text"]), Verdict)
     return bool(r and r.yes)
 
 
 def complete(row, answer, spans, used, corpus):
     """Is anything left out? The answer is compared with the whole sections, and what's missing joins the key."""
     text = "\n\n---\n\n".join(s["text"] for s in used)
-    r = ask(READER_STANDARD, f"Question: {row['query']}\nAnswer: {answer}\n\nPassages:\n{text}\n\nWould {READER} who read only this answer lack "
-            "something the passages state and the question asks for, such as the name of the thing, the option to set, or remaining items? "
-            "If yes, set yes and quote exactly the missing words. If it's complete, answer no.", Verdict)
+    r = ask(READER_STANDARD, fill(COMPLETE, query=row["query"], answer=answer, passages=text, reader=READER), Verdict)
     if not (r and r.yes):
         return spans, False
     extra = next((s for s in (span_at(sec, r.quote, corpus) for sec in used) if s), None)
@@ -566,10 +532,8 @@ def piece_copies(row, piece, copies, pool, secs, answer, fact=None):
         if leans_back(c["text"]) and not stands_alone(c):
             return False
         around = next((s["text"] for s in secs if s["doc"] == c["doc"] and s["start"] <= c["start"] < s["end"]), "")
-        r = ask(READER_STANDARD, f"Question: {row['query']}\nExpected answer: {answer}\n\nNeeded part: {fact or piece['text']}\n\nPossible copy: {c['text']}\n\n"
-                f"The section it sits in (document {c['doc']}):\n{around}\n\nWould a reader who finds this copy, in its section, get the same needed fact for "
-                "this answer as from the needed part? Different wording counts, and code counts. Answer no only if it gives a different fact, "
-                "is about a different feature, or doesn't contain the fact. Quote the words if yes.", Verdict)
+        r = ask(READER_STANDARD, fill(PIECE_COPY, query=row["query"], answer=answer, part=fact or piece["text"], copy=c["text"], doc=c["doc"],
+                                      section=around), Verdict)
         return not r or r.yes
     return [c for c, ok in zip(copies, pool.map(same, copies)) if ok]
 
@@ -579,18 +543,13 @@ def real_exclusion(row, recipe, spans):
     if recipe.tags != ("exclusion",):
         return True
     if recipe.name == "exclusion-claim":
-        r = ask(READER_STANDARD, f"Question: {row['query']}\nRuled out: {row['excluded']}\n\nIs the ruled-out thing a specific feature, option or behaviour "
-                "that the question really sets apart, the way 'does X do A but not B' does, so a reader who missed it would answer wrongly? "
-                "Quote the words that set it apart.", Verdict)
+        r = ask(READER_STANDARD, fill(EXCLUSION_CLAIM, query=row["query"], excluded=row["excluded"]), Verdict)
         return bool(r and r.yes)
     trap = row["trap_quote"].strip()
     if len(trap) < 30 or any(trap in s["text"] or s["text"] in trap for s in spans):
         return False
-    r = ask(READER_STANDARD, f"Question: {row['query']}\nRuled out: {row['excluded']}\nPassage about it: {trap}\nAnswer given: "
-            + " | ".join(s["text"] for s in spans) + "\n\nIf the words ruling it out were removed from the question, would this passage "
-            "be a correct answer too, so that the exclusion really changes what counts? Answer no if the question is about example data rather "
-            "than how something works, or if the ruled-out thing has so little to do with what is asked that nobody would need to rule it out. "
-            "Quote the words that make it so.", Verdict)
+    r = ask(READER_STANDARD, fill(EXCLUSION_CHANGES, query=row["query"], excluded=row["excluded"], trap=trap,
+                                  answer=" | ".join(s["text"] for s in spans)), Verdict)
     return bool(r and r.yes)
 
 
@@ -607,12 +566,7 @@ def too_long(row):
 
 def real_question(row):
     """Would a person really ask this? The writer sees one passage, so some questions are that passage turned around."""
-    r = ask(READER_STANDARD, f"Question: {row['query']}\n\nCould {READER} who has not read these documents really ask this? A short or keyword question is "
-            "fine, a question on a narrow detail is fine, and a wrong assumption inside it is fine. Answer no only if one of these clearly applies: "
-            "anyone in the field already knows the answer without any documents; it hangs on sample data or example names that only make sense "
-            "after reading the documents; it joins unrelated things nobody would ask together; or it can't be understood alone, because it "
-            "leaves out what it refers to and could mean several different things. Otherwise answer yes. "
-            "If no, quote the words that show which one applies.", Verdict)
+    r = ask(READER_STANDARD, fill(REAL_QUESTION, query=row["query"], reader=READER), Verdict)
     return not r or r.yes
 
 
@@ -702,7 +656,7 @@ def build_row(row, recipe, secs, corpus, pool):
         return None, "the answer is a way the documents say was replaced"
     notes = [trap_note] if trap_note else []
     if recipe.outcome == "partly":
-        ok, note = absent(row.get("absent_part") or row["query"], row, secs, pool, "Does this passage answer this, fully or in part")
+        ok, note = absent(row.get("absent_part") or row["query"], row, secs, pool, prompts.text(ABSENT_ANSWERED))
         if not ok:
             return None, "proof of absence failed: second part is answered"
         notes.append(f"Not in the documents: {row.get('absent_part')} {note}")
@@ -876,9 +830,11 @@ def main():
     print(Counter(re.sub(r":.*", "", x["outcome"]) for x in log))
     several = [r for r in ids if r.get("gold_mode") == "all"]
     print(f"several-pieces rows with pieces in different files: {sum(map(spread_out, several))} of {len(several)}")
+    trace.record("prompt files", files=prompts.loaded())
     (WORK / "run_log.json").write_text(json.dumps({"seconds_by_stage": {k: round(v, 1) for k, v in times.items()},
                                                    "seconds_total": round(time.perf_counter() - started, 1), "usage": usage,
-                                                   "kept": len(ids), "processed": len(log)}, indent=1), encoding="utf-8")
+                                                   "kept": len(ids), "processed": len(log), "prompts": prompts.loaded()},
+                                                  indent=1), encoding="utf-8")
     print({k: round(v) for k, v in times.items()}, f"total {time.perf_counter() - started:.0f}s")
     print(dict(usage), f"Sonnet ${usage['in'] * 2 / 1e6 + usage['out'] * 10 / 1e6:.2f}, JEV ${usage['jev_in'] * 0.042 / 1e6:.2f}")
     check_questions.FILES = {str(path.relative_to(ROOT)).replace(os.sep, "/"): ("qw-", CORPUS)}

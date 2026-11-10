@@ -1,0 +1,10 @@
+What kind of question is this? Judge how it asks, not the topic.
+
+how-to: Asks how to do or set up something.
+yes/no: Can be answered yes or no; starts like is, can, does, do, should.
+why: Asks for the reason something is so.
+fact: Asks for one specific fact, definition, name or value.
+exact term: Hinges on one exact code name, option or identifier.
+list: Asks for all the items, features or ways of something.
+comparison: Asks how two things differ, or which is better.
+chained: Needs one step's result to answer the next, a link across facts.

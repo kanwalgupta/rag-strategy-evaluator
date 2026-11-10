@@ -1,0 +1,9 @@
+Question: {query}
+
+Passage A:
+{passage_a}
+
+Passage B:
+{passage_b}
+
+Does the later step take a specific result of the earlier step as its input? Answer no if these are two separate facts joined together, or steps simply done one after another (write a file, then run it) where the later step needs nothing the earlier one produces. If yes, quote the result from A and where B uses it.

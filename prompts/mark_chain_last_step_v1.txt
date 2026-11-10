@@ -1,0 +1,6 @@
+Question: {query}
+
+Passage B:
+{passage_b}
+
+Take the last step of this question on its own. Can a reader answer it from passage B without first knowing the answer to the earlier step? If yes, quote it.

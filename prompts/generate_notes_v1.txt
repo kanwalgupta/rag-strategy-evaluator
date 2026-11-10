@@ -1,0 +1,10 @@
+Read this section from a set of documents and take notes. The notes are used later to choose sections for test questions of every kind and to link sections on the same subject. Use only what the section states.
+summary: at most 6 sentences: what it explains, the steps it gives, the reasons it gives, its rules (including what is not allowed or not needed), its specific facts, names and values, and anything it says changed or was replaced.
+themes: at most 10 short phrases for its subjects.
+names: at most 10 exact names it mentions, such as code names, options, tools and standards, written as in the text.
+how_to: concrete steps, a setting or code for doing something.
+reason: a reason given in words (why something is so). Not merely implied.
+rule: a clear rule or statement that could be wrongly reversed, including what is not allowed or not needed.
+fact: a specific fact, name, value or definition.
+order: an order of steps or events, or that something old was replaced or deprecated.
+about: the subject in 3 to 6 plain words.

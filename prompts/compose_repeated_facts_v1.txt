@@ -1,0 +1,6 @@
+Question: {query}
+
+Facts:
+{facts}
+
+Which numbered facts give the same thing the question asks for as an earlier number: the same item, way, option, reason or step, even in other words or with a further detail about it? Empty if none.

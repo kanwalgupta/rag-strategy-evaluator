@@ -1,0 +1,3 @@
+Text: {quote}
+
+Does this state that an old way was replaced or deprecated by a new one? Quote it if yes.

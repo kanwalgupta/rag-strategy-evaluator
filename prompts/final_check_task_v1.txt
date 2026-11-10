@@ -1,0 +1,31 @@
+This question is meant to need text from more than one document. A search system will be scored on it by whether it returns at
+least one place of EVERY piece of the answer key.
+Places with the same piece number are copies: any one of them is enough. So the key must be fair: every piece needed, no needed
+item missing, every copy really stating its piece, and the question really needing more than one page.
+
+Question (asked by {persona}): {question}
+Kind: {kind}
+Expected answer: {answer}
+
+Answer key:
+{key}
+
+Other related sections of the documents:
+{others}
+
+Answer each review question from this material only:
+real_question: would this person really ask this, as one question about one need? Not contrived, not two questions joined, and it
+  does not give away its own answer.
+one_page_answers_all: can a reader answer the question correctly from one single document alone, using any of its sections shown
+  above (in the key or not), even in other words or with other figures than the expected answer? A question that one document
+  answers does not need several pages. If yes, give that document in one_page_doc and in one_page_quote the words that answer
+  the part of the question the key takes from another document.
+missing: items or facts the question asks for that a section above states but the key and the expected answer leave out, or a
+  section that states a piece more directly than the key's places and is not one of them. For each: doc, quote, why. Empty if none.
+unneeded: pieces the question can be fully answered without. For each: piece number and why. Empty if none.
+bad_copies: places in the key that do not state their piece's fact (another feature, another thing, only a related topic, or
+  not understandable alone). For each: piece, doc, quote of the place, why. Empty if none.
+answer_supported: does the key's text support every claim in the expected answer, without guessing?
+other_value: does a section above give a different value or answer for the same point about the same thing (another year,
+  version, place or condition) that the question does not rule out, so the question has two right answers? If yes, give the
+  document in other_value_doc and the words in other_value_quote.

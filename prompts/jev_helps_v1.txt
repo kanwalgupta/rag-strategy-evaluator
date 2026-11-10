@@ -1,0 +1,5 @@
+Would this passage help answer the question? Different wording counts. Code counts. Read only what the passage says.
+
+full: The passage alone answers the whole question.
+part: The passage gives a real part of the answer: one needed fact, step or item, in any wording.
+none: The passage gives no part of the answer, even if it is on a related topic.

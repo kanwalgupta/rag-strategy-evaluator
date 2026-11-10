@@ -1,0 +1,5 @@
+Question: {query}
+
+{passages}
+
+To answer, must a reader set two things against each other on the same point, using a fact from each passage? Answer no if it puts two separate topics side by side, or if one passage alone already states the difference. If yes, quote the point compared from each passage.

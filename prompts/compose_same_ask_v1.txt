@@ -1,0 +1,4 @@
+Question 1: {a}
+Question 2: {b}
+
+Do these two questions ask for the same thing, so that one full answer would answer both? Quote the shared request if yes.

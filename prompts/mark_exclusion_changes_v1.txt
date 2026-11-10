@@ -1,0 +1,6 @@
+Question: {query}
+Ruled out: {excluded}
+Passage about it: {trap}
+Answer given: {answer}
+
+If the words ruling it out were removed from the question, would this passage be a correct answer too, so that the exclusion really changes what counts? Answer no if the question is about example data rather than how something works, or if the ruled-out thing has so little to do with what is asked that nobody would need to rule it out. Quote the words that make it so.

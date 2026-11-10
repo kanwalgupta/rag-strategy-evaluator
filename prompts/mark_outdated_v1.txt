@@ -1,0 +1,8 @@
+Marked part: {part}
+
+Headings above the section: {trail}
+
+Section:
+{section}
+
+Do the section or the headings above it describe the way in the marked part as deprecated, or replaced by another way that should be used now? Answer no if they describe something else as deprecated. Quote the words if yes.

@@ -1,0 +1,9 @@
+Question: {query}
+
+Passage A:
+{passage_a}
+
+Passage B:
+{passage_b}
+
+Does the answer depend on when things happen: an order of events, dates or versions stated in both passages, so that no single passage gives the conclusion? If yes, quote the order or time from each.

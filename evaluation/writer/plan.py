@@ -12,6 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel
 
+from evaluation.writer import prompts
+from evaluation.writer.prompts import fill
 from evaluation.writer.settings import AUDIENCE, DOCS, PERSONAS, QUESTIONS, WORK, persona_weights
 from evaluation.writer.spans import heading_trail
 
@@ -143,53 +145,31 @@ class Plans(BaseModel):
     plans: list[Plan]
 
 
-PLANNER = f"You plan test questions for a search system over a set of documents read by {AUDIENCE}. You use only what you are shown."
+P = prompts.FOLDER                                    # the prompts, as versioned files (DECISIONS section 4)
+SECTION, SPREAD = P / "plan_section_v1.txt", P / "plan_spread_v1.txt"
+# Closed comparisons (DECISIONS 2026-11-07): one point asked about two named things, each stated in its own section, so the key
+# is exactly two facts and cannot miss an item. The normal build's open 'how does X differ from Y?' rows were stitched or answered
+# by one page (Gate 1 reviews), so the point must be the same for both things and a person must have a reason to ask about both.
+COMPARISON = P / "plan_comparison_v1.txt"
+PLANNER = fill(P / "plan_system_v1.txt", audience=AUDIENCE)
+
+
+def listed(group, secs):
+    """The group's sections as the planner sees them: numbered, each with its file, headings, summary and themes."""
+    return "\n\n".join(fill(SECTION, k=k, doc=secs[i]["doc"], trail=secs[i]["trail"], summary=secs[i]["summary"],
+                            themes=", ".join(secs[i]["themes"])) for k, i in enumerate(group, 1))
 
 
 def planner_prompt(group, secs, persona, shown, n=PLANS_PER_GROUP):
     """Spread questions only: the planner writes the question itself (DECISIONS 2026-11-05). Chains come from proven one-page
     questions in compose.py. shown is the worked examples drawn for this call (examples.py)."""
-    listed = "\n\n".join(f"[{k}] file: {secs[i]['doc']} | headings: {secs[i]['trail']}\nsummary: {secs[i]['summary']}\n"
-                         f"themes: {', '.join(secs[i]['themes'])}" for k, i in enumerate(group, 1))
-    return (f"Person: {persona}: {ROLES[persona]} You know what this person knows about their field, and you do not know what these "
-            f"documents say.\n\nSections, each with the headings above it and a summary:\n\n{listed}\n\n"
-            "Worked examples, from other documents. Learn the shape a real person's question takes; take no topic or wording from them.\n\n"
-            f"{shown}\n\n"
-            f"Plan up to {n} questions this person would really ask while doing their work, each one need whose full answer is spread over "
-            f"{MIN_SECTIONS} to {MAX_SECTIONS} of these sections from at least two different files, such as the kinds, ways or options for one "
-            "job, each section adding its own part. For each plan: shape, always spread; need, the question itself, exactly as this person "
-            f"would type it: one thing only, at most {NEED_WORDS} words, asking about the one job or category in their own words, never "
-            "listing the parts and never two asks joined with 'and'; sections, their numbers; gives, what each listed section adds, in the "
-            "same order, in a few words; link, empty. Every section must add a part the answer needs: do not pad. Use only what the "
-            "summaries state. If no combination is a question this person would really ask, return no plans.")
-
-
-# Closed comparisons (DECISIONS 2026-11-07): one point asked about two named things, each stated in its own section, so the key
-# is exactly two facts and cannot miss an item. The normal build's open 'how does X differ from Y?' rows were stitched or answered
-# by one page (Gate 1 reviews), so the point must be the same for both things and a person must have a reason to ask about both.
-COMPARE_RULE = ("Plan up to {n} comparison questions this person would really ask while doing their work. Each sets two named things of "
-                "the same kind side by side on one specific point, such as whether both allow something, which of the two does something, "
-                "or how the same setting differs between them. The two things are subjects the documents describe for their readers and "
-                "that a person would choose between or look up side by side: options, features, rules or policies, products, places, "
-                "people, organisations or events. Never compare two of the documents' own worked examples, sample data or sample values, "
-                "which only illustrate something; nobody asks how two examples differ. The documents state the point for the first thing "
-                "in one section and for the second thing in a section of a different file. When a section gives the point for several "
-                "years, versions, places or conditions, the question names which one. Vary the form across your plans (which of the "
-                "two, whether both, whether the same rule applies to each, what each requires); do not repeat one template. Ask about one point only, with a short answer that comes from both sections "
-                "together; never an open 'how do they differ' or 'what are all the differences'. Do not plan it when one section already "
-                "states the point for both things, or when the two things only share a name. For each plan: shape, always comparison; need, "
-                "the question itself, exactly as this person would type it, at most {words} words; sections, exactly two section numbers, "
-                "the first thing's then the second's; gives, what each states about the point, in a few words; link, the point compared. "
-                "Use only what the summaries state. If no pair is a question this person would really ask, return no plans.")
+    return fill(SPREAD, persona=persona, role=ROLES[persona], sections=listed(group, secs), examples=shown, n=n,
+                min_sections=MIN_SECTIONS, max_sections=MAX_SECTIONS, words=NEED_WORDS)
 
 
 def comparison_prompt(group, secs, persona, n=PLANS_PER_GROUP):
     """Comparison questions from one group's summaries: no worked examples yet, the rule carries the shape."""
-    listed = "\n\n".join(f"[{k}] file: {secs[i]['doc']} | headings: {secs[i]['trail']}\nsummary: {secs[i]['summary']}\n"
-                         f"themes: {', '.join(secs[i]['themes'])}" for k, i in enumerate(group, 1))
-    return (f"Person: {persona}: {ROLES[persona]} You know what this person knows about their field, and you do not know what these "
-            f"documents say.\n\nSections, each with the headings above it and a summary:\n\n{listed}\n\n"
-            + COMPARE_RULE.format(n=n, words=COMPARE_WORDS))
+    return fill(COMPARISON, persona=persona, role=ROLES[persona], sections=listed(group, secs), n=n, words=COMPARE_WORDS)
 
 
 def valid(plan, group, secs):
@@ -288,6 +268,7 @@ def main():
     with ThreadPoolExecutor(8) as pool:
         plans, rejected = plan_groups(groups, secs, mark.ask, pool=pool, over=lambda: mark.spent() >= a.budget, shape=a.shape)
     (WORK / a.out).write_text("".join(json.dumps(p, ensure_ascii=False) + "\n" for p in plans), encoding="utf-8")
+    trace.record("prompt files", files=prompts.loaded())
     print(f"{len(plans)} plans ({sum(p['shape'] == 'chain' for p in plans)} chain), {rejected} rejected by the Python check; ${mark.spent():.2f}")
 
 

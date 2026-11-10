@@ -1,0 +1,6 @@
+Fact: {fact}
+
+Passage ({place}):
+{passage}
+
+Does this passage state this fact about the same thing, in any wording? Different wording counts and code counts; a related topic or a shared name is not enough. If yes, set states and quote the shortest exact words that state it, understandable alone. Separately: does the passage give a different value or answer for the same point about exactly the same subject as the fact (the same person, place, product, rule or event), such as for another year, version, place or condition? A value about another subject of the same kind does not count (another person's prize is not another value for this person). If yes, set other and quote those words in other_quote.

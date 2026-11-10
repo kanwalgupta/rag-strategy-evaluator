@@ -37,8 +37,9 @@ from ragas.testset.transforms.engine import Parallel
 from ragas.testset.transforms.extractors.llm_based import NERExtractor, ThemesExtractor
 
 from evaluation.parse import READABLE, parse
-from evaluation.writer import trace
+from evaluation.writer import prompts, trace
 from evaluation.writer.plan import own_trail, spread_examples
+from evaluation.writer.prompts import fill
 from evaluation.writer.recipes import MIX, OUTSIDE_BUILD, RECIPES, TEST_LINKS
 from evaluation.writer.settings import (DOCS, DRAFTS_BY_RECIPE, DRAFTS_PER_QUESTION, LENGTHS, MIN_DRAFTS, PERSONAS, QUESTIONS, ROOT,
                                         SEARCH_SHARE, WORK, persona_weights)
@@ -56,6 +57,15 @@ SCREENED = {"chained": "chain", "comparison": "compare"}
 RARE_SECTIONS = 5                                     # an exact-term name appears in at most this many sections
 SEARCH_RECIPES = {"how-to", "fact", "paraphrase"}     # a search box suits these; other kinds depend on their wording
 ALL_PERSONAS = {name: Persona(name=name, role_description=role) for group in PERSONAS.values() for name, role in group.items()}
+P = prompts.FOLDER                                    # the prompts, as versioned files (DECISIONS section 4)
+WRITE, WRITE_PLAN = P / "generate_write_v1.txt", P / "generate_write_plan_v1.txt"
+BLIND_ASK, BLIND_FIND = P / "generate_blind_ask_v1.txt", P / "generate_blind_find_v1.txt"
+LENGTH_RULE = P / "length_rule_v1.txt"
+
+
+def lengths():
+    """The most words for each question length, as the writer is told it."""
+    return ", ".join(fill(LENGTH_RULE, name=name, words=words) for name, (_, words) in LENGTHS.items())
 
 
 def pick_persona(rng):
@@ -111,13 +121,7 @@ class Supports(BaseModel):
 
 
 class SupportsPrompt(PydanticPrompt[StringIO, Supports]):
-    instruction = ("Read this passage from a set of documents and say what it clearly states.\n"
-                   "how_to: concrete steps, a setting or code for doing something.\n"
-                   "reason: a reason given in words (why something is so). Not merely implied.\n"
-                   "rule: a clear rule or statement that could be wrongly reversed, including what is not allowed or not needed.\n"
-                   "fact: a specific fact, name, value or definition.\n"
-                   "order: an order of steps or events, or that something old was replaced or deprecated.\n"
-                   "about: the subject in 3 to 6 plain words.")
+    instruction = prompts.text(P / "generate_supports_v1.txt")
     input_model = StringIO
     output_model = Supports
 
@@ -145,18 +149,7 @@ class Notes(BaseModel):
 
 
 class NotesPrompt(PydanticPrompt[StringIO, Notes]):
-    instruction = ("Read this section from a set of documents and take notes. The notes are used later to choose sections for test "
-                   "questions of every kind and to link sections on the same subject. Use only what the section states.\n"
-                   "summary: at most 6 sentences: what it explains, the steps it gives, the reasons it gives, its rules (including what "
-                   "is not allowed or not needed), its specific facts, names and values, and anything it says changed or was replaced.\n"
-                   "themes: at most 10 short phrases for its subjects.\n"
-                   "names: at most 10 exact names it mentions, such as code names, options, tools and standards, written as in the text.\n"
-                   "how_to: concrete steps, a setting or code for doing something.\n"
-                   "reason: a reason given in words (why something is so). Not merely implied.\n"
-                   "rule: a clear rule or statement that could be wrongly reversed, including what is not allowed or not needed.\n"
-                   "fact: a specific fact, name, value or definition.\n"
-                   "order: an order of steps or events, or that something old was replaced or deprecated.\n"
-                   "about: the subject in 3 to 6 plain words.")
+    instruction = prompts.text(P / "generate_notes_v1.txt")
     input_model = StringIO
     output_model = Notes
 
@@ -243,7 +236,7 @@ def jev_many(jobs):
     return out
 
 
-SAME_SUBJECT = "Are these two sections about the same subject, so that one question from a newcomer could need both?"
+SAME_SUBJECT = prompts.text(P / "generate_jev_same_subject_v1.txt")
 
 
 def cmd_link(args):
@@ -277,9 +270,8 @@ def cmd_link(args):
     print(f"subject links {count} of {len(pairs)} shortlisted")
 
 
-CHAIN = ("Does passage B use a specific result, value or output that passage A produces, so that a real task needs A's "
-         "step first and then B's?")
-COMPARE = "Do both passages describe different options for the same job, so that someone choosing could ask how they differ?"
+CHAIN = prompts.text(P / "generate_jev_chain_v1.txt")
+COMPARE = prompts.text(P / "generate_jev_compare_v1.txt")
 
 
 def linked_pairs(kg):
@@ -338,23 +330,6 @@ class Written(BaseModel):
     excluded: str
     trap_quote: str
     link_quotes: list[str]
-
-
-COMMON = """Write one test question and its answer from the passage or passages.
-- You are the persona given. You know what that person knows about their field, and you do not know what these documents say.
-- Your background shapes how you ask, never what the answer is. The answer comes only from the text.
-- {rule}
-- Use only what the text states. Add nothing from your own knowledge.
-- Ask about how things work, not about example values or sample data in the text.
-- The question must make sense alone: never say "this passage", "the docs" or "the above".
-- Ask what this person really needs for their work. Never turn a sentence of the text around into a question.
-- query_length sets how long the question is: {lengths}. Count the words. Short questions leave out background and detail.
-- query_style is the form: "Perfect grammar" is a full sentence; "Web search like queries" is a few keywords typed into a search box.
-- If the text cannot support a good question of this kind, set skip to true and leave the rest empty.
-- query is the question. answer is its answer. quote is exact words copied from the text, character for character.
-- In answer, never write "the text" or "the passage": answer directly, or say "the documents". Leave fields you don't need empty.
-Real questions, for their plain tone only. Take no topic or wording from them:
-{style}"""
 
 
 def style_examples(recipe):
@@ -558,8 +533,7 @@ class WriterLLM(InstructorBaseRagasLLM):
 
 def copy_for(recipe, llm):
     prompt = PairWrite() if recipe.pair else SingleWrite()     # a fresh prompt each: RAGAS's default object is shared
-    lengths = ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
-    prompt.instruction = COMMON.format(rule=recipe.rule, style=style_examples(recipe), lengths=lengths)
+    prompt.instruction = fill(WRITE, rule=recipe.rule, style=style_examples(recipe), lengths=lengths())
     prompt.examples = []
     cls = AbstractCopy if recipe.link == "abstract" else PairCopy if recipe.pair else SingleCopy
     return cls(name=recipe.name, llm=llm, recipe=recipe, generate_query_reference_prompt=prompt)
@@ -623,16 +597,7 @@ class BlindQuestion(BaseModel):
 
 
 class BlindAsk(PydanticPrompt[BlindInput, BlindQuestion]):
-    instruction = """You are the persona given, working with a tool, and you see only the headings of some of its documentation pages, never their text.
-- Write one question you would really ask while doing your work, about one need that these pages probably answer between them.
-- One question only: never two needs joined with 'and'.
-- You know what this person knows about their field, and you do not know what these pages say. Assume nothing about the answer.
-- Use your own words. Take no more words from the headings than a person who skimmed them would.
-- The question must make sense alone: never say "these pages" or "the docs".
-- query_length sets how long the question is: {lengths}. Count the words.
-- query_style is the form: "Perfect grammar" is a full sentence; "Web search like queries" is a few keywords typed into a search box.
-Real questions whose answers needed several pages, for their plain tone only. Take no topic or wording from them:
-{style}"""
+    instruction = prompts.text(BLIND_ASK)            # a template: blind_prompt fills its lengths and style
     input_model = BlindInput
     output_model = BlindQuestion
 
@@ -654,29 +619,21 @@ class Found(BaseModel):
 
 
 class BlindFind(PydanticPrompt[FindInput, Found]):
-    instruction = """Find the answer to the question in the numbered passages, numbered from 1 in the order given.
-- Use only what the passages state. Add nothing from your own knowledge.
-- answered is true only if the passages together answer the whole question.
-- parts: for every passage that gives a needed part of the answer, its number and the exact words, copied character for character.
-  Leave out passages that only repeat a part another passage already gives.
-- answer is the answer, as a direct reply to the person. Never write "the passage"."""
+    instruction = prompts.text(BLIND_FIND)
     input_model = FindInput
     output_model = Found
 
 
 def plan_prompt(recipe):
     prompt = PlanWrite()
-    lengths = ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
-    prompt.instruction = (COMMON.format(rule=recipe.rule, style=style_examples(recipe), lengths=lengths)
-                          + "\nThe plan (need, gives, link) was made from summaries of the passages: write from the passages themselves.")
+    prompt.instruction = fill(WRITE_PLAN, rule=recipe.rule, style=style_examples(recipe), lengths=lengths())
     prompt.examples = []
     return prompt
 
 
 def blind_prompt():
     prompt = BlindAsk()
-    lengths = ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
-    prompt.instruction = BlindAsk.instruction.format(lengths=lengths, style=style_examples(next(r for r in RECIPES if r.name == "blind")))
+    prompt.instruction = fill(BLIND_ASK, lengths=lengths(), style=style_examples(next(r for r in RECIPES if r.name == "blind")))
     prompt.examples = []
     find = BlindFind()
     find.examples = []
@@ -782,6 +739,8 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     print("trace:", trace.start(WORK, f"generate-{a.cmd}"))
     {"read": cmd_read, "write": cmd_write, "write-plans": cmd_write_plans, "link": cmd_link, "screen": cmd_screen}[a.cmd](a)
+    trace.record("prompt files", files=prompts.loaded())
+    print("prompts:", ", ".join(prompts.loaded()))
 
 
 if __name__ == "__main__":

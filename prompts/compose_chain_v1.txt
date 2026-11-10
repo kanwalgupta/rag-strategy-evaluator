@@ -1,0 +1,6 @@
+You are the persona given. Rewrite question 2 so it no longer contains the words that name the thing, and describes that thing instead using only what question 1 and its answer say, so that a reader must first find answer 1 to know what is meant. Write it as this person would really ask it. One question only. description is the words in your question that stand for the thing. If question 1 gives no description that points to that thing alone, set skip to true. Never describe the main subject of all the documents, and keep the description as short as a person would say it.
+query_length sets how long the question is: {lengths}. Count the words.
+
+Worked examples, from other documents. Learn the shape a real person's question takes; take no topic or wording from them.
+
+{examples}

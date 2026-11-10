@@ -1,0 +1,6 @@
+Question: {query}
+
+{known}Passage ({place}):
+{passage}
+
+Which parts of the answer does this passage itself state{beyond}? A part is one of the things the question asks for: an item, way, option, reason, step, condition or fact it asks about. Details of how a part works, its settings, caveats and examples are not separate parts. Give every such part this passage states, one each. Leave out a part the passage only mentions in passing, a neighbouring topic, and a line that only points to another page or section for it. For each part: quote, the exact words of the passage that state it, copied character for character, as many consecutive sentences as needed to state the whole part and no more, taken from its sentences, not from diagram, table or code lines unless the question asks for code; fact, that part in one plain sentence that makes sense alone, naming what it is about, and says nothing beyond the quote, except that the subject may be taken from the document's title or headings shown with the passage. The fact states only the point the question asks about, not further details from the quote: another page states the same point in its own words, and an extra detail would make it look different. If none, return an empty list.
