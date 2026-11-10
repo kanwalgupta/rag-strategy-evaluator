@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parent.parent
 READABLE = (".txt", ".md")                            # the same as evaluation/parse.py; kept here so this file loads fast
 
 # Every setting with its default. A path default points inside this repo; a path in a config file is read from the
-# config file's own folder. Only the search settings change what `python -m evaluation.run` does; the generator, judge,
-# spending and question-writer settings are loaded and checked here, and wired into those steps later.
+# config file's own folder. The search and report settings drive `python -m evaluation.run` (fast mode, free); the
+# generator, judge and spending settings drive its full mode (`--mode full`: answers and the judge, paid); the
+# question-writer settings are loaded and checked here, and wired into the writer later.
 DEFAULTS = {
     "corpus": {
         "name": "",                                   # "" = the documents folder's name
@@ -33,7 +34,7 @@ DEFAULTS = {
         "budget_tokenizer": "gpt-4o-mini",
     },
     "report": {
-        "pick_group": "",                             # "" = the question group with the most answerable questions
+        "pick_group": "",                             # "" = all answerable questions together (DECISIONS 2026-11-09)
         "results_folder": str(ROOT / "results"),
     },
     "generator": {
@@ -44,10 +45,10 @@ DEFAULTS = {
         "model": "gemini-4-argon",
         "faithful_prompt": str(ROOT / "prompts" / "judge_faithful_v1.txt"),
         "correct_prompt": str(ROOT / "prompts" / "judge_correct_v2.txt"),
-        "mode": "fast",
+        "audience": "a general reader",               # who the documents are written for; the judge reads as them
+        "runs": 1,                                    # judgments per answer: 1 (plus the repeat check) or 3 (majority)
         "repeat_share": 0.10,
         "repeat_bar": 0.90,
-        "full_runs": 3,
     },
     "spending": {
         "budget_usd": 0.0,
@@ -68,7 +69,13 @@ CHUNKINGS = ["size-500", "size-200", "structure"]     # the built ones (evaluati
 METHODS = ["random", "BM25", "bge-small", "hybrid"]   # the built ones (evaluation/run.py METHODS)
 LIST_LENGTH = 50                                      # a search returns at most 50 chunks (evaluation/search.py)
 SPLITS = ["dev", "holdout"]
-JUDGE_MODES = ["fast", "full"]
+RENAMED = {"judge.mode": "judge.runs (1 = one judgment per answer with the repeat check, 3 = three with a majority)",
+           "judge.full_runs": "judge.runs"}                # 2026-11-09: "fast / full" now names the run's mode only
+
+
+def valid_runs(n):
+    """Judgments per answer: 1, or an odd number of 3 or more, so a majority always exists."""
+    return isinstance(n, int) and not isinstance(n, bool) and (n == 1 or (n >= 3 and n % 2 == 1))
 
 
 class ConfigError(ValueError):
@@ -95,7 +102,8 @@ def unknown(raw):
         elif not isinstance(values, dict):
             out.append(f"{section} (must be a [{section}] section)")
         else:
-            out += [f"{section}.{k}" for k in values if k not in DEFAULTS[section]]
+            out += [f"{section}.{k}" + (f" (renamed: now {RENAMED[f'{section}.{k}']})" if f"{section}.{k}" in RENAMED else "")
+                    for k in values if k not in DEFAULTS[section]]
     return out
 
 
@@ -163,22 +171,20 @@ def problems(s):
             se["embedding_revision"] != DEFAULTS["search"]["embedding_revision"]:
         out.append(f"search.embedding_model: only {DEFAULTS['search']['embedding_model']} at revision "
                    f"{DEFAULTS['search']['embedding_revision']} is built; a second embedding model is planned")
-    for section, key in [("search", "budget_tokenizer"), ("generator", "model"), ("judge", "model")] + \
+    for section, key in [("search", "budget_tokenizer"), ("generator", "model"), ("judge", "model"), ("judge", "audience")] + \
                         [("question_writer", k) for k in DEFAULTS["question_writer"]]:
         if isinstance(s[section][key], str) and not text(section, key):
             out.append(f"{section}.{key} must not be empty")
     for section, key in [("generator", "prompt"), ("judge", "faithful_prompt"), ("judge", "correct_prompt")]:
         if isinstance(s[section][key], str) and not Path(s[section][key]).is_file():
             out.append(f"{section}.{key}: no such file: {s[section][key]}")
-    if j["mode"] not in JUDGE_MODES:
-        out.append(f"judge.mode must be one of {JUDGE_MODES}, not {j['mode']!r}")
+    if not valid_runs(j["runs"]):
+        out.append(f"judge.runs must be 1 (one judgment per answer, with the repeat check) or an odd whole number of 3 or "
+                   f"more (the majority counts), not {j['runs']!r}")
     if not (_is_number(j["repeat_share"]) and 0 < j["repeat_share"] <= 1):
         out.append("judge.repeat_share must be a number above 0 and at most 1 (0.10 = one answer in ten judged twice)")
     if not (_is_number(j["repeat_bar"]) and 0 < j["repeat_bar"] <= 1):
         out.append("judge.repeat_bar must be a number above 0 and at most 1 (0.90 = 90% of repeats must match)")
-    if not (isinstance(j["full_runs"], int) and not isinstance(j["full_runs"], bool) and j["full_runs"] >= 3
-            and j["full_runs"] % 2):
-        out.append("judge.full_runs must be an odd whole number, 3 or more, so a majority always exists")
     if not (_is_number(s["spending"]["budget_usd"]) and s["spending"]["budget_usd"] >= 0):
         out.append("spending.budget_usd must be a number of dollars, 0 or more")
     return out

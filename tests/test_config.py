@@ -34,7 +34,7 @@ def test_only_the_documents_folder_is_needed_and_every_other_setting_gets_its_de
     assert s["corpus"]["questions"] == "" and s["corpus"]["split"] == "dev"
     assert s["search"]["chunkings"] == ["size-500", "size-200", "structure"]
     assert s["search"]["budget_tokens"] == 2000 and s["search"]["ks"] == [1, 3, 5, 10]
-    assert s["judge"]["mode"] == "fast" and s["judge"]["repeat_share"] == 0.10 and s["judge"]["repeat_bar"] == 0.90
+    assert s["judge"]["runs"] == 1 and s["judge"]["repeat_share"] == 0.10 and s["judge"]["repeat_bar"] == 0.90
     assert s["generator"]["prompt"] == str(ROOT / "prompts" / "answer_v1.txt")   # a default path points into the repo
     assert s["report"]["results_folder"] == str(ROOT / "results")
 
@@ -91,13 +91,15 @@ def test_a_named_questions_file_must_exist(tmp_path):
     ('[search]\nbudget_tokenizer = ""', "search.budget_tokenizer must not be empty"),
     ('[generator]\nmodel = 4', "generator.model must be text"),
     ('[generator]\nprompt = "missing.txt"', "generator.prompt: no such file"),
-    ('[judge]\nmode = "quick"', "judge.mode"),
     ('[judge]\nrepeat_share = 0', "judge.repeat_share"),
     ('[judge]\nrepeat_share = 1.5', "judge.repeat_share"),
     ('[judge]\nrepeat_bar = true', "judge.repeat_bar"),
-    ('[judge]\nfull_runs = 2', "judge.full_runs"),
-    ('[judge]\nfull_runs = 1', "judge.full_runs"),
-    ('[judge]\nfull_runs = 4', "judge.full_runs"),                    # even: two against two has no majority
+    ('[judge]\nruns = 2', "judge.runs"),                              # even: one against one has no majority
+    ('[judge]\nruns = 0', "judge.runs"),
+    ('[judge]\nruns = 4', "judge.runs"),
+    ('[judge]\nruns = true', "judge.runs"),
+    ('[judge]\nruns = "3"', "judge.runs"),
+    ('[judge]\naudience = " "', "judge.audience must not be empty"),
     ('[spending]\nbudget_usd = -1', "spending.budget_usd"),
     ('[question_writer]\nwriter = " "', "question_writer.writer must not be empty"),
 ])
@@ -108,8 +110,20 @@ def test_a_bad_value_stops_with_a_message_naming_the_setting(tmp_path, line, wor
 
 
 def test_every_problem_is_listed_at_once(tmp_path):
-    msg = problem(tmp_path, '[corpus]\ndocuments = "docs"\nsplit = "x"\n[judge]\nmode = "x"\n')
-    assert "corpus.split" in msg and "judge.mode" in msg
+    msg = problem(tmp_path, '[corpus]\ndocuments = "docs"\nsplit = "x"\n[judge]\nruns = 2\n')
+    assert "corpus.split" in msg and "judge.runs" in msg
+
+
+@pytest.mark.parametrize("old", ['mode = "fast"', "full_runs = 3"])
+def test_the_renamed_judge_settings_name_their_new_name(tmp_path, old):
+    msg = problem(tmp_path, f'[corpus]\ndocuments = "docs"\n[judge]\n{old}\n')
+    assert "unknown setting" in msg and "renamed: now judge.runs" in msg
+
+
+def test_judge_runs_one_or_an_odd_number_of_three_or_more(tmp_path):
+    assert [n for n in range(-1, 8) if cfg.valid_runs(n)] == [1, 3, 5, 7]
+    assert not cfg.valid_runs(True) and not cfg.valid_runs(3.0)
+    assert cfg.load(write(tmp_path, '[corpus]\ndocuments = "docs"\n[judge]\nruns = 3\n'))["judge"]["runs"] == 3
 
 
 def test_broken_toml_and_a_missing_file_give_a_message_not_a_traceback(tmp_path):
@@ -180,7 +194,7 @@ def constant(module, name):
     ("judge", "correct_prompt", "evaluation/judge.py", "CORRECT_PROMPT"),
     ("judge", "repeat_share", "evaluation/answer_scores.py", "REPEAT_SHARE"),
     ("judge", "repeat_bar", "evaluation/answer_scores.py", "REPEAT_BAR"),
-    ("judge", "full_runs", "evaluation/judge.py", "REPEATS"),
+    ("judge", "runs", "evaluation/answer_scores.py", "JUDGE_RUNS"),
     ("question_writer", "reader", "evaluation/writer/generate.py", "READER"),
     ("question_writer", "writer", "evaluation/writer/generate.py", "WRITER"),
     ("question_writer", "key_judge", "evaluation/writer/mark.py", "JUDGE"),

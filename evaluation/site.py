@@ -20,7 +20,8 @@ from evaluation.run import CHUNKING_NAMES, METHOD_NAMES, ROOT
 CORPUS_NAMES = {"squad": "SQuAD (Wikipedia)", "fastapi": "FastAPI docs", "fastapi-written": "FastAPI docs"}
 GROUP_NAMES = {"FastAPI hand-written": "questions written by hand",
                "FastAPI llm-written": "questions written by an LLM in the same style, checked by hand",
-               "tool-written": "questions written by this tool's question writer"}
+               "tool-written": "questions written by this tool's question writer",
+               "all": "all questions together"}       # a config run's "all" group (evaluation/run.py ALL)
 SPEED_COLUMNS = {"fastapi": "FastAPI docs, hand-checked questions", "fastapi-written": "FastAPI docs, tool-written questions"}
 SHORT_CHUNK ={"size-500": "500-token", "size-200": "200-token", "structure": "structure"}
 SHORT_METHOD = {"BM25": "keyword", "bge-small": "meaning", "hybrid": "hybrid"}

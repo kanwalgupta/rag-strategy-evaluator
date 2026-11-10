@@ -178,7 +178,7 @@ def test_main_stops_on_an_empty_account_then_resumes(tmp_path, monkeypatch):
     assert "Stopped" not in report and "2 answers judged a second time" in report
 
 
-def test_full_mode_judges_three_times_takes_the_majority_and_skips_the_repeat_check(tmp_path, monkeypatch):
+def test_three_judge_runs_take_the_majority_and_skip_the_repeat_check(tmp_path, monkeypatch):
     monkeypatch.setattr(s, "AT_ONCE", 1)
     rows = [row(i, f"q{i}", setup) for i, setup in enumerate(s.setups(), 1)]
     monkeypatch.setattr(s, "load_answers", lambda *a: rows)
@@ -187,7 +187,7 @@ def test_full_mode_judges_three_times_takes_the_majority_and_skips_the_repeat_ch
     def ask(model, system, user, schema):
         return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict=next(grades))
     monkeypatch.setattr(s, "make_ask", lambda spend: ask)
-    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--budget", "5", "--mode", "full"])
+    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--budget", "5", "--judge-runs", "3"])
     try:
         s.main()
     finally:
@@ -196,19 +196,62 @@ def test_full_mode_judges_three_times_takes_the_majority_and_skips_the_repeat_ch
     assert len(done) == 9 and all(len(v["runs"]) == 3 and v["correct"] == "correct" for v in done.values())
     assert not (tmp_path / "repeat_verdicts.jsonl").exists()
     report = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
-    assert "3 judgments per answer, the majority counts (full mode)" in report
-    assert "Same faithful and correct verdict in all 3 runs: 0% of 9" in report and "Not run in full mode" in report
-    # a fast run's verdicts (one judgment) don't count as done for a full run, so a full resume judges them again
+    assert "3 judgments per answer, the majority counts." in report
+    assert "Same faithful and correct verdict in all 3 runs: 0% of 9" in report
+    assert "Not run with 3 judgments per answer" in report
+    assert "fast mode" not in report.lower() and "full mode" not in report.lower()   # those words name the run's mode only
+    # one-judgment verdicts don't count as done for a 3-run judging, so a 3-run resume judges them again
     assert s.saved(tmp_path / "verdicts.jsonl", repeats=3) and not s.saved(tmp_path / "none.jsonl", repeats=3)
-    fast = [{"item": 1, "verdict": {**verdict("yes", "correct"), "runs": [{}]}}]
-    (tmp_path / "fast.jsonl").write_text(json.dumps(fast[0]) + "\n", encoding="utf-8")
-    assert s.saved(tmp_path / "fast.jsonl") and not s.saved(tmp_path / "fast.jsonl", repeats=3)
+    one = [{"item": 1, "verdict": {**verdict("yes", "correct"), "runs": [{}]}}]
+    (tmp_path / "one.jsonl").write_text(json.dumps(one[0]) + "\n", encoding="utf-8")
+    assert s.saved(tmp_path / "one.jsonl") and not s.saved(tmp_path / "one.jsonl", repeats=3)
 
 
-def test_the_estimate_counts_three_judgments_in_full_mode():
+def test_the_estimate_counts_three_judgments_with_three_runs():
     rows = [row(i, f"q{i}") for i in range(1, 11)]
-    assert s.estimate(rows, {}, {}, share=0.1, mode="full") == (10, 0, pytest.approx(30 * s.COST_PER_ANSWER))
-    assert s.estimate(rows, {}, {}, share=0.1, mode="fast") == (10, 1, pytest.approx(11 * s.COST_PER_ANSWER))
+    assert s.estimate(rows, {}, {}, share=0.1, runs=3) == (10, 0, pytest.approx(30 * s.COST_PER_ANSWER))
+    assert s.estimate(rows, {}, {}, share=0.1, runs=1) == (10, 1, pytest.approx(11 * s.COST_PER_ANSWER))
+    assert s.estimate(rows, {}, {}, share=0.1, runs=1, cost=2.0) == (10, 1, pytest.approx(22.0))
+
+
+@pytest.mark.parametrize("saved_mode, runs", [("fast", 1), ("full", 3)])
+def test_a_folder_saved_with_the_old_mode_key_resumes_with_its_judgment_count(tmp_path, monkeypatch, capsys, saved_mode,
+                                                                              runs):
+    """run.json written before the rename holds "mode": "fast" / "full"; a resume must judge 1 / 3 times as it started."""
+    rows = [row(i, f"q{i}", setup) for i, setup in enumerate(s.setups(), 1)]
+    monkeypatch.setattr(s, "load_answers", lambda *a: rows)
+    (tmp_path / "run.json").write_text(json.dumps({"answers": "x", "corpus": "fastapi", "split": "dev", "limit": 0,
+                                                   "repeat_share": 0.1, "mode": saved_mode}), encoding="utf-8")
+    one = {**verdict("yes", "correct"), "runs": [{}]}                         # item 1 judged once
+    (tmp_path / "verdicts.jsonl").write_text(json.dumps({"item": 1, "verdict": one}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--estimate"])
+    s.main()
+    printed = capsys.readouterr().out
+    done = 1 if runs == 1 else 0                                               # a one-judgment verdict is not done for 3 runs
+    assert f"{done} answers already judged; to judge: {9 - done} answers" in printed
+    assert s.how_judged(runs) in printed
+    assert s.read_run(tmp_path / "run.json")["judge_runs"] == runs and "mode" not in s.read_run(tmp_path / "run.json")
+
+
+def test_judge_runs_must_be_one_or_odd(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(s, "load_answers", lambda *a: [row(1, "q1")])
+    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--estimate", "--judge-runs", "2"])
+    with pytest.raises(SystemExit):
+        s.main()
+    assert "--judge-runs must be 1 or an odd number" in capsys.readouterr().err
+
+
+def test_the_judge_reads_the_prompt_files_it_is_given(tmp_path):
+    (tmp_path / "f.txt").write_text("FAITHFUL RULES for {audience}", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("CORRECT RULES for {audience}", encoding="utf-8")
+    seen = []
+
+    def ask(model, system, user, schema):
+        seen.append((model, system))
+        return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict="correct")
+    s.judge_all(ask, [row(1, "a")], "an employee", budget=5, spend=Spend(), model="claude-sonnet-5-5",
+                prompts=(tmp_path / "f.txt", tmp_path / "c.txt"))
+    assert seen == [("claude-sonnet-5-5", "FAITHFUL RULES for an employee"), ("claude-sonnet-5-5", "CORRECT RULES for an employee")]
 
 
 def test_the_real_answers_load_with_their_keys():
