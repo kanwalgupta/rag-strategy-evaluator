@@ -1,0 +1,230 @@
+# Tests for running on your own documents through a config file (python -m evaluation.run --config): a tiny documents
+# folder and questions file are built in a temporary folder, with every answer position found by Python in the text.
+import csv
+import json
+
+import pytest
+
+import evaluation.run as run
+from evaluation import config as cfg
+
+DOCS = {
+    "garden.md": "# Watering\n\nTomato plants need deep watering twice a week in summer. Water at the base of the plant in "
+                 "the early morning so the leaves stay dry.\n\n# Soil\n\nRaised beds drain faster than ground beds. Mix one "
+                 "part compost with two parts topsoil before planting.\n\n## Mulch\n\nA layer of straw mulch keeps the soil "
+                 "moist and stops weeds from growing.\n",
+    "kitchen.txt": "Bread dough rises best in a warm room. Leave it covered for ninety minutes until it doubles in size.\n\n"
+                   "Store flour in a sealed jar in a cool cupboard so it stays fresh for six months.\n\nA cast iron pan must "
+                   "be dried on the stove after washing, or it will rust.\n",
+    "tools.md": "# Sharpening\n\nSharpen a pruning saw with a small triangular file, one stroke per tooth.\n\n# Storage\n\n"
+                "Hang shovels on the wall of the shed so the blades stay off the damp floor.\n",
+}
+QUESTIONS = [   # (question, file, answer text as it stands in the file)
+    ("How often should tomatoes be watered in summer?", "garden.md", "twice a week in summer"),
+    ("What do I mix compost with before planting?", "garden.md", "Mix one part compost with two parts topsoil before planting"),
+    ("How long does bread dough need to rise?", "kitchen.txt", "Leave it covered for ninety minutes until it doubles in size"),
+    ("How do I stop a cast iron pan from rusting?", "kitchen.txt", "A cast iron pan must be dried on the stove after washing"),
+    ("Which file sharpens a pruning saw?", "tools.md", "a small triangular file"),
+    ("Where should shovels be kept?", "tools.md", "Hang shovels on the wall of the shed"),
+    ("What does straw mulch do?", "garden.md", "keeps the soil moist and stops weeds from growing"),
+]
+
+
+def row(i, question, doc, answer, source="hand-written", split="dev"):
+    start = DOCS[doc].index(answer)
+    return {"id": f"q{i}", "question": question, "type": "lookup", "source": source, "split": split,
+            "gold": [{"doc": doc, "start": start, "end": start + len(answer)}], "reference_answer": answer,
+            "expected_answer": answer}
+
+
+UNANSWERABLE = {"id": "q99", "question": "What is the best fertilizer for roses?", "type": "unanswerable",
+                "source": "hand-written", "split": "dev", "gold": [], "reference_answer": "NOT IN CORPUS",
+                "expected_answer": "The documents don't say."}
+
+
+def make(tmp_path, rows=None, config=None):
+    """A documents folder, a questions file and a config in tmp_path; returns the config's path."""
+    (tmp_path / "docs").mkdir(exist_ok=True)
+    for name, text in DOCS.items():
+        (tmp_path / "docs" / name).write_text(text, encoding="utf-8", newline="")
+    rows = [row(i, *q) for i, q in enumerate(QUESTIONS, 1)] + [UNANSWERABLE] if rows is None else rows
+    (tmp_path / "questions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    path = tmp_path / "my.toml"
+    path.write_text(config if config is not None else
+                    '[corpus]\nname = "tiny"\ndocuments = "docs"\nquestions = "questions.jsonl"\n'
+                    '[report]\nresults_folder = "out"\n', encoding="utf-8")
+    return path
+
+
+def csv_rows(path):
+    return list(csv.DictReader(open(path, encoding="utf-8")))
+
+
+def test_end_to_end_a_config_run_writes_the_report_and_a_winning_config_that_runs_again(tmp_path, capsys):
+    out = run.main(["--config", str(make(tmp_path))])
+    assert out.parent == (tmp_path / "out").resolve() and out.name.endswith("_tiny_dev")
+    report = (out / "REPORT.md").read_text(encoding="utf-8")
+    assert "## tiny: dataset questions (7 answerable, 1 unanswerable not scored" in report
+    assert "**Recommended:" in report and "## Winning configuration" in report
+    recs = csv_rows(out / "recommendation.csv")
+    assert len(recs) == 9                                                  # 3 chunkings x 3 searches; random never a candidate
+    best, = [r for r in recs if r["recommended"] == "True"]
+
+    win_path = out / "winning_config.toml"
+    win, used = cfg.load(win_path), cfg.load(tmp_path / "my.toml")
+    assert win["search"]["chunkings"] == [best["chunking"]] and win["search"]["methods"] == [best["method"]]
+    assert {s: v for s, v in win.items() if s != "search"} == {s: v for s, v in used.items() if s != "search"}
+    text = win_path.read_text(encoding="utf-8")
+    assert f"for {float(best['budget']):.0%} of these questions" in text
+    assert 'Picked on: the "tiny" questions, 7 answerable dev questions.' in text
+    assert "Margin of error:" in text and f"Results folder: {out.as_posix()}" in text
+
+    again = run.main(["--config", str(win_path)])                        # the winning config, fed back in
+    assert again != out and again.parent == out.parent
+    first = {(r["id"], r["budget"], r["rr"]) for r in csv_rows(out / "per_question.csv")
+             if (r["chunking"], r["method"]) == (best["chunking"], best["method"])}
+    second = {(r["id"], r["budget"], r["rr"]) for r in csv_rows(again / "per_question.csv")}
+    assert first == second                                                 # the same setup scores the same, question by question
+    assert (again / "winning_config.toml").exists()
+    settings = json.loads((again / "settings.json").read_text(encoding="utf-8"))
+    assert settings["config"] == str(win_path.resolve()) and settings["methods"] == [best["method"]]
+
+
+def test_a_config_without_questions_explains_how_to_get_them(tmp_path):
+    path = make(tmp_path, config='[corpus]\ndocuments = "docs"\n')
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--config", str(path)])
+    msg = str(stop.value)
+    assert "No questions file" in msg and "question writer" in msg and "paid step" in msg and "GRADING_RULES" in msg
+
+
+def test_a_questions_file_with_a_wrong_span_is_refused_with_the_problem(tmp_path):
+    bad = row(1, *QUESTIONS[0])
+    bad["gold"][0]["end"] += 3                                             # the span no longer cuts the answer exactly
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--config", str(make(tmp_path, [bad]))])
+    msg = str(stop.value)
+    assert "1 problem(s); nothing was scored" in msg and "q1" in msg and "expected 'twice a week in summer'" in msg
+
+
+def test_a_questions_file_that_is_not_json_or_misses_fields_is_refused_without_a_traceback(tmp_path):
+    path = make(tmp_path, [{"id": "q1", "question": "Where?"}])
+    with open(tmp_path / "questions.jsonl", "a", encoding="utf-8") as f:
+        f.write("not json\n")
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--config", str(path)])
+    assert "missing fields" in str(stop.value) and "not valid JSON" in str(stop.value)
+
+
+def test_a_config_problem_stops_with_its_message(tmp_path):
+    path = make(tmp_path, config='[corpus]\ndocuments = "docs"\nsplit = "train"\n')
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--config", str(path)])
+    assert str(stop.value).startswith("Config problem:") and "corpus.split" in str(stop.value)
+
+
+def test_no_answerable_question_in_the_split_is_said_plainly(tmp_path):
+    rows = [row(1, *QUESTIONS[0], split="holdout")]
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--config", str(make(tmp_path, rows))])
+    assert "No answerable questions in the dev split" in str(stop.value)
+
+
+def test_config_cannot_be_mixed_with_the_old_options(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--config", str(make(tmp_path)), "--split", "holdout"])
+    assert stop.value.code == 2 and "without --split" in capsys.readouterr().err
+
+
+def test_user_questions_keep_the_split_and_note_windows_line_endings(tmp_path, capsys):
+    make(tmp_path, [row(1, *QUESTIONS[0]), row(2, *QUESTIONS[4], split="holdout")])
+    (tmp_path / "docs" / "kitchen.txt").write_bytes(DOCS["kitchen.txt"].replace("\n", "\r\n").encode())
+    kept = run.user_questions(tmp_path / "questions.jsonl", tmp_path / "docs", "dev")
+    assert [q["id"] for q in kept] == ["q1"]
+    assert "Windows line endings" in capsys.readouterr().out
+
+
+def test_groups_follow_the_writer_only_when_the_file_has_several():
+    one = [{"source": "hand-written"}, {"source": "hand-written"}]
+    two = one + [{"source": "llm-written"}]
+    assert run.group_by_source("hr", one)({"source": "hand-written"}) == "hr"
+    assert run.group_by_source("hr", two)({"source": "llm-written"}) == "hr llm-written"
+
+
+def rec(group, n, chunking="structure", method="hybrid", recommended=True, corpus="c"):
+    return {"corpus": corpus, "group": group, "n": n, "chunking": chunking, "method": method, "recommended": recommended}
+
+
+def test_pick_takes_the_largest_group_by_default_and_the_named_one_when_asked():
+    recs = [rec("a", 5), rec("b", 9), rec("b", 9, method="BM25", recommended=False), rec("c", 9, corpus="other")]
+    assert run.pick(recs, "c")["group"] == "b"
+    assert run.pick(recs, "c", "a")["group"] == "a"
+    assert run.pick(recs, "c", "z") is None and run.pick([], "c") is None
+
+
+def test_pick_breaks_a_tie_in_size_by_group_name():
+    assert run.pick([rec("b", 7), rec("a", 7)], "c")["group"] == "a"
+
+
+def test_new_folder_never_reuses_an_earlier_runs_folder(tmp_path):
+    first, second, third = (run.new_folder(tmp_path, "2026_dev") for _ in range(3))
+    assert [p.name for p in (first, second, third)] == ["2026_dev", "2026_dev_2", "2026_dev_3"]
+    assert all(p.is_dir() for p in (first, second, third))
+
+
+def full_rec(chunking, method, budget, recommended=False, tied=True, cheaper=False):
+    return {"corpus": "c", "group": "tiny", "n": 7, "chunking": chunking, "method": method, "budget": budget, "mrr": 0.5,
+            "median_ms": 12.0, "gap_to_best": 0.0 if recommended else 0.14, "gap_low": -0.14 if tied else 0.01,
+            "gap_high": 0.43 if tied else 0.3, "tied_with_best": tied, "recommended": recommended,
+            "cheaper_alternative": cheaper}
+
+
+def test_winning_config_narrows_the_search_and_says_why_in_its_comments(tmp_path):
+    settings = cfg.load(make(tmp_path))
+    best = full_rec("structure", "hybrid", 6 / 7, recommended=True)
+    recs = [best, full_rec("size-200", "BM25", 5 / 7, cheaper=True), full_rec("size-500", "BM25", 2 / 7, tied=False)]
+    other = {**best, "group": "tiny llm-written", "n": 5, "chunking": "size-500", "method": "bge-small", "budget": 0.8}
+    text = run.winning_config(settings, best, recs, [other], "dev", tmp_path / "out" / "run1")
+    assert "# Recommended: structure chunks + hybrid (keyword + meaning)" in text
+    assert "# Score: found within the 2,000-token budget for 86% of these questions; MRR 0.50; 12 ms" in text
+    assert "1 other setup not clearly worse" in text and "1 clearly worse" in text
+    assert "200-token chunks + keyword (BM25), 71%, behind it by +0.14 [-0.14, +0.43], cheaper alternative" in text
+    assert '"tiny llm-written" (5 answerable) picked 500-token chunks + meaning (bge-small), 80%' in text
+    path = tmp_path / "win.toml"
+    path.write_text(text, encoding="utf-8")
+    win = cfg.load(path)
+    assert win["search"]["chunkings"] == ["structure"] and win["search"]["methods"] == ["hybrid"]
+    assert settings["search"]["chunkings"] == ["size-500", "size-200", "structure"]     # the run's settings untouched
+
+
+def test_report_k_is_5_unless_5_was_not_asked_for():
+    assert run.report_k([1, 3, 5, 10]) == 5 and run.report_k([1, 20]) == 20
+
+
+def test_the_table_header_for_the_default_ks_is_unchanged(capsys):
+    rows = [{"id": f"q{i}", "method": "BM25", "rr": 1.0, "top1": True, "top3": True, "top5": True, "top10": True,
+             "fully10": True, "touched10": True, "pieces10": 1.0, "budget": True} for i in range(5)]
+    run.print_table("group = x", rows)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2] == ("    method      top 1  top 3  top 5  top 10    MRR  fully  touched  pieces  budget")
+    assert lines[3] == ("    BM25         100%   100%   100%    100%   1.00   100%     100%    100%    100%")
+
+
+def test_other_ks_get_their_own_columns(capsys):
+    rows = [{"id": f"q{i}", "method": "BM25", "rr": 0.5, "top2": i < 4, "top20": True, "fully10": True,
+             "touched10": True, "pieces10": 1.0, "budget": True} for i in range(5)]
+    out = run.print_table("group = x", rows, ks=[2, 20])
+    assert "top 2  top 20" in capsys.readouterr().out and out[0]["top2"] == pytest.approx(0.8)
+
+
+def test_grade_counts_the_ks_and_budget_it_is_given():
+    class OneTokenPerCharacter:
+        count = staticmethod(len)
+        keep_end = staticmethod(lambda text, n: min(n, len(text)))
+    gold = {"doc": "N.txt", "start": 2100, "end": 2110}
+    question = {"id": "x", "gold": [gold]}
+    ranked = [{"doc": "N.txt", "start": 0, "end": 2000, "text": "x" * 2000},
+              {"doc": "N.txt", "start": 2000, "end": 4000, "text": "y" * 2000}]
+    g = run.grade(question, ranked, OneTokenPerCharacter(), ks=[2], budget=2200)
+    assert g["top2"] is True and "top1" not in g and g["budget"] is True
+    assert run.grade(question, ranked, OneTokenPerCharacter(), ks=[2], budget=2000)["budget"] is False
