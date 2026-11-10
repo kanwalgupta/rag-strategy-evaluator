@@ -351,6 +351,12 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                 lines += [f"- {label} = {v} ({n} questions): {s:.0%}" if n >= TOO_FEW
                           else f"- {label} = {v}: {k:.0f} of {n} (too few to compare)"
                           for s, label, v, n, k in sorted(parts, key=lambda p: (p[3] < TOO_FEW, p[0]))]
+            missed = sorted((x for x in mine if not x["budget"]), key=lambda x: x["id"])   # Marina, PR #4: which ones failed
+            lines += ["", f"Questions the recommended setup missed ({len(missed)} of {len(mine)}: not found within the "
+                          "budget; per_question.csv has every setup's result for each question):", ""]
+            lines += [f"- {x['id']}: {' '.join(x.get('question', '').split())} (kind: {x['kind'] or '-'}; "
+                      f"answer in: {x['where'] or '-'}; files: {x.get('answer_files', '').replace(';', ', ') or '-'})"
+                      for x in missed] or ["- none"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -772,7 +778,8 @@ def run(plan):
             for i, q in enumerate(answerable):
                 for m in methods:
                     ranked = once[m][i] if m in once else searches[m](inputs[m][i])
-                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of_q(q),
+                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "question": q["question"],
+                                 "answer_files": ";".join(dict.fromkeys(g["doc"] for g in q["gold"])), "group": group_of_q(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
                                  "shape": answer_shape(q), "where": where[q["id"]], "method": m,
                                  "ms": round(statistics.median(r[i] for r in times[m]), 2), **grade(q, ranked, gen, ks, budget)})

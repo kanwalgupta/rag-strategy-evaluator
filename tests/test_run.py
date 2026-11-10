@@ -196,6 +196,23 @@ def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
     assert "Not read: FastAPI docs has files no parser reads yet (3 x .pdf)" in text
 
 
+def test_report_lists_the_questions_the_recommended_setup_missed(tmp_path):
+    from evaluation.run import recommend, write_report
+    rows = [{"corpus": "fastapi", "group": "FastAPI hand-written", "kind": "chained", "tags": "", "where": "mixed",
+             "shape": "several pieces", "question": f"Question\n{x['id']}?", "answer_files": "a.md;b.md", "top5": x["budget"], **x}
+            for x in _rows({("structure", "hybrid"): [1] * 8 + [0, 0], ("size-500", "BM25"): [0] * 9 + [1]})]
+    recs = [{"corpus": "fastapi", "group": "FastAPI hand-written", "n": 10, **o}
+            for o in recommend(rows, {("structure", "hybrid"): [25.0], ("size-500", "BM25"): [3.0]})]
+    write_report(tmp_path / "REPORT.md", "dev", rows, recs, {}, {})
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    missed = [r["id"] for r in rows if r["method"] == "hybrid" and not r["budget"]]
+    assert len(missed) == 2 and "Questions the recommended setup missed (2 of 10" in text
+    for i in missed:                                                     # the best setup's misses, not BM25's
+        assert f"- {i}: Question {i}? (kind: chained; answer in: mixed; files: a.md, b.md)" in text
+    found_by_hybrid_only = next(r["id"] for r in rows if r["method"] == "BM25" and not r["budget"] and r["id"] not in missed)
+    assert f"- {found_by_hybrid_only}:" not in text
+
+
 def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
     from evaluation.run import recommend
     rows = ([{"id": f"q{i}", "chunking": "structure", "method": "hybrid", "budget": True, "rr": 0.5} for i in range(5)]
