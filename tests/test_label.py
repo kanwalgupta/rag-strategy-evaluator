@@ -45,6 +45,33 @@ def test_each_sampled_answer_carries_its_own_key():
     assert r["expected_answer"] == q["expected_answer"] and r["answer"] == f"a {r['id']} {r['chunking']} {r['method']}"
 
 
+def test_the_holdout_has_no_labeled_answer_half_fresh_questions_and_half_traps():
+    labeled = lb.sample(ANSWERS, QUESTIONS)
+    rows = lb.holdout_sample(ANSWERS, QUESTIONS, labeled)
+    assert len(rows) == 20 and len({r["id"] for r in rows}) == 20 and [r["item"] for r in rows] == list(range(1, 21))
+    used = {r["id"]: (r["chunking"], r["method"]) for r in labeled}
+    fresh = [r for r in rows if r["fresh_question"]]
+    assert len(fresh) == 10 and not {r["id"] for r in fresh} & set(used)            # questions the 60 never used
+    again = [r for r in rows if not r["fresh_question"]]
+    assert len(again) == 10 and all(r["trap"] for r in again)
+    assert all((r["chunking"], r["method"]) != used[r["id"]] for r in again)          # another setup's answer
+    assert lb.holdout_sample(ANSWERS, QUESTIONS, labeled) == rows                      # repeatable
+
+
+def test_the_holdout_skips_an_answer_whose_text_was_already_labeled():
+    labeled = lb.sample(ANSWERS, QUESTIONS)
+    same = {r["id"]: r["answer"] for r in labeled}
+    copies = [{**a, "answer": " " + same.get(a["id"], a["answer"])} for a in ANSWERS]  # every setup wrote the labeled text
+    with pytest.raises(SystemExit):                                                    # (spacing aside): no new trap answer
+        lb.holdout_sample(copies, QUESTIONS, labeled)
+    tid = next(r["id"] for r in labeled if r["trap"])
+    used = next((r["chunking"], r["method"]) for r in labeled if r["id"] == tid)
+    other = next(s for s in SETUPS if s != used)
+    one_new = [{**a, "answer": "new text"} if (a["id"], a["chunking"], a["method"]) == (tid, *other) else a for a in copies]
+    trap_row, = [r for r in lb.holdout_sample(one_new, QUESTIONS, labeled, n=2) if not r["fresh_question"]]
+    assert trap_row["id"] == tid and trap_row["answer"] == "new text"            # the only trap answer not yet seen
+
+
 def test_the_page_never_shows_the_setup_or_the_search_score():
     shown = lb.blind(lb.sample(ANSWERS, QUESTIONS)[0])
     assert not {"chunking", "method", "found", "trap"} & set(shown) and "answer" in shown
