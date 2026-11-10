@@ -178,6 +178,39 @@ def test_main_stops_on_an_empty_account_then_resumes(tmp_path, monkeypatch):
     assert "Stopped" not in report and "2 answers judged a second time" in report
 
 
+def test_full_mode_judges_three_times_takes_the_majority_and_skips_the_repeat_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "AT_ONCE", 1)
+    rows = [row(i, f"q{i}", setup) for i, setup in enumerate(s.setups(), 1)]
+    monkeypatch.setattr(s, "load_answers", lambda *a: rows)
+    grades = iter(["correct", "partly", "correct"] * 9)                  # each answer: correct, partly, correct
+
+    def ask(model, system, user, schema):
+        return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict=next(grades))
+    monkeypatch.setattr(s, "make_ask", lambda spend: ask)
+    monkeypatch.setattr(sys, "argv", ["answer_scores", "--resume", str(tmp_path), "--budget", "5", "--mode", "full"])
+    try:
+        s.main()
+    finally:
+        s.trace.stop()
+    done = s.saved(tmp_path / "verdicts.jsonl", repeats=3)
+    assert len(done) == 9 and all(len(v["runs"]) == 3 and v["correct"] == "correct" for v in done.values())
+    assert not (tmp_path / "repeat_verdicts.jsonl").exists()
+    report = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    assert "3 judgments per answer, the majority counts (full mode)" in report
+    assert "Same faithful and correct verdict in all 3 runs: 0% of 9" in report and "Not run in full mode" in report
+    # a fast run's verdicts (one judgment) don't count as done for a full run, so a full resume judges them again
+    assert s.saved(tmp_path / "verdicts.jsonl", repeats=3) and not s.saved(tmp_path / "none.jsonl", repeats=3)
+    fast = [{"item": 1, "verdict": {**verdict("yes", "correct"), "runs": [{}]}}]
+    (tmp_path / "fast.jsonl").write_text(json.dumps(fast[0]) + "\n", encoding="utf-8")
+    assert s.saved(tmp_path / "fast.jsonl") and not s.saved(tmp_path / "fast.jsonl", repeats=3)
+
+
+def test_the_estimate_counts_three_judgments_in_full_mode():
+    rows = [row(i, f"q{i}") for i in range(1, 11)]
+    assert s.estimate(rows, {}, {}, share=0.1, mode="full") == (10, 0, pytest.approx(30 * s.COST_PER_ANSWER))
+    assert s.estimate(rows, {}, {}, share=0.1, mode="fast") == (10, 1, pytest.approx(11 * s.COST_PER_ANSWER))
+
+
 def test_the_real_answers_load_with_their_keys():
     folder = s.ROOT / s.ANSWERS
     if not (folder / "answers.jsonl").exists():
