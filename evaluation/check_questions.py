@@ -16,7 +16,8 @@ FIELDS = {"id", "question", "type", "source", "split", "gold", "gold_mode", "ref
 KINDS = {"fact", "exact term", "how-to", "why", "yes/no", "list", "comparison", "chained"}   # DECISIONS 2026-10-21
 TYPES = {"lookup", "unanswerable"}
 SOURCES = {"squad_v2", "hand-written", "llm-written", "ragas-written"}
-TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology", "paraphrase"}
+TAGS = {"partly-answerable", "false-premise", "conflicting", "exclusion", "chronology", "paraphrase",
+        "confirmation"}                               # a claim to confirm or deny, from the question writer (DECISIONS 2026-11-09)
 SENTENCE_MARKS = ".,;:!?"
 
 

@@ -452,3 +452,86 @@ def test_a_planned_question_asked_again_in_other_words_is_kept_once():
         return c.Link(yes="stream" in user.split("Question 2:")[1], quote="stream data")
     assert c.distinct(plans, vecs, ask, "") == [plans[0], plans[2]]
     assert len(asked) == 1                                                                    # only the close pair is judged
+
+
+# ---------- confirmation questions: the key checks (DECISIONS 2026-11-09) ----------
+
+AUTH = "# Auth\n\nHTTPBasic gives you an object with the username and the password."
+TOKEN = "# Tokens\n\nOAuth2PasswordBearer gives you the token as a str. It never gives a username."
+AUTH_CORPUS = {"auth.txt": AUTH, "token.txt": TOKEN}
+CLAIM = "Does HTTPBasic give me a username/password object, while OAuth2PasswordBearer gives me a username too?"
+
+
+def auth_span(doc, words, piece):
+    at = AUTH_CORPUS[doc].index(words)
+    return {"doc": doc, "start": at, "end": at + len(words), "text": words, "piece": piece}
+
+
+def claim_row(answer, gold=None):
+    gold = gold if gold is not None else [auth_span("auth.txt", "HTTPBasic gives you an object with the username and the password.", 1),
+                                          auth_span("token.txt", "OAuth2PasswordBearer gives you the token as a str.", 2),
+                                          auth_span("token.txt", "It never gives a username.", 2)]
+    return {"question": CLAIM, "gold_mode": "all", "gold": gold, "expected_answer": answer, "tags": [], "note": ""}
+
+
+def claim_mark(replies):
+    """A fake mark whose Sonnet answers the contradiction question per span: replies maps words in the span to (contradicts,
+    quote); a span not listed is silent on the claim."""
+    sent = []
+
+    def ask(system, user, schema):
+        assert schema is c.Contradiction
+        sent.append(user)
+        span = user.split("]\n", 1)[1].split("\n\nDoes this quoted passage", 1)[0]
+        hit = next((v for k, v in replies.items() if k in span), (False, ""))
+        return c.Contradiction(contradicts=hit[0], quote=hit[1])
+    return SimpleNamespace(ask=ask, READER_STANDARD="", sent=sent)
+
+
+def test_a_yes_with_a_proven_piece_for_each_half_passes_without_a_model_call():
+    mark = claim_mark({})
+    assert c.confirmation_key(claim_row("Yes. HTTPBasic gives both, and the bearer gives a str."), AUTH_CORPUS, mark) == \
+        (True, "Confirmation question: Yes.")
+    assert mark.sent == []
+
+
+def test_a_half_of_the_claim_without_its_own_proven_piece_is_rejected():
+    one = [auth_span("auth.txt", "HTTPBasic gives you an object with the username and the password.", 1)]
+    why = "confirmation: a half of the claim has no proven piece"
+    assert c.confirmation_key(claim_row("Yes.", one), AUTH_CORPUS, claim_mark({})) == (False, why)
+    not_all = {**claim_row("Yes."), "gold_mode": "any"}
+    assert c.confirmation_key(not_all, AUTH_CORPUS, claim_mark({})) == (False, why)
+    moved = claim_row("Yes.")                                                  # piece 1's text is not the file's text there
+    moved["gold"][0] = {**moved["gold"][0], "start": moved["gold"][0]["start"] + 1, "end": moved["gold"][0]["end"] + 1}
+    assert c.confirmation_key(moved, AUTH_CORPUS, claim_mark({})) == (False, why)
+
+
+@pytest.mark.parametrize("answer", ["Maybe.", "Partly: HTTPBasic does.", "Not quite.", "Nobody says.", "", "It does. Yes."])
+def test_an_answer_that_does_not_open_with_yes_or_no_is_rejected(answer):
+    assert c.confirmation_key(claim_row(answer), AUTH_CORPUS, claim_mark({})) == (False, "confirmation: answer is not a yes or no")
+
+
+def test_a_no_needs_a_quote_that_contradicts_the_claim():
+    contradicting = claim_mark({"It never gives a username.": (True, "It never gives a username.")})
+    ok, note = c.confirmation_key(claim_row("  No. The bearer gives only a str."), AUTH_CORPUS, contradicting)
+    assert ok and note == "Confirmation question: No, contradicted by piece 2: 'It never gives a username.'."
+    assert "contradict the claim '" + CLAIM + "'" in contradicting.sent[0]
+    assert "[Document: auth" in contradicting.sent[0] and "]\nHTTPBasic gives you an object" in contradicting.sent[0]   # and where
+    assert len(contradicting.sent) == 3                                        # every span in key order, until one contradicts
+
+
+def test_a_no_with_only_silent_quotes_is_rejected():
+    why = "confirmation: a No without a quote that contradicts the claim"
+    assert c.confirmation_key(claim_row("No."), AUTH_CORPUS, claim_mark({})) == (False, why)
+    says_no_quote = claim_mark({"token as a str": (True, "")})                 # yes, but no words to show for it
+    assert c.confirmation_key(claim_row("No."), AUTH_CORPUS, says_no_quote) == (False, why)
+    quotes_but_says_no = claim_mark({"token as a str": (False, "gives you the token as a str")})   # a real quote, no contradiction
+    assert c.confirmation_key(claim_row("No."), AUTH_CORPUS, quotes_but_says_no) == (False, why)
+
+
+def test_a_returned_quote_that_is_not_in_the_span_is_not_accepted():
+    why = "confirmation: a No without a quote that contradicts the claim"
+    invented = claim_mark({"token as a str": (True, "It only gives a token, never a username.")})
+    assert c.confirmation_key(claim_row("No."), AUTH_CORPUS, invented) == (False, why)
+    from_the_label = claim_mark({"token as a str": (True, "Document: token")})  # words of the heading line, not of the span
+    assert c.confirmation_key(claim_row("No."), AUTH_CORPUS, from_the_label) == (False, why)

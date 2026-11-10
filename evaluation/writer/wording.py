@@ -23,6 +23,12 @@ SINGLE_FILES = {"options": P / "wording_options_single_v1.txt", "two_asks": P / 
 ANGLES = {f: {a: prompts.text(p) for a, p in angles.items()} for f, angles in ANGLE_FILES.items()}
 OLD = {a: prompts.text(p) for a, p in OLD_TWO_ASKS.items()}
 SINGLE = {f: {"single": prompts.text(p)} for f, p in SINGLE_FILES.items()}
+# The confirmation tag (DECISIONS 2026-11-09, "Nested referee and confirmation checks agreed"): one more yes/no question in the
+# same JEV call. Yes tags the row "confirmation"; it never rejects, and it is not part of either fault's tally. Measured on 45
+# blind-labeled questions: it never tagged wrongly and missed 8 of 22.
+CONFIRMATION_FILE = P / "wording_confirmation_v1.txt"
+CONFIRMATION = prompts.text(CONFIRMATION_FILE)
+TAG_KEY = "confirmation"
 METHOD = "angles"                                     # what the gate uses; "single" is the baseline, chosen by the measurement
 TRIES = 3                                             # a failed JEV call is tried this many times, then its answers are missing
 PRICE = 0.042                                         # dollars per million JEV input tokens: the price the writer uses (unconfirmed)
@@ -36,8 +42,10 @@ def asked(method):
 
 
 def request(query, method):
-    """The one JEV call a method makes: (state, questions). Each question is a plain yes/no (noul) named fault_angle."""
+    """The one JEV call a method makes: (state, questions). Each question is a plain yes/no (noul) named fault_angle, and the
+    confirmation tag's question comes last."""
     questions = {key(f, a): {"type": "noul", "instructions": text} for f, angles in asked(method).items() for a, text in angles.items()}
+    questions[TAG_KEY] = {"type": "noul", "instructions": CONFIRMATION}
     return {"question": query}, questions
 
 
@@ -89,7 +97,13 @@ def judge(query, jev, method=METHOD):
         shown = {a: {"p": got[key(f, a)], "answer": {True: "yes", False: "no", None: "none"}[answer(got[key(f, a)])]}
                  for a in angles}
         faults[f] = {"angles": shown, **tally(answer(x["p"]) for x in shown.values())}
-    return {"method": method, "faults": faults, "calls": 1, "tokens": tokens, "error": error}
+    tag = {"p": got[TAG_KEY], "answer": {True: "yes", False: "no", None: "none"}[answer(got[TAG_KEY])]}
+    return {"method": method, "faults": faults, "confirmation": tag, "calls": 1, "tokens": tokens, "error": error}
+
+
+def tagged(result):
+    """The question is a confirmation question: JEV said yes (above 0.5). A no, or no reply, leaves it untagged."""
+    return result["confirmation"]["answer"] == "yes"
 
 
 def verdict(result):
@@ -110,6 +124,7 @@ def summary(result):
     """One line for a kept row's note: every angle's answer, so the check can be read angle by angle."""
     parts = [f"{NAMES[f]} {t['yes']} of {len(t['angles'])} yes (" + ", ".join(f"{a} {x['answer']}" for a, x in t["angles"].items()) + ")"
              for f, t in result["faults"].items()]
+    parts.append(f"states a claim to confirm or deny {result['confirmation']['answer']}")
     return f"Wording check (JEV, {result['method']}): " + "; ".join(parts) + "."
 
 
@@ -118,5 +133,5 @@ def gate(query, jev, method=METHOD):
     result = judge(query, jev, method)
     ok, why = verdict(result)
     trace.record("comparison wording", question=query, method=method, outcome=why, faults=result["faults"],
-                 tokens=result["tokens"], error=result["error"])
+                 confirmation=result["confirmation"], tokens=result["tokens"], error=result["error"])
     return ok, why, result

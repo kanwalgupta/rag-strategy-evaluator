@@ -66,7 +66,7 @@ def test_jev_probability_becomes_yes_no_or_no_answer():
 def test_the_angles_are_one_call_with_every_angle_and_the_exact_prompt_file_text():
     state, questions = wording.request("Which is older, A or B?", "angles")
     assert state == {"question": "Which is older, A or B?"}
-    assert list(questions) == ANGLE_KEYS and len(ANGLE_KEYS) == 4                          # 3 + 1, chosen by measurement
+    assert list(questions) == ANGLE_KEYS + [wording.TAG_KEY] and len(ANGLE_KEYS) == 4      # 3 + 1, chosen by measurement; the tag last
     for f, angles in wording.ANGLE_FILES.items():
         for a, path in angles.items():
             raw = path.read_bytes()
@@ -74,7 +74,7 @@ def test_the_angles_are_one_call_with_every_angle_and_the_exact_prompt_file_text
             assert questions[wording.key(f, a)] == {"type": "noul", "instructions": raw.decode("utf-8")[:-1]}
             assert raw.decode("utf-8").rstrip().endswith("?"), path.name
     state, single = wording.request("q", "single")
-    assert list(single) == ["options_single", "two_asks_single"]
+    assert list(single) == ["options_single", "two_asks_single", wording.TAG_KEY]
     with pytest.raises(ValueError):
         wording.request("q", "both")
 
@@ -145,14 +145,45 @@ def test_the_gate_traces_every_angle(tmp_path, monkeypatch):
         trace.stop()
     events = [json.loads(line) for line in open(path, encoding="utf-8")]
     assert [e["event"] for e in events] == ["JEV wording", "comparison wording"]
-    assert events[0]["replies"] == {k: 0.9 for k in ANGLE_KEYS}
+    assert events[0]["replies"] == {**{k: 0.9 for k in ANGLE_KEYS}, wording.TAG_KEY: None}     # the tag asked, no reply
     assert events[1]["faults"]["options"]["angles"]["match"]["answer"] == "yes"
+    assert events[1]["confirmation"] == {"p": None, "answer": "none"}
 
 
 def test_the_new_prompt_files_are_loaded_by_the_module():
     names = {p.name for angles in wording.ANGLE_FILES.values() for p in angles.values()} | {p.name for p in wording.SINGLE_FILES.values()}
     names |= {p.name for p in wording.OLD_TWO_ASKS.values()}                         # kept for the measurement script
     assert len(names) == 8 and names <= set(prompts.loaded())
+
+
+# ---------- the confirmation tag (DECISIONS 2026-11-09) ----------
+
+def test_the_tag_is_asked_in_the_same_call_with_the_exact_prompt_file_text():
+    raw = wording.CONFIRMATION_FILE.read_bytes()
+    assert raw == (b"Does the question state a claim and ask the reader to confirm or deny it, so that it can be answered with "
+                   b"yes or no?\n")
+    jev = FakeJev(all_say(0.1, confirmation=0.8))
+    wording.judge("Does X give a pair, while Y gives a string?", jev)
+    assert len(jev.calls) == 1
+    assert jev.calls[0][1][wording.TAG_KEY] == {"type": "noul", "instructions": raw.decode("utf-8")[:-1]}
+    assert wording.CONFIRMATION_FILE.name in prompts.loaded()
+
+
+@pytest.mark.parametrize("p, answer, tagged", [(0.8, "yes", True), (0.51, "yes", True), (0.2, "no", False), (0.5, "none", False),
+                                               (None, "none", False)])
+def test_the_tag_reply_tags_on_yes_only_and_never_rejects(p, answer, tagged):
+    says = all_say(0.1) if p is None else all_say(0.1, confirmation=p)          # None: the reply leaves the tag out
+    ok, why, r = wording.gate("Does X give a pair, while Y gives a string?", FakeJev(says))
+    assert (ok, why) == (True, "kept")                                           # the tag never rejects
+    assert r["confirmation"] == {"p": p, "answer": answer} and wording.tagged(r) is tagged
+    assert wording.summary(r).endswith(f"; states a claim to confirm or deny {answer}.")
+    assert set(r["faults"]) == {"options", "two_asks"}                           # not part of either fault's tally
+
+
+def test_the_tag_does_not_change_a_rejection():
+    ok, why, r = wording.gate("q", FakeJev(all_say(0.9, confirmation=0.9)))
+    assert not ok and why.startswith("wording, gives away its options") and wording.tagged(r)
+    assert all_say(0.9, confirmation=0.1) and not wording.gate("q", FakeJev(all_say(0.9, confirmation=0.1)))[0]
 
 
 # ---------- the gate wired into the composer ----------
@@ -188,6 +219,45 @@ def test_a_comparison_the_gate_passes_is_checked_and_its_note_carries_the_angles
     assert why == "kept" and built["note"].startswith("Places searched. Wording check (JEV, angles):")
     monkeypatch.setattr(compose, "check_composed", lambda *a: (None, "reader check FALSE"))
     assert compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1)))) == (None, "reader check FALSE")
+
+
+def built_row(answer="Yes. Both hold."):
+    text = "The pair is given. The string is given."
+    return {"question": "Does X give a pair, while Y gives a string?", "tags": [], "note": "Places searched.", "gold_mode": "all",
+            "expected_answer": answer,
+            "gold": [{"doc": "a.txt", "start": 0, "end": 18, "text": text[:18], "piece": 1},
+                     {"doc": "b.txt", "start": 0, "end": 20, "text": text[19:], "piece": 2}]}, {"a.txt": text[:18], "b.txt": text[19:]}
+
+
+def test_a_tagged_comparison_is_kept_with_the_tag_when_its_key_passes(compose, monkeypatch):
+    row, corpus = built_row()
+    monkeypatch.setattr(compose, "check_composed", lambda *a: (row, "kept"))
+    built, why = compose.check_row(ROW, [], corpus, None, fake_mark(FakeJev(all_say(0.1, confirmation=0.9))))
+    assert why == "kept" and built["tags"] == ["confirmation"]
+    assert "states a claim to confirm or deny yes" in built["note"] and built["note"].endswith("Confirmation question: Yes.")
+    assert row["tags"] == []                                                     # the checked row is not changed in place
+    built, why = compose.check_row(ROW, [], corpus, None, fake_mark(FakeJev(all_say(0.1, confirmation=0.2))))
+    assert why == "kept" and built["tags"] == [] and "Confirmation question" not in built["note"]
+    built, why = compose.check_row(ROW, [], corpus, None, fake_mark(FakeJev(all_say(0.1))))       # no reply: not tagged
+    assert why == "kept" and built["tags"] == []
+
+
+def test_a_tagged_comparison_with_a_wrong_key_is_rejected_and_counted(compose, monkeypatch):
+    row, corpus = built_row("Maybe.")
+    monkeypatch.setattr(compose, "check_composed", lambda *a: (row, "kept"))
+    mark = fake_mark(FakeJev(all_say(0.1, confirmation=0.9)))
+    pool = SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+    kept, log = compose.check_rows([ROW], lambda r: compose.check_row(r, [], corpus, None, mark), pool)
+    assert kept == [] and log[0]["outcome"] == "confirmation: answer is not a yes or no"
+    untagged = fake_mark(FakeJev(all_say(0.1, confirmation=0.1)))               # the same key, untagged: no confirmation check
+    assert compose.check_row(ROW, [], corpus, None, untagged)[1] == "kept"
+
+
+def test_a_rejected_or_failed_comparison_never_reaches_the_confirmation_checks(compose, monkeypatch):
+    monkeypatch.setattr(compose, "confirmation_key", lambda *a: pytest.fail("checked a row that was not kept"))
+    monkeypatch.setattr(compose, "check_composed", lambda *a: (None, "reader check FALSE"))
+    assert compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1, confirmation=0.9)))) == (None, "reader check FALSE")
+    assert compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.9, confirmation=0.9))))[0] is None
 
 
 def test_other_kinds_skip_the_gate(compose, monkeypatch):
@@ -313,3 +383,94 @@ def test_the_reference_file_holds_only_reviewer_labels_with_their_words():
     for r in every:
         for f in wording.NAMES:
             assert bool(r[f + "_words"]) == (r[f] != "not stated"), r["ref"]
+
+
+# ---------- the checker exam (DECISIONS 2026-11-09, "An exam for the checkers") ----------
+
+from evaluation.writer import exam  # noqa: E402
+
+EXAM_ROWS = [  # ref, question, two_asks (exam file); confirmation, hands_values (labels file)
+    ("review1-fastapi-qw-001", "Does X do a, or does Y do b?", "yes", "no", "no"),
+    ("review2-squad-qw-004", "Which is older, A or B?", "no", "no", "no"),
+    ("review3-squad-qw-002", "Is A older than B, which formed in 1900?", "not stated", "yes", "yes"),
+    ("cmp4-squad-01", "Does A hold more than B?", "no", "yes", "no"),
+    ("cmp4-squad-02", "Which hosted more fairs, or did C last longer?", "yes", "no", "not stated"),
+]
+
+
+@pytest.fixture
+def exam_files(tmp_path, monkeypatch):
+    e, l = tmp_path / "checker_exam.jsonl", tmp_path / "checker_exam_v2_labels.jsonl"
+    e.write_text("".join(json.dumps({"ref": r, "question": q, "two_asks": t, "gives_away": "no"}) + "\n"
+                         for r, q, t, _, _ in EXAM_ROWS), encoding="utf-8")
+    l.write_text("".join(json.dumps({"ref": r, "confirmation": c, "hands_values": h}) + "\n"
+                         for r, _, _, c, h in reversed(EXAM_ROWS)), encoding="utf-8")       # joined by ref, not by order
+    monkeypatch.setattr(exam, "EXAM", e)
+    monkeypatch.setattr(exam, "LABELS", l)
+    return e, l
+
+
+def test_the_exam_joins_both_label_files_by_ref_and_splits_reviews_from_cmp4(exam_files):
+    rows = exam.load()
+    assert [r["part"] for r in rows] == ["reviews 1-3"] * 3 + ["cmp4"] * 2
+    assert rows[2]["labels"] == {"confirmation": "yes", "hands_values": "yes", "two_asks": "not stated"}
+
+
+def test_the_exam_says_clearly_when_a_local_file_is_missing(exam_files, tmp_path, monkeypatch):
+    monkeypatch.setattr(exam, "LABELS", tmp_path / "nowhere.jsonl")
+    with pytest.raises(SystemExit) as stop:
+        exam.load()
+    assert "needs these local files" in str(stop.value) and "nowhere.jsonl" in str(stop.value)
+
+
+def test_the_exam_refuses_a_question_without_labels_or_a_bad_label(exam_files):
+    e, l = exam_files
+    l.write_text("".join(line for line in open(l, encoding="utf-8") if "cmp4-squad-01" not in line), encoding="utf-8")
+    with pytest.raises(SystemExit, match="cmp4-squad-01 has no row"):
+        exam.load()
+    l.write_text(json.dumps({"ref": "x", "confirmation": "maybe", "hands_values": "no"}) + "\n", encoding="utf-8")
+    e.write_text(json.dumps({"ref": "x", "question": "q", "two_asks": "no"}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="confirmation is 'maybe'"):
+        exam.load()
+
+
+def test_the_exam_asks_the_production_gate_once_per_question_and_scores_each_label(exam_files):
+    jev = says_by_question({
+        # a two-in-one question: caught; tagged by mistake (wrongly flagged)
+        EXAM_ROWS[0][1]: lambda k: {"two_asks_answers": 0.9, "confirmation": 0.9}.get(k, 0.1),
+        # clean on every label
+        EXAM_ROWS[1][1]: lambda k: 0.1,
+        # a confirmation question that hands over a value: the tag misses it (no reply), the options angles catch it
+        EXAM_ROWS[2][1]: lambda k: None if k == "confirmation" else 0.9 if k.startswith("options") else 0.1,
+        # cmp4: confirmation caught; the options angles wrongly flag it
+        EXAM_ROWS[3][1]: lambda k: 0.9 if k in ("confirmation", "options_lists", "options_match") else 0.1,
+        # cmp4: two asks missed
+        EXAM_ROWS[4][1]: lambda k: 0.1,
+    })
+    records = exam.sit(exam.load(), jev)
+    assert len(jev.calls) == 5
+    state, questions = jev.calls[0]
+    assert (state, questions) == wording.request(EXAM_ROWS[0][1], wording.METHOD)      # the exact production request
+    lines, t = exam.report(records)
+    pick = lambda c: (c["labeled"], c["agree"], c["caught"], c["missed"], c["false_alarm"], c["undecided"])
+    assert pick(t["confirmation"]["reviews 1-3"]) == (3, 1, 0, 0, 1, 1)
+    assert pick(t["confirmation"]["cmp4"]) == (2, 2, 1, 0, 0, 0)
+    assert pick(t["hands_values"]["reviews 1-3"]) == (3, 3, 1, 0, 0, 0)
+    assert pick(t["hands_values"]["cmp4"]) == (1, 0, 0, 0, 1, 0)                        # "not stated" left out
+    assert pick(t["two_asks"]["reviews 1-3"]) == (2, 2, 1, 0, 0, 0)
+    assert pick(t["two_asks"]["cmp4"]) == (2, 1, 0, 1, 0, 0)
+    text = "\n".join(lines)
+    assert "wrongly flagged" in text and "reviews 1-3" in text and "JEV: 5 calls, 35 input tokens" in text
+
+
+def test_the_exam_dry_run_prints_the_exact_requests_and_calls_nothing(exam_files, monkeypatch, capsys):
+    import evaluation.env
+    monkeypatch.setattr(evaluation.env, "load_env", lambda: pytest.fail("the dry run must not load keys"))
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", None)              # importing the client would fail the test
+    monkeypatch.setattr(sys, "argv", ["exam", "--dry-run"])
+    exam.main()
+    out = capsys.readouterr().out
+    assert "5 exam questions: 3 reviews 1-3, 2 cmp4" in out and "== cmp4-squad-02 (cmp4)" in out
+    for text in [t for angles in wording.ANGLES.values() for t in angles.values()] + [wording.CONFIRMATION]:
+        assert text in out
+    assert "Would make 5 JEV calls" in out and "Nothing was called." in out
