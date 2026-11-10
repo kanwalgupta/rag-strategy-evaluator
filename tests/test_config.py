@@ -155,6 +155,15 @@ def test_a_written_config_reads_back_to_the_same_settings(tmp_path):
     assert cfg.load(again) == s
 
 
+def test_an_unlimited_budget_reads_back(tmp_path):
+    """TOML spells an unlimited number `inf`; the config accepts it, so the winning-configuration file must write it so
+    that it reads back (JSON's spelling, Infinity, is not TOML)."""
+    s = cfg.load(write(tmp_path, '[corpus]\ndocuments = "docs"\n[spending]\nbudget_usd = inf\n'))
+    again = tmp_path / "again.toml"
+    again.write_text(cfg.to_toml(s), encoding="utf-8")
+    assert cfg.load(again)["spending"]["budget_usd"] == float("inf")
+
+
 def test_the_example_config_loads_and_names_every_setting():
     example = ROOT / "config.example.toml"
     s = cfg.load(example)
