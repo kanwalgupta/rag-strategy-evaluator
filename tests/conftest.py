@@ -1,4 +1,4 @@
-# Shared by every test file. A run in a test reranks with a small fake model instead of the real re-ranker (a 2 GB
+# Shared by every test file. A run in a test reranks with a small fake model instead of the real re-ranker (about 1 GB to
 # download, and seconds per question on a CPU); tests/test_search.py tests the re-ranking itself, and the real model
 # where it is downloaded.
 import numpy as np

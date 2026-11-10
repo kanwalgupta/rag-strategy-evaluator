@@ -1,8 +1,9 @@
 # Two wording faults of comparison questions, checked by JEV before any paid check (DECISIONS 2026-11-09, "Comparison-question
 # checks by several narrow angles"). The strict review found questions that give away their options ("Which plate setting built
 # the Alps versus the Himalayas: Africa-Eurasia compression or India-Asia collision?") and questions that ask two in one ("Does X
-# ..., or does Y ...?"). Each fault is asked as 3 narrow yes/no questions from different angles, every one phrased so that yes
-# means the fault, and Python adds the answers up: a majority of a fault's angles saying yes rejects the question (as in
+# ..., or does Y ...?"). Each fault is asked as narrow yes/no questions (3 angles for giving away its options, 1 for two in one,
+# chosen by measurement), every one phrased so that yes means the fault, and Python adds the answers up: a majority of a
+# fault's angles saying yes rejects the question (as in
 # CheckEval, arXiv 2403.18771). One broad question per fault is kept as the baseline the angles are measured against
 # (evaluation/writer/wording_measure.py). JEV only answers; the counting is here, in plain Python. No thresholds tuned to the
 # reviewed questions: a JEV answer is yes above 0.5 and no below it.
@@ -15,13 +16,12 @@ ANGLE_FILES = {                                       # fault -> angle -> versio
                 "leads": P / "wording_options_leads_v1.txt"},
     # one angle, chosen by measurement (DECISIONS 2026-11-09, "Choosing the wording-gate referees by measurement"): on 45
     # blind-labeled questions it caught all 8 two-in-one questions and rejected 3 of 37 good ones; the 3 angles made 10
-    # mistakes, because "half" says yes to almost every comparison. The other angles' files stay for the measurement script.
+    # mistakes, because "half" says yes to almost every comparison. The two dropped angles' prompt files were removed (git
+    # history keeps them), so no run records a prompt it never sends.
     "two_asks": {"answers": P / "wording_two_asks_answers_v1.txt"},
 }
-OLD_TWO_ASKS = {"half": P / "wording_two_asks_half_v1.txt", "joined": P / "wording_two_asks_joined_v1.txt"}
 SINGLE_FILES = {"options": P / "wording_options_single_v1.txt", "two_asks": P / "wording_two_asks_single_v1.txt"}
 ANGLES = {f: {a: prompts.text(p) for a, p in angles.items()} for f, angles in ANGLE_FILES.items()}
-OLD = {a: prompts.text(p) for a, p in OLD_TWO_ASKS.items()}
 SINGLE = {f: {"single": prompts.text(p)} for f, p in SINGLE_FILES.items()}
 # The confirmation tag (DECISIONS 2026-11-09, "Nested referee and confirmation checks agreed"): one more yes/no question in the
 # same JEV call. Yes tags the row "confirmation"; it never rejects, and it is not part of either fault's tally. Measured on 45

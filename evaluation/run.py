@@ -289,6 +289,10 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
             for group, c in confirmations.get(corpus, {}).items():
                 lines += [x for line in confirmation.report_lines(c) for x in ("", f"{group}: {line}")]
             continue
+        sectioned = {r["group"] for r in recommendations if r["corpus"] == corpus}
+        for group, c in confirmations.get(corpus, {}).items():           # a group too small for a section still gets its count
+            if group not in sectioned:
+                lines += [x for line in confirmation.report_lines(c) for x in ("", f"{group}: {line}")]
         for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
             rows = [r for r in per_question if r["corpus"] == corpus and group in (ALL, r["group"])]
@@ -836,7 +840,7 @@ def run(plan):
                            f"(cross-encoder, raw scores, at most {RERANK_MAX_LENGTHS.get(rr['model'], RERANK_MAX_LENGTH)} "
                            "tokens per pair), then the rest of hybrid's list" if "rerank" in methods else "not run"),
                 "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
-                "speed": f"1 warm-up round discarded, {SPEED_ROUNDS} timed rounds, median per round",
+                "speed": f"1 warm-up round discarded, {SPEED_ROUNDS} timed rounds, median per round (rerank: one timed round)",
                 "grading_check_corpora": sorted(plan["grading_check"]),
                 "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; cheaper alternative = tied and at least 2x faster in every timed round",
                 "list_length": LIST_LENGTH, "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}

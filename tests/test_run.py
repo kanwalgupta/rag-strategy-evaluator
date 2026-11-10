@@ -275,7 +275,8 @@ def test_report_shows_a_grading_check_corpus_without_a_recommendation(tmp_path):
 # --- confirmation questions: tagged by the question writer, counted Yes / No per group (DECISIONS 2026-11-09) ----------
 @pytest.mark.parametrize("answer, said", [("Yes.", "Yes"), ("  no, it does not", "No"), ("YES", "Yes"), ("No", "No"),
                                           ("Not quite.", None), ("Nobody knows.", None), ("Maybe.", None), ("", None),
-                                          (None, None), ("It does. Yes.", None), ("Yesterday.", None)])
+                                          (None, None), ("It does. Yes.", None), ("Yesterday.", None),
+                                          ("No-one says so.", None), ("No-op here.", None), ("Yes/no is unclear.", None)])
 def test_the_verdict_of_a_confirmation_answer_is_its_opening_yes_or_no(answer, said):
     from evaluation import confirmation
     assert confirmation.verdict(answer) == said
@@ -324,6 +325,16 @@ def test_the_report_shows_the_yes_no_count_and_its_warning_under_each_group(tmp_
     assert "Confirmation questions: 4 (Yes 3, No 1)." in text.split("## FastAPI docs: all")[1].split("## ")[0]   # ALL: summed
     write_report(tmp_path / "plain.md", "dev", rows, recs, {}, {})
     assert "Confirmation" not in (tmp_path / "plain.md").read_text(encoding="utf-8")       # none tagged: no line
+
+
+def test_a_group_too_small_for_a_section_still_gets_its_confirmation_count(tmp_path):
+    from evaluation.run import write_report
+    rows = [{"corpus": "fastapi", "group": "FastAPI hand-written", "top5": v, **r} for r, v in
+            [(x, x["budget"]) for x in _rows({("size-500", "BM25"): [1, 1, 0]})]]
+    write_report(tmp_path / "REPORT.md", "dev", rows, [], {}, {},
+                 confirmations={"fastapi": {"FastAPI hand-written": {"n": 3, "Yes": 3, "No": 0, "other": 0}}})
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    assert "FastAPI hand-written: Confirmation questions: 3 (Yes 3, No 0); a model that always answers the same" in text
 
 
 def test_the_report_shows_the_count_for_a_grading_check_corpus_too(tmp_path):

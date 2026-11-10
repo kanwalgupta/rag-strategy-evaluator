@@ -152,8 +152,8 @@ def test_the_gate_traces_every_angle(tmp_path, monkeypatch):
 
 def test_the_new_prompt_files_are_loaded_by_the_module():
     names = {p.name for angles in wording.ANGLE_FILES.values() for p in angles.values()} | {p.name for p in wording.SINGLE_FILES.values()}
-    names |= {p.name for p in wording.OLD_TWO_ASKS.values()}                         # kept for the measurement script
-    assert len(names) == 8 and names <= set(prompts.loaded())
+    assert len(names) == 6 and names <= set(prompts.loaded())
+    assert not any("two_asks_half" in n or "two_asks_joined" in n for n in prompts.loaded())   # dropped angles never recorded
 
 
 # ---------- the confirmation tag (DECISIONS 2026-11-09) ----------
@@ -215,10 +215,10 @@ def test_a_comparison_the_gate_rejects_never_reaches_the_paid_checks(compose, mo
 
 def test_a_comparison_the_gate_passes_is_checked_and_its_note_carries_the_angles(compose, monkeypatch):
     monkeypatch.setattr(compose, "check_composed", lambda *a: ({"question": "q", "note": "Places searched."}, "kept"))
-    built, why = compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1))))
+    built, why = compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1, confirmation=0.1))))
     assert why == "kept" and built["note"].startswith("Places searched. Wording check (JEV, angles):")
     monkeypatch.setattr(compose, "check_composed", lambda *a: (None, "reader check FALSE"))
-    assert compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1)))) == (None, "reader check FALSE")
+    assert compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1, confirmation=0.1)))) == (None, "reader check FALSE")
 
 
 def built_row(answer="Yes. Both hold."):
@@ -238,8 +238,8 @@ def test_a_tagged_comparison_is_kept_with_the_tag_when_its_key_passes(compose, m
     assert row["tags"] == []                                                     # the checked row is not changed in place
     built, why = compose.check_row(ROW, [], corpus, None, fake_mark(FakeJev(all_say(0.1, confirmation=0.2))))
     assert why == "kept" and built["tags"] == [] and "Confirmation question" not in built["note"]
-    built, why = compose.check_row(ROW, [], corpus, None, fake_mark(FakeJev(all_say(0.1))))       # no reply: not tagged
-    assert why == "kept" and built["tags"] == []
+    built, why = compose.check_row(ROW, [], corpus, None, fake_mark(FakeJev(all_say(0.1))))       # no reply: rejected, counted
+    assert built is None and why == "confirmation: not decided whether it is a confirmation question"
 
 
 def test_a_tagged_comparison_with_a_wrong_key_is_rejected_and_counted(compose, monkeypatch):

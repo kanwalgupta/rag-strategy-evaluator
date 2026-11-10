@@ -660,6 +660,8 @@ def check_row(row, secs, corpus, pool, mark):
     if not built:
         return None, why
     built = {**built, "note": f"{built['note']} {wording.summary(result)}"}
+    if result["confirmation"]["answer"] == "none":       # no reply: the stricter key checks could be skipped unseen, so reject
+        return None, "confirmation: not decided whether it is a confirmation question"
     if wording.tagged(result):
         ok, said = confirmation_key(built, corpus, mark)
         if not ok:

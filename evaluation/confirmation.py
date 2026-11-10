@@ -6,7 +6,7 @@
 import re
 
 TAG = "confirmation"
-VERDICT = re.compile(r"(Yes|No)(?!\w)", re.I)          # "No." and "Yes," count; "Not" and "Nobody" do not
+VERDICT = re.compile(r"(Yes|No)(?![\w\-/'])", re.I)   # "No." and "Yes," count; "Not", "Nobody", "No-one", "Yes/no" do not
 
 
 def verdict(answer):
