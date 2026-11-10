@@ -68,6 +68,10 @@ rerank_candidates = 20
 pick_group = ""
 # Where results folders are created (one new folder per run; earlier runs are never overwritten).
 results_folder = "results"
+# When the questions file has a pooled key next to it (<name>_pooled.jsonl, written by python -m evaluation.pool: places a
+# judge found that restate a needed fact) and it matches the questions file question for question, grade with it; REPORT.md
+# says which key was used. false = always the questions file's own key (the same as --no-pooled).
+use_pooled = true
 
 # The settings below are for the paid steps: writing answers and judging them (full mode), and writing questions. Fast
 # mode makes no paid call and does not use them; they are read and checked on every run, so every model is named in one place.

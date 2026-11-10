@@ -39,6 +39,7 @@ DEFAULTS = {
     "report": {
         "pick_group": "",                             # "" = all answerable questions together (DECISIONS 2026-11-09)
         "results_folder": str(ROOT / "results"),
+        "use_pooled": True,                           # grade with <questions>_pooled.jsonl when it matches (evaluation/pool.py)
     },
     "generator": {
         "model": "gpt-4o-mini-2024-07-18",
@@ -189,6 +190,8 @@ def problems(s):
     for section, key in [("generator", "prompt"), ("judge", "faithful_prompt"), ("judge", "correct_prompt")]:
         if isinstance(s[section][key], str) and not Path(s[section][key]).is_file():
             out.append(f"{section}.{key}: no such file: {s[section][key]}")
+    if not isinstance(r["use_pooled"], bool):
+        out.append("report.use_pooled must be true or false (without quotes)")
     if not valid_runs(j["runs"]):
         out.append(f"judge.runs must be 1 (one judgment per answer, with the repeat check) or an odd whole number of 3 or "
                    f"more (the majority counts), not {j['runs']!r}")

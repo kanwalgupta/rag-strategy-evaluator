@@ -11,6 +11,10 @@
 # BM25 / bge-small / hybrid / rerank (hybrid's top 20 reordered by a local re-ranker model), grades every ranked list,
 # and prints tables split by group, by where the answer sits, by question kind and by tag, with each method compared to
 # BM25 question by question, and search speed. Results go to results/.
+# Pooled keys (DECISIONS 2026-11-09, "Pooling wired into the pipeline"): when a questions file F has a pooled key next to it
+# (F's name + "_pooled.jsonl", written by python -m evaluation.pool) that matches F question for question, the run grades
+# with it and REPORT.md says so; one that does not match is not used, and the console and REPORT.md say why.
+#   python -m evaluation.run --no-pooled            grade with the keys written in advance (config: report.use_pooled = false)
 import argparse
 import csv
 import json
@@ -54,14 +58,84 @@ GRADING_CHECK = {"squad"}                             # proves the grading, neve
 ALL = "all"                                           # a config run's group of every answerable question (DECISIONS 2026-11-09)
 
 
-def load_questions(split, corpus="squad"):
+def load_questions(split, corpus="squad", use_pooled=True, said=None):
+    """The split's questions of a built-in corpus, each file's pooled key used where it matches (pooled_choice). said, a
+    list, gets the line about each pooled key found."""
     folder, files = CORPORA[corpus]
     rows = []
     for name in files:
         path = folder / name
         if path.exists():
-            rows += [json.loads(line) for line in open(path, encoding="utf-8")]
+            rows_used, line = pooled_choice(path, folder / "docs", use_pooled)
+            rows += rows_used
+            if line and said is not None:
+                said.append(line)
     return [r for r in rows if r["split"] == split]
+
+
+POOLED = "_pooled"                                    # the pooled key of F sits next to it: F's name + "_pooled.jsonl"
+KEY_FIELDS = {"gold", "gold_mode", "note"}            # what pooling may change in a row (evaluation/pool.py, pooled_row)
+
+
+def pooled_file(path):
+    path = Path(path)
+    return path.with_name(f"{path.stem}{POOLED}.jsonl")
+
+
+def file_lines(path):
+    """A questions file's lines, as user_questions reads them (a byte order mark dropped; not splitlines(): JSON text may
+    hold U+2028)."""
+    return Path(path).read_text(encoding="utf-8-sig").split("\n")
+
+
+def pooled_problem(original, lines, texts, name):
+    """Why the pooled key's rows (lines) cannot stand in for the original rows, or None when they can: the same question
+    ids, each with the same question text and every other field unchanged except the key and its note, every place of the
+    original key still in it, and every row passing the checker's rules (GRADING_RULES section 8)."""
+    rows, problems = check_rows(lines, texts, name)
+    problems += duplicate_ids(rows)
+    if problems:
+        return f"{len(problems)} problem(s) by the checker's rules, the first: {problems[0]}"
+    pooled = {r["id"]: r for r in rows}
+    ids = [r["id"] for r in original]
+    missing, extra = [i for i in ids if i not in pooled], [i for i in pooled if i not in set(ids)]
+    if missing or extra:
+        return (f"not the same questions: {len(missing)} missing" + (f" ({', '.join(missing[:5])})" if missing else "")
+                + f", {len(extra)} extra" + (f" ({', '.join(extra[:5])})" if extra else ""))
+    for o in original:
+        p = pooled[o["id"]]
+        if p["question"] != o["question"]:
+            return f"{o['id']}: the question text differs"
+        changed = sorted(k for k in set(o) | set(p) if k not in KEY_FIELDS and o.get(k) != p.get(k))
+        if changed:
+            return f"{o['id']}: {', '.join(changed)} differ"
+        if not {(g["doc"], g["start"], g["end"]) for g in o["gold"]} <= {(g["doc"], g["start"], g["end"]) for g in p["gold"]}:
+            return f"{o['id']}: a place of the original key is missing from the pooled key"
+    return None
+
+
+def pooled_choice(path, docs, use_pooled=True):
+    """The rows to grade from one questions file (every split), and the line about its pooled key for the console and
+    REPORT.md (None when it has none). The pooled key is used only when it matches (pooled_problem); otherwise the key
+    written in advance is used, and the line says why, never silently."""
+    path, pooled = Path(path), pooled_file(path)
+    original = [json.loads(line) for line in file_lines(path) if line.strip()]
+    if not pooled.exists():
+        return original, None
+    if not use_pooled:
+        return original, (f"Pooled key not used: {shown(pooled)} exists, but pooled keys are turned off (--no-pooled or "
+                          f"report.use_pooled = false); graded with {shown(path)}.")
+    lines = file_lines(pooled)
+    problem = pooled_problem(original, lines, read_documents(docs), shown(pooled))
+    if problem:
+        return original, (f"Pooled key NOT used: {shown(pooled)} does not match {shown(path)} ({problem}); graded with "
+                          f"{shown(path)}, the key written in advance.")
+    rows = [json.loads(line) for line in lines if line.strip()]
+    by_id = {r["id"]: r for r in rows}
+    added = {o["id"]: len(by_id[o["id"]]["gold"]) - len(o["gold"]) for o in original}
+    return [by_id[o["id"]] for o in original], (
+        f"Pooled key used: graded with {shown(pooled)} instead of {shown(path)}; pooling added {sum(added.values())} "
+        f"place(s) to the keys of {sum(n > 0 for n in added.values())} of {len(original)} questions.")
 
 
 def grade(row, ranked, tokens=None, ks=KS, budget=BUDGET):
@@ -194,14 +268,16 @@ def confirmation_lines(by_group, group):
 
 
 def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None,
-                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5, confirmations=None):
+                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5, confirmations=None, pooled=None):
     """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
     setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files.
-    top_k = the k of the "Top k" column. confirmations = {corpus: confirmation.counts per group}."""
+    top_k = the k of the "Top k" column. confirmations = {corpus: confirmation.counts per group}. pooled = the lines about
+    pooled keys found (pooled_choice): used, or why not."""
     confirmations = confirmations or {}
     corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
     lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
              HOW_TO_READ.format(budget=budget, rounds=SPEED_ROUNDS, top=top_k)]
+    lines += [x for line in pooled or [] for x in ("", f"**{line}**")]
     for corpus, unread in (unread_by_corpus or {}).items():
         if unread:
             lines += ["", f"**Not read: {corpus_names.get(corpus, corpus)} has files no parser reads yet ("
@@ -461,10 +537,13 @@ def user_questions(path, docs, split):
 def default_plan(args):
     """What to run when no config is given: today's built-in corpora and settings, exactly as before."""
     corpora = list(CORPORA) if args.corpus == "all" else [args.corpus]
-    work = {c: load_questions(args.split, c) for c in corpora}
+    said = []
+    work = {c: load_questions(args.split, c, use_pooled=not args.no_pooled, said=said) for c in corpora}
     if not any(q["gold"] for qs in work.values() for q in qs):
         raise SystemExit(f"No answerable questions in the {args.split} split: nothing to score.")
-    return {"split": args.split, "chunkings": list(CHUNKINGS) if args.chunking == "all" else [args.chunking],
+    for line in said:
+        print(line)
+    return {"split": args.split, "chunkings": list(CHUNKINGS) if args.chunking == "all" else [args.chunking], "pooled": said,
             "methods": [m for m in METHODS if m in (args.methods or METHODS)], "ks": KS, "budget": BUDGET,
             "tokenizer": GENERATOR, "results": ROOT / "results",
             "folder": args.split, "grading_check": GRADING_CHECK, "settings": None, "rerank": RERANK,
@@ -472,8 +551,9 @@ def default_plan(args):
                             "questions": work[c], "group": group_of} for c in corpora}}
 
 
-def config_plan(path):
-    """What to run from a config file: one documents folder, one questions file, the config's settings."""
+def config_plan(path, no_pooled=False):
+    """What to run from a config file: one documents folder, one questions file (or its pooled key, when it matches and
+    report.use_pooled is on), the config's settings."""
     try:
         settings = cfg.load(path)
     except cfg.ConfigError as e:
@@ -482,6 +562,12 @@ def config_plan(path):
     if not c["questions"]:
         raise SystemExit(NO_QUESTIONS.format(config=path))
     questions = user_questions(c["questions"], c["documents"], c["split"])
+    rows, line = pooled_choice(c["questions"], c["documents"], settings["report"]["use_pooled"] and not no_pooled)
+    said = [line] if line else []
+    if line:
+        print(line)
+        ids = {q["id"] for q in questions}
+        questions = [r for r in rows if r["id"] in ids]                # the same rows, with the pooled key when used
     folders = [p.name for p in sorted(Path(c["documents"]).iterdir()) if p.is_dir()]
     if folders:
         print(f"Note: only files directly in {c['documents']} are read; {len(folders)} subfolder(s) are not: "
@@ -489,7 +575,7 @@ def config_plan(path):
     return {"split": c["split"], "chunkings": s["chunkings"], "methods": [m for m in METHODS if m in s["methods"]],
             "ks": s["ks"], "budget": s["budget_tokens"], "tokenizer": s["budget_tokenizer"],
             "results": Path(settings["report"]["results_folder"]), "folder": f"{c['name']}_{c['split']}",
-            "grading_check": set(), "settings": settings, "config": Path(path).resolve(), "all_group": True,
+            "grading_check": set(), "settings": settings, "config": Path(path).resolve(), "all_group": True, "pooled": said,
             "rerank": {"model": s["rerank_model"], "revision": s["rerank_revision"], "candidates": s["rerank_candidates"]},
             "corpora": {c["name"]: {"docs": Path(c["documents"]), "files": [Path(c["questions"])], "questions": questions,
                                     "group": group_by_source(c["name"], questions)}}}
@@ -599,6 +685,9 @@ def main(argv=None):
                     help="fast: retrieval scores only (free); full: also answers from every compared setup and the judge "
                          "(paid; needs --config, refuses unless spending.budget_usd covers the estimate)")
     ap.add_argument("--resume", help="full mode: a results folder a stopped full run left; only what it misses is paid for")
+    ap.add_argument("--no-pooled", action="store_true",
+                    help="grade with the keys written in advance even where a matching pooled key (<file>_pooled.jsonl) "
+                         "exists (config: report.use_pooled = false)")
     args = ap.parse_args(argv)
     if args.mode == "full" and not args.config:
         ap.error("--mode full needs --config: the generator, judge and spending budget are set there")
@@ -608,7 +697,7 @@ def main(argv=None):
         if args.split or args.corpus or args.chunking or args.methods:
             ap.error("--config names the split, corpus, chunkings and methods itself: use it without --split, --corpus, "
                      "--chunking, --methods")
-        plan = config_plan(args.config)
+        plan = config_plan(args.config, args.no_pooled)
     else:
         args.split, args.corpus, args.chunking = args.split or "dev", args.corpus or "all", args.chunking or "all"
         plan = default_plan(args)
@@ -755,9 +844,11 @@ def run(plan):
         c = plan["settings"]["corpus"]
         settings.update(config=str(plan["config"]), documents=c["documents"], questions=c["questions"], methods=methods,
                         ks=ks)
+    if plan.get("pooled"):                                             # only when a pooled key was found: used or why not
+        settings["pooled_keys"] = plan["pooled"]
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     write_report(out_dir / "REPORT.md", split, per_question, recommendations, skipped_by_corpus, unread_by_corpus,
-                 plan["grading_check"], budget, report_k(ks), confirmations)
+                 plan["grading_check"], budget, report_k(ks), confirmations, plan.get("pooled"))
     winner = export_winner(plan, recommendations, out_dir) if plan["settings"] else None
     print(f"\nSaved: {shown(out_dir)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json"
           + (", winning_config.toml: the recommended setup as a config file" if winner else "") + ")")
