@@ -382,7 +382,7 @@ def limits_section(runs, answers):
            "<li><b>Questions needing several pages</b> are not written by the question writer yet; it writes "
            "questions answered from one page.</li>",
            "<li><b>Not built yet:</b> agentic retrieval (a model that reads results and searches again), a second, API "
-           "embedding model, and the winning-configuration file.</li>",
+           "embedding model, and re-ranking.</li>",
            "<li><b>Formats:</b> plain text and Markdown only; other files are reported as not read. PDF is next.</li>",
            "<li><b>Public documents.</b> The writer model has likely seen these documents in training, so it may know "
            "an answer the passages don't give; faithfulness is still judged only against the passages.</li>"]
