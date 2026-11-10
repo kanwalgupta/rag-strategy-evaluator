@@ -191,6 +191,16 @@ def test_user_questions_keep_the_split_and_note_windows_line_endings(tmp_path, c
     assert "Windows line endings" in capsys.readouterr().out
 
 
+def test_a_line_separator_inside_a_json_text_does_not_split_the_row(tmp_path):
+    """JSON allows U+2028 / U+2029 / U+0085 unescaped inside text, and json.dumps(ensure_ascii=False) writes them so (the
+    question writer saves that way). A row is one line ending in "\\n", as check_questions.py reads it."""
+    q = {**row(1, *QUESTIONS[0]), "question": "How often should tomatoes be watered in summer\u0085?"}
+    make(tmp_path, [q])
+    (tmp_path / "questions.jsonl").write_text(json.dumps(q, ensure_ascii=False) + "\n", encoding="utf-8")
+    kept = run.user_questions(tmp_path / "questions.jsonl", tmp_path / "docs", "dev")
+    assert [r["question"] for r in kept] == [q["question"]]
+
+
 def test_groups_follow_the_writer_only_when_the_file_has_several():
     one = [{"source": "hand-written"}, {"source": "hand-written"}]
     two = one + [{"source": "llm-written"}]
