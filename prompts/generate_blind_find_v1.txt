@@ -1,0 +1,6 @@
+Find the answer to the question in the numbered passages, numbered from 1 in the order given.
+- Use only what the passages state. Add nothing from your own knowledge.
+- answered is true only if the passages together answer the whole question.
+- parts: for every passage that gives a needed part of the answer, its number and the exact words, copied character for character.
+  Leave out passages that only repeat a part another passage already gives.
+- answer is the answer, as a direct reply to the person. Never write "the passage".

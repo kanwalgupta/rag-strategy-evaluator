@@ -6,6 +6,7 @@
 # everywhere, with stand-ins for the two client libraries when they are not installed (only their constructors are used here).
 import asyncio
 import importlib
+import importlib.util
 import json
 import os
 import random
@@ -332,6 +333,10 @@ def case_compose_read_once_and_rows(m, d, mp):
     return {"calls": calls, "jev": log, "outcomes": out}
 
 
+def case_compose_length_rule(m, d, mp):
+    return m.compose.length_rule()
+
+
 def case_plan_prompts(m, d, mp):
     p, e = m.plan, m.examples
     secs = [{"doc": s["doc"], "trail": p.own_trail(d.corpus[s["doc"]], s["start"]), "summary": s["text"][:300].strip(),
@@ -470,3 +475,49 @@ def test_every_prompt_is_what_the_old_code_sent(name, m, d, monkeypatch, tmp_pat
     want = captured().get(name)
     assert want is not None, f"no captured prompts for {name}"
     assert got == want
+
+
+# ---------- the files themselves ----------
+
+def writer_files():
+    """The question writer's prompt files: everything in prompts/ except the answer step's and the judge's."""
+    from evaluation.writer import prompts
+    return sorted(p for p in prompts.FOLDER.iterdir() if not p.name.startswith(("answer_", "judge_")))
+
+
+def test_every_prompt_file_was_sent_by_some_case_above(m):
+    """Each file is covered by the comparison: none is left unchecked (the RAGAS ones only where RAGAS is installed)."""
+    from evaluation.writer import prompts
+    if WRITE:
+        pytest.skip("capturing")
+    ragas = importlib.util.find_spec("ragas") is not None
+    needs_ragas = lambda name: name.startswith(("generate_", "compose_chain_"))
+    want = {p.name for p in writer_files() if ragas or not needs_ragas(p.name)}
+    assert want - set(prompts.loaded()) == set()
+
+
+def test_prompt_files_have_lf_line_endings_and_end_with_one_newline():
+    for p in writer_files():
+        raw = p.read_bytes()
+        assert b"\r" not in raw and raw.endswith(b"\n"), p.name
+
+
+def test_a_slot_is_filled_once_and_other_braces_stay(tmp_path, monkeypatch):
+    from evaluation.writer import prompts
+    monkeypatch.setattr(prompts, "_texts", {})
+    path = tmp_path / "x_v1.txt"
+    path.write_bytes(b'Say {what} as {"json": 1} for {who}.\n')
+    assert prompts.fill(path, what="{who}", who="Ann") == 'Say {who} as {"json": 1} for Ann.'   # str.format would fail here
+    with pytest.raises(KeyError):
+        prompts.fill(path, what="x")                                                           # a slot left empty
+    with pytest.raises(KeyError):
+        prompts.fill(path, what="x", who="y", extra="z")                                       # a value with no slot
+
+
+def test_a_file_with_windows_line_endings_is_refused(tmp_path, monkeypatch):
+    from evaluation.writer import prompts
+    monkeypatch.setattr(prompts, "_texts", {})
+    path = tmp_path / "y_v1.txt"
+    path.write_bytes(b"Line one.\r\nLine two.\r\n")
+    with pytest.raises(ValueError):
+        prompts.text(path)

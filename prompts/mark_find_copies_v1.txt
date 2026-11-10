@@ -1,0 +1,9 @@
+Question: {query}
+
+Needed parts:
+{parts}
+
+Passage ({doc}):
+{passage}
+
+Which numbered parts does this passage give, in any wording? Different wording counts, and code counts. For each, give its number and the shortest exact quote, understandable alone: it must say what it is about. It must concern the same feature as the question. A related topic, a shared name or a similar line of code is not enough. If none, return an empty list.{also}

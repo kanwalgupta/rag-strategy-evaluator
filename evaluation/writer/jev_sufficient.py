@@ -13,17 +13,13 @@ from typesafe_sdk import AsyncTypeSafeClient, Choice
 from evaluation.parse import parse
 from evaluation.writer.spans import sections
 from evaluation.env import load_env
+from evaluation.writer import prompts
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DOCS = ROOT / "evaluation" / "fastapi" / "docs"
 QUESTIONS = ROOT / "evaluation" / "fastapi" / "questions.jsonl"
 OUT = ROOT / "evaluation" / "fastapi" / "generated" / "jev_sufficient.json"
-ASK = Choice(instructions="Using only the passages, how much of the question do they answer? Read code as text. Do not use "
-                          "outside knowledge. A related topic is not an answer.",
-             criteria={"full": "Every part of the question is answered by the passages, taken together.",
-                       "partial": "Some of what is asked is answered, and some is missing from the passages.",
-                       "none": "The passages do not answer the question, even if they are on a related topic, or they "
-                               "show its assumption is wrong."})
+ASK = Choice(**prompts.choice(prompts.FOLDER / "jev_sufficient_v1.txt"))  # versioned files (DECISIONS section 4)
 
 
 def section_texts():
@@ -93,7 +89,7 @@ async def run():
     for name, n in sorted(table.items()):
         total = sum(n.values())
         print(f"{name:46}{right[name]:>12}{n[right[name]]:5} of {total:<3}  {dict(n)}")
-    print(f"{tokens} tokens, ${tokens * 0.042 / 1e6:.3f}")
+    print(f"{tokens} tokens, ${tokens * 0.042 / 1e6:.3f}; prompts {', '.join(prompts.loaded())}")
 
 
 def main():

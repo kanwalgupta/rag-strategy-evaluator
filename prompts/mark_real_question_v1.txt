@@ -1,0 +1,3 @@
+Question: {query}
+
+Could {reader} who has not read these documents really ask this? A short or keyword question is fine, a question on a narrow detail is fine, and a wrong assumption inside it is fine. Answer no only if one of these clearly applies: anyone in the field already knows the answer without any documents; it hangs on sample data or example names that only make sense after reading the documents; it joins unrelated things nobody would ask together; or it can't be understood alone, because it leaves out what it refers to and could mean several different things. Otherwise answer yes. If no, quote the words that show which one applies.

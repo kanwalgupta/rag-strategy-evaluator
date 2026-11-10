@@ -1,0 +1,7 @@
+Read this passage from a set of documents and say what it clearly states.
+how_to: concrete steps, a setting or code for doing something.
+reason: a reason given in words (why something is so). Not merely implied.
+rule: a clear rule or statement that could be wrongly reversed, including what is not allowed or not needed.
+fact: a specific fact, name, value or definition.
+order: an order of steps or events, or that something old was replaced or deprecated.
+about: the subject in 3 to 6 plain words.

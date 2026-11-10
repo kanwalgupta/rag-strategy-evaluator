@@ -1,0 +1,6 @@
+Question: {query}
+
+Text:
+{text}
+
+Does this text contradict something the question assumes? Quote the contradicting words.

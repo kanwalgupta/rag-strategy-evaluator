@@ -1,0 +1,9 @@
+Question: {query}
+
+Parts already in the answer:
+{parts}
+
+Passage ({doc}):
+{passage}
+
+Does this passage give a further item the question asks for, which none of the listed parts gives? Answer no if it repeats a listed part in other words, or is only related. If yes, quote the item exactly, understandable alone.

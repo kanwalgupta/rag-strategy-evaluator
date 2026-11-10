@@ -1,0 +1,8 @@
+Question: {query}
+
+Part: {part}
+
+Section:
+{section}
+
+This part opens by pointing back at earlier text. Copy, character for character, the shortest text from the section that contains the whole part and names what it points at.

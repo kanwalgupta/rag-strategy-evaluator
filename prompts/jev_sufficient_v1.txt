@@ -1,0 +1,5 @@
+Using only the passages, how much of the question do they answer? Read code as text. Do not use outside knowledge. A related topic is not an answer.
+
+full: Every part of the question is answered by the passages, taken together.
+partial: Some of what is asked is answered, and some is missing from the passages.
+none: The passages do not answer the question, even if they are on a related topic, or they show its assumption is wrong.

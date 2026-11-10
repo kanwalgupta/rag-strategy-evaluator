@@ -15,7 +15,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from evaluation.writer import trace
+from evaluation.writer import prompts, trace
+from evaluation.writer.prompts import fill
 from evaluation.writer.settings import PROFILES
 from evaluation.writer.spans import clean_span, locate
 
@@ -24,6 +25,9 @@ JUDGE = "claude-sonnet-5-5"
 PRICE_IN, PRICE_OUT = 2, 10                           # dollars per million tokens, as evaluation/writer/mark.py counts Sonnet
 AT_ONCE = 16                                          # judge calls in flight
 VERSION = "3"                                         # raise when the prompt or the rules here change (2: same feature; 3: stands alone)
+READER_FILE = prompts.FOLDER / "reader_standard_v1.txt"   # versioned files (DECISIONS section 4): the same careful reader as the writer's
+COPIES_PROMPT = prompts.FOLDER / "pool_copies_v1.txt"
+STANDS_ALONE = prompts.FOLDER / "pool_stands_alone_v1.txt"
 
 
 class Stated(BaseModel):
@@ -83,22 +87,15 @@ def collect(rows, corpus):
 
 
 def reader(audience):
-    return (f"You judge as a smart, careful reader with the general background the documents expect of their audience (here, "
-            f"{audience}). You have that field's vocabulary but not its answers: you never fill a gap from experience. Anything "
-            "subject-specific must come from the text. Every yes rests on an exact quote; no quote means no.")
+    return fill(READER_FILE, audience=audience)
 
 
 def prompt(row, passage, numbers, audience):
     facts = pieces_of(row)
     needed = "\n".join(f"{n}. {facts[n][0]['text']}" for n in numbers)
     system = reader(audience)
-    user = (f"Question: {row['question']}\nExpected answer: {row['expected_answer']}\n\nNeeded parts, each as worded in one place:\n"
-            f"{needed}\n\nPassage ({passage['doc']}):\n{passage['text']}\n\nWhich numbered parts does this passage state, in any wording? "
-            "Different wording counts, and code counts. A part counts only if a reader who found this passage instead of the "
-            "place quoted above would get the same fact for this answer. For each, give its number and the shortest exact quote, "
-            "copied character for character, understandable alone: it must say what it is about. It must concern the same feature "
-            "or subject as the question: the same statement about a different feature, or a general rule the passage doesn't tie to "
-            "it, is not enough. A related topic or a shared name is not enough either. If none, return an empty list.")
+    user = fill(COPIES_PROMPT, question=row["question"], answer=row["expected_answer"], needed=needed, doc=passage["doc"],
+                passage=passage["text"])
     return system, user
 
 
@@ -114,9 +111,7 @@ def place(passage, quote, text):
 def stands_alone(ask, span, audience):
     """Marked text must make sense with nothing before it, as the question writer's own check asks (writer/mark.py): a
     pooled quote opening 'his debt to fortune ...' never named whose (sample, 2026-11-09)."""
-    r = ask(reader(audience), f"Text: {span['text']}\n\nRead alone, with nothing before it, is it clear what this text is about? "
-            "Answer no if 'this', 'it', 'they', 'his', 'her' or a similar word points at something it never names. Quote the words "
-            "that name it if yes.", Verdict)
+    r = ask(reader(audience), fill(STANDS_ALONE, text=span["text"]), Verdict)
     return bool(r and r.yes)
 
 
@@ -235,7 +230,9 @@ def main():
         for r in (json.loads(line) for line in open(path, encoding="utf-8")):
             if r["id"] in report:
                 f.write(json.dumps(pooled_row(r, report[r["id"]]["added"]), ensure_ascii=False) + "\n")
-    print(f"spent ${spent():.2f} ({tokens['in']} tokens in, {tokens['out']} out), {time.perf_counter() - t0:.0f}s")
+    trace.record("prompt files", files=prompts.loaded())
+    print(f"spent ${spent():.2f} ({tokens['in']} tokens in, {tokens['out']} out), {time.perf_counter() - t0:.0f}s; "
+          f"prompts {', '.join(prompts.loaded())}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+Question: {query}
+Expected answer: {answer}
+
+Needed part: {part}
+
+Possible copy: {copy}
+
+The section it sits in (document {doc}):
+{section}
+
+Would a reader who finds this copy, in its section, get the same needed fact for this answer as from the needed part? Different wording counts, and code counts. Answer no only if it gives a different fact, is about a different feature, or doesn't contain the fact. Quote the words if yes.

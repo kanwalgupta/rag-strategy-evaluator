@@ -1,0 +1,6 @@
+Question: {query}
+
+Items:
+{items}
+
+Which numbered items give the same item as an earlier number, in any wording? Empty if none.

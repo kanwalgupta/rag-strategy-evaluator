@@ -1,0 +1,6 @@
+Need: {need}
+
+Answers, each with the passage words it comes from:
+{answers}
+
+Which numbered answers give the same fact as an earlier number, in any wording? Empty if none.

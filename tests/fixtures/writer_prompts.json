@@ -1,4 +1,5 @@
 {
+ "compose_length_rule": "short is at most 8 words, medium is at most 15 words, long is at most 30 words",
  "compose_read_once_and_rows": {
   "calls": [
    [

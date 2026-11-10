@@ -1,0 +1,3 @@
+Question: {question}
+
+Does this question ask for several items, options or ways, rather than how one thing works or one single fact? Quote the words that ask for them if yes.

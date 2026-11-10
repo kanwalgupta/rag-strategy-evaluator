@@ -1,0 +1,4 @@
+Question: {query}
+Ruled out: {excluded}
+
+Is the ruled-out thing a specific feature, option or behaviour that the question really sets apart, the way 'does X do A but not B' does, so a reader who missed it would answer wrongly? Quote the words that set it apart.

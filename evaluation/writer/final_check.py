@@ -10,8 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel
 
-from evaluation.writer import trace
+from evaluation.writer import prompts, trace
 from evaluation.writer.compose import labelled, setup, squash, where
+from evaluation.writer.prompts import fill
 from evaluation.writer.settings import AUDIENCE, WORK
 
 MODEL = "gpt-6.1-sol"                                 # another maker than the planner and checks (Sonnet); a setting
@@ -53,41 +54,9 @@ class Review(BaseModel):
     other_value_quote: str
 
 
-SYSTEM = (f"You review test questions for a search benchmark over a set of documents read by {AUDIENCE}. You judge as a smart, "
-          "careful reader of those documents who has the field's vocabulary but not its answers: you never fill a gap from your own "
-          "knowledge, and every finding rests on an exact quote from the material you are shown, copied character for character.")
-
-TASK = """This question is meant to need text from more than one document. A search system will be scored on it by whether it returns at
-least one place of EVERY piece of the answer key.
-Places with the same piece number are copies: any one of them is enough. So the key must be fair: every piece needed, no needed
-item missing, every copy really stating its piece, and the question really needing more than one page.
-
-Question (asked by {persona}): {question}
-Kind: {kind}
-Expected answer: {answer}
-
-Answer key:
-{key}
-
-Other related sections of the documents:
-{others}
-
-Answer each review question from this material only:
-real_question: would this person really ask this, as one question about one need? Not contrived, not two questions joined, and it
-  does not give away its own answer.
-one_page_answers_all: can a reader answer the question correctly from one single document alone, using any of its sections shown
-  above (in the key or not), even in other words or with other figures than the expected answer? A question that one document
-  answers does not need several pages. If yes, give that document in one_page_doc and in one_page_quote the words that answer
-  the part of the question the key takes from another document.
-missing: items or facts the question asks for that a section above states but the key and the expected answer leave out, or a
-  section that states a piece more directly than the key's places and is not one of them. For each: doc, quote, why. Empty if none.
-unneeded: pieces the question can be fully answered without. For each: piece number and why. Empty if none.
-bad_copies: places in the key that do not state their piece's fact (another feature, another thing, only a related topic, or
-  not understandable alone). For each: piece, doc, quote of the place, why. Empty if none.
-answer_supported: does the key's text support every claim in the expected answer, without guessing?
-other_value: does a section above give a different value or answer for the same point about the same thing (another year,
-  version, place or condition) that the question does not rule out, so the question has two right answers? If yes, give the
-  document in other_value_doc and the words in other_value_quote."""
+SYSTEM_FILE = prompts.FOLDER / "final_check_system_v1.txt"   # versioned files (DECISIONS section 4); a changed prompt gets a new file
+TASK = prompts.FOLDER / "final_check_task_v1.txt"
+SYSTEM = fill(SYSTEM_FILE, audience=AUDIENCE)
 
 
 def material(row, secs, corpus, mark):
@@ -158,8 +127,8 @@ def decide(review, corpus):
 
 def check(row, secs, corpus, mark, client):
     key, others = material(row, secs, corpus, mark)
-    prompt = TASK.format(persona=row.get("persona") or "a reader", question=row["question"], kind=row.get("kind", ""),
-                         answer=row["expected_answer"], key=key, others=others)
+    prompt = fill(TASK, persona=row.get("persona") or "a reader", question=row["question"], kind=row.get("kind", ""),
+                  answer=row["expected_answer"], key=key, others=others)
     r = client.chat.completions.parse(model=MODEL, response_format=Review,
                                       messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}])
     review = r.choices[0].message.parsed
@@ -191,10 +160,12 @@ def main():
         for row, (res, use) in zip(rows, done):
             spent["in"] += use.prompt_tokens
             spent["out"] += use.completion_tokens
-            out.append({"id": row["id"], "file": name, "question": row["question"], **res})
+            out.append({"id": row["id"], "file": name, "question": row["question"], **res,
+                        "prompts": [SYSTEM_FILE.name, TASK.name]})
             print(f"{row['id']} {'KEEP' if res['keep'] else 'DROP'} {res['failed'][0][:90] if res['failed'] else ''} | {row['question'][:60]}")
         (WORK / f"final_{'test_' if a.limit else ''}{name}").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in out), encoding="utf-8")
         print(f"{name}: kept {sum(x['keep'] for x in out)} of {len(out)}")
+    trace.record("prompt files", files=prompts.loaded())
     print(f"{MODEL} tokens: in {spent['in']}, out {spent['out']}; JEV/Sonnet ${mark.spent():.2f}")
 
 

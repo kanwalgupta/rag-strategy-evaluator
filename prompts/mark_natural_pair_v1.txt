@@ -1,0 +1,5 @@
+Question: {query}
+
+{passages}
+
+Would {reader} doing one real task ask this as one question? A shared name alone doesn't count: answer no if separate topics that merely mention the same tool are joined together, or if the shared name means different things in the passages, such as two different example classes with the same name. If yes, quote the shared task from each passage.

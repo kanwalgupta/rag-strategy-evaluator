@@ -1,0 +1,6 @@
+Question: {query}
+
+Passage:
+{passage}
+
+Does this passage alone answer the whole question? Quote if yes.

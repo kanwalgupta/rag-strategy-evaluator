@@ -7,3 +7,5 @@
 *.yml text eol=lf
 *.html text eol=lf
 Dockerfile text eol=lf
+prompts/* text eol=lf
+tests/fixtures/* text eol=lf

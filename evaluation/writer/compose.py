@@ -19,9 +19,13 @@ from pydantic import BaseModel
 
 from pathlib import Path
 
-from evaluation.writer import trace
+from evaluation.writer import prompts, trace
+from evaluation.writer.prompts import fill
 from evaluation.writer.settings import LENGTHS, WORK
 from evaluation.writer.spans import heading_trail
+
+P = prompts.FOLDER                                    # the prompts, as versioned files (DECISIONS section 4)
+LENGTH_RULE = P / "length_rule_v1.txt"
 
 HUB_SHARE = 0.03                                      # a name in more than 3% of sections means everything (as in the read step)
 CHAIN_PER_ANSWER = 3                                  # chains kept per proven answer, so one popular name doesn't fill the set
@@ -111,34 +115,19 @@ class Link(BaseModel):
 # Every link is judged with the passages, not only the one-page questions and their short answers: judged without them, a piece
 # 'Body' fitted 'make request bodies optional' and two pages were chained by the shared name of the documents' main subject
 # (DECISIONS 2026-11-05). The words are generic: any documents, not only technical ones.
-SAME_THING = ("Passage A:\n{pa}\n\nQuestion 1: {q1}\nAnswer 1, from passage A: {answer}\nThe thing answer 1 names: {name}\n\nPassage B:\n{pb}\n\n"
-              "Question 2, answered by passage B: {query}\n\nDoes question 2 ask about exactly the thing answer 1 names, in the same sense "
-              "and the same role as in passage A? Answer no if passage B uses the name for a different purpose or a different case, if it is "
-              "only a thing of the same kind, or if the thing is the main subject of these documents, so a reader would never need answer 1 to "
-              "know what is meant. If yes, quote the words in question 2 that refer to it, exactly as written there.")
+SAME_THING = P / "compose_same_thing_v1.txt"
 # The one door every fact of a spread key enters by (DECISIONS 2026-11-06). The quote holds everything the part says: a part
 # written from the whole passage but proven on a few quoted words failed the reader check in 25 of 29 sections traced (2026-11-05).
 # Every part, not one: a summary section with four pieces of advice gave one ('a real part'). No signposts and no diagram lines:
 # 'follow the Stream JSON Lines tutorial' and a cut flowchart entered keys by the second door, which had neither rule.
 # Parts are what the question asks for, not every fact: asked for 'every part, one fact each', the reader gave 38 facts for 'ways
 # to stream data', most of them details of one way, and 6 of 8 sample questions were rejected as too scattered (sample A, 2026-11-07).
-PARTS_OF_QUESTION = ("Question: {query}\n\n{known}Passage ({place}):\n{passage}\n\nWhich parts of the answer does this passage itself state{beyond}? A "
-                     "part is one of the things the question asks for: an item, way, option, reason, step, condition or fact it asks about. "
-                     "Details of how a part works, its settings, caveats and examples are not separate parts. Give every such part this "
-                     "passage states, one each. Leave out a part the passage only mentions in passing, a neighbouring topic, and a line that "
-                     "only points to another page or section for it. For each part: quote, the exact words of the passage that state it, "
-                     "copied character for character, as many consecutive sentences as needed to state the whole part and no more, taken from "
-                     "its sentences, not from diagram, table or code lines unless the question asks for code; fact, that part in one plain "
-                     "sentence that makes sense alone, naming what it is about, and says nothing beyond the quote, except that the subject may "
-                     "be taken from the document's title or headings shown with the passage. The fact states only the point the question asks "
-                     "about, not further details from the quote: another page states the same point in its own words, and an extra detail "
-                     "would make it look different. If none, return an empty list.")
-FULLER = ("Question: {query}\n\nFact: {fact}\n\nShort quote: {quote}\n\nSection ({place}):\n{passage}\n\nThe short quote does not state the whole fact "
-          "on its own. Copy, character for character, the shortest consecutive text from the section that contains the short quote and "
-          "states the whole fact. If the section does not state the whole fact, return an empty quote.")
-ONE_TASK = ("A person's need: {need}\n\n{passages}\n\nThis person has this one need in one situation. Which of these passages would they "
-            "really use to meet it? Leave out a passage that only mentions the same words, covers a neighbouring topic, or answers a different "
-            "need. For each passage kept, give its letter and quote the words that serve the need, exactly as written.")
+PARTS_OF_QUESTION = P / "compose_parts_v1.txt"
+PARTS_KNOWN, PARTS_BEYOND = P / "compose_parts_known_v1.txt", P / "compose_parts_beyond_v1.txt"   # when facts are already in the key
+FULLER = P / "compose_fuller_v1.txt"
+ONE_TASK = P / "compose_one_task_v1.txt"
+ONE_PART = P / "compose_one_part_v1.txt"              # the question as the reader check sees it for one part of the answer
+REPEATED_ANSWERS = P / "compose_repeated_answers_v1.txt"
 
 
 def where(doc, start, corpus):
@@ -172,7 +161,7 @@ def quoted(quote, text):
 def confirm_chain(a, b, name, ask, system, pa, pb):
     """Sonnet confirms a link with both passages, and with the words in question 2 that stand for the thing; they must be in
     question 2 exactly."""
-    r = ask(system, SAME_THING.format(pa=pa, q1=a["query"], name=name or a["answer"], answer=a["answer"], pb=pb, query=b["query"]), Link)
+    r = ask(system, fill(SAME_THING, pa=pa, q1=a["query"], name=name or a["answer"], answer=a["answer"], pb=pb, query=b["query"]), Link)
     return r.quote.strip() if r and r.yes and r.quote.strip() and r.quote.strip() in b["query"] else ""
 
 
@@ -193,11 +182,11 @@ def confirm(query, fact, span, sec, corpus, mark):
     """The careful reader finds the fact TRUE from the quote alone; if not, the quote is asked for once more in full from its own
     section ('Now go to /docs' without the next sentence saying what is there was refused, sample A, 2026-11-07) and the wider
     quote, which must contain the first, is judged again. Returns the span that proves the fact, or None."""
-    ask = f"{query} (one part of the answer)"
+    ask = fill(ONE_PART, query=query)
     if mark.reader_check(ask, fact, [labelled(span, corpus)])[0] == "TRUE":
         return span
-    r = mark.ask(mark.READER_STANDARD, FULLER.format(query=query, fact=fact, quote=span["text"], passage=sec["text"],
-                                                     place=where(sec["doc"], sec["start"], corpus)), Fuller)
+    r = mark.ask(mark.READER_STANDARD, fill(FULLER, query=query, fact=fact, quote=span["text"], passage=sec["text"],
+                                            place=where(sec["doc"], sec["start"], corpus)), Fuller)
     wide = mark.span_at(sec, r.quote, corpus) if r and r.quote.strip() else None
     if wide and wide["start"] <= span["start"] and wide["end"] >= span["end"] and wide != span \
             and mark.reader_check(ask, fact, [labelled(wide, corpus)])[0] == "TRUE":
@@ -210,10 +199,10 @@ def prove_section(query, sec, corpus, mark, known=(), check=True):
     reader finds the fact TRUE from it (confirm). known: facts already in the key, so only further parts are given. Each part
     is {fact, span, doc, sec_start}. check=False leaves the reader check to the caller, which first drops repeats."""
     listed = "".join(f"{i}. {f}\n" for i, f in enumerate(known, 1))
-    r = mark.ask(mark.READER_STANDARD, PARTS_OF_QUESTION.format(
-        query=query, passage=sec["text"], place=where(sec["doc"], sec["start"], corpus),
-        known=f"Facts already in the answer:\n{listed}\n" if known else "",
-        beyond=", beyond the facts already in the answer" if known else ""), Parts)
+    r = mark.ask(mark.READER_STANDARD, fill(
+        PARTS_OF_QUESTION, query=query, passage=sec["text"], place=where(sec["doc"], sec["start"], corpus),
+        known=fill(PARTS_KNOWN, facts=listed) if known else "",
+        beyond=prompts.text(PARTS_BEYOND) if known else ""), Parts)
     out = []
     for p in (r.parts if r else []):
         span = mark.span_at(sec, p.quote, corpus) if p.fact.strip() else None
@@ -255,7 +244,7 @@ class Uses(BaseModel):
 def one_task(need, picked, passages, ask, system):
     """The chosen pieces, read together: only those whose passage this person would really use, with a quote found in it."""
     listed = "\n\n".join(f"Passage {chr(65 + i)}:\n{p}" for i, p in enumerate(passages))
-    r = ask(system, ONE_TASK.format(need=need, passages=listed), Uses)
+    r = ask(system, fill(ONE_TASK, need=need, passages=listed), Uses)
     keep = set()
     for u in (r.kept if r else []):
         i = ord((u.letter.strip().upper() or "?")[0]) - 65
@@ -277,8 +266,7 @@ def pick_pieces(need, candidates, ask, system):
     may give several), the sections from at least two files."""
     if len(candidates) > 1:
         listed = "\n".join(f"{i}. {c['answer']} ({c['span']['text'][:200]})" for i, c in enumerate(candidates, 1))
-        r = ask(system, f"Need: {need}\n\nAnswers, each with the passage words it comes from:\n{listed}\n\nWhich numbered answers give the "
-                "same fact as an earlier number, in any wording? Empty if none.", Repeats)
+        r = ask(system, fill(REPEATED_ANSWERS, need=need, answers=listed), Repeats)
         candidates = [c for i, c in enumerate(candidates, 1) if not r or i not in r.numbers]
     keys = list(dict.fromkeys(section_key(c) for c in candidates))
     seen = set()
@@ -296,22 +284,18 @@ class Composed(BaseModel):
     description: str
 
 
-CHAIN_RULE = ("You are the persona given. Rewrite question 2 so it no longer contains the words that name the thing, and describes that thing "
-              "instead using only what question 1 and its answer say, so that a reader must first find answer 1 to know what is meant. Write it "
-              "as this person would really ask it. One question only. description is the words in your question that stand for the thing. If "
-              "question 1 gives no description that points to that thing alone, set skip to true. Never describe the main subject of "
-              "all the documents, and keep the description as short as a person would say it.")
+CHAIN = P / "compose_chain_v1.txt"                    # the writer's instruction for one chain, with the worked examples drawn for it
+CHAIN_MATERIAL = P / "compose_chain_material_v1.txt"
 
 
 def length_rule():
-    return ", ".join(f"{name} is at most {words} words" for name, (_, words) in LENGTHS.items())
+    return ", ".join(fill(LENGTH_RULE, name=name, words=words) for name, (_, words) in LENGTHS.items())
 
 
 # ---------- stage 6: the full checks ----------
 
-WHOLE = ("Question: {query}\nThe full expected answer: {answer}\n\nPassage ({doc}):\n{passage}\n\nDoes this passage on its own give the whole "
-         "expected answer, every item and fact in it, not only some of them? Answer no if anything in the expected answer is missing here. "
-         "If yes, quote the exact consecutive words of the passage that give it.")
+WHOLE = P / "compose_whole_v1.txt"
+REPEATED_FACTS = P / "compose_repeated_facts_v1.txt"
 
 
 def one_page_whole(q, answer, secs, corpus, pool, mark):
@@ -322,7 +306,7 @@ def one_page_whole(q, answer, secs, corpus, pool, mark):
     high, middle = mark.jev_bands(q["query"], secs)
 
     def judge(sec):
-        r = mark.ask(mark.READER_STANDARD, WHOLE.format(query=q["query"], answer=answer, doc=sec["doc"], passage=sec["text"]), Link)
+        r = mark.ask(mark.READER_STANDARD, fill(WHOLE, query=q["query"], answer=answer, doc=sec["doc"], passage=sec["text"]), Link)
         span = mark.span_at(sec, r.quote, corpus) if r and r.yes and r.quote.strip() else None
         return span if span and mark.reader_check(q["query"], answer, [labelled(span, corpus)])[0] == "TRUE" else None
     return next((s for s in pool.map(judge, high + middle) if s), None)
@@ -341,10 +325,8 @@ def grow_key(q, pieces, home, secs, corpus, pool, mark):
              if p["span"]["text"] not in have]
     if found:          # the same new fact from two pages is one piece; the other page comes back as its copy in find_copies
         numbered = "\n".join(f"{i}. {f}" for i, f in enumerate(known + [p["fact"] for p in found], 1))
-        r = mark.ask(mark.READER_STANDARD, f"Question: {q['query']}\n\nFacts:\n{numbered}\n\nWhich numbered facts give the same thing the "
-                     "question asks for as an earlier number: the same item, way, option, reason or step, even in other words or with a "
-                     "further detail about it? Empty if none.", Repeats)       # by item, not by sentence: 'WebSockets with FastAPI' and
-                                                                            # 'send data over a WebSocket' counted as two (sample A)
+        r = mark.ask(mark.READER_STANDARD, fill(REPEATED_FACTS, query=q["query"], facts=numbered), Repeats)
+        # by item, not by sentence: 'WebSockets with FastAPI' and 'send data over a WebSocket' counted as two (sample A)
         found = [p for i, p in enumerate(found, len(known) + 1) if not r or i not in r.numbers]
     found = confirmed(q["query"], found, secs, corpus, pool, mark)    # after repeats are dropped: 227 checks in sample A, most wasted
     if len(found) > mark.MAX_EXTRA:
@@ -359,15 +341,8 @@ COPY_TOP = 20          # sections judged per fact, the best JEV scores with no c
 TRIM_FROM = 200        # spans this long are cut to the fewest sentences that still prove the fact
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S)")
 
-SAME_FACT = ("Fact: {fact}\n\nPassage ({place}):\n{passage}\n\nDoes this passage state this fact about the same thing, in any wording? "
-             "Different wording counts and code counts; a related topic or a shared name is not enough. If yes, set states and quote "
-             "the shortest exact words that state it, understandable alone. Separately: does the passage give a different value or "
-             "answer for the same point about exactly the same subject as the fact (the same person, place, product, rule or event), "
-             "such as for another year, version, place or condition? A value about another subject of the same kind does not count "
-             "(another person's prize is not another value for this person). If yes, set other and quote those words in other_quote.")
-SCOPE = ("Question: {query}\n\nThe answer key uses: {fact}\n\nThe documents also state: {other}\n\nDoes the question make clear which of "
-         "these it asks about, for example by naming the year, version, place or condition? Answer no if both would fit the "
-         "question as asked. If yes, quote the words in the question that settle it.")
+SAME_FACT = P / "compose_same_fact_v1.txt"
+SCOPE = P / "compose_scope_v1.txt"
 
 
 class Seen(BaseModel):
@@ -389,8 +364,8 @@ def fact_copies(q, pieces, secs, corpus, pool, mark):
         read = list({(s["doc"], s["start"]): s for s in ([own] if own else []) + [secs[i] for i in ranked]}.values())
 
         def judge(sec):
-            return sec, mark.ask(mark.READER_STANDARD, SAME_FACT.format(fact=p["fact"], passage=sec["text"],
-                                                                         place=where(sec["doc"], sec["start"], corpus)), Seen)
+            return sec, mark.ask(mark.READER_STANDARD, fill(SAME_FACT, fact=p["fact"], passage=sec["text"],
+                                                            place=where(sec["doc"], sec["start"], corpus)), Seen)
         found, other = [], []
         for sec, r in pool.map(judge, read):
             if r and r.states:
@@ -436,7 +411,7 @@ def scoped(q, fact, other, mark):
     """When the documents give another value for the same point, the question must say which one it asks about."""
     if not other:
         return True
-    r = mark.ask(mark.READER_STANDARD, SCOPE.format(query=q["query"], fact=fact, other=" | ".join(s["text"] for s in other)), Link)
+    r = mark.ask(mark.READER_STANDARD, fill(SCOPE, query=q["query"], fact=fact, other=" | ".join(s["text"] for s in other)), Link)
     return bool(r and r.yes)
 
 
@@ -456,7 +431,7 @@ def trim(span, fact, query, corpus, mark):
                 continue
             at = span["start"] + a + (len(text[a:b]) - len(text[a:b].lstrip()))
             cand = {"doc": span["doc"], "start": at, "end": at + len(part), "text": part}
-            if mark.reader_check(f"{query} (one part of the answer)", fact, [labelled(cand, corpus)])[0] == "TRUE":
+            if mark.reader_check(fill(ONE_PART, query=query), fact, [labelled(cand, corpus)])[0] == "TRUE":
                 trace.record("span trimmed", fact=fact, before=len(text), after=len(part))
                 return cand
     return span
@@ -471,6 +446,8 @@ class Sames(BaseModel):
     pairs: list[Same]
 
 
+SAME_AS = P / "compose_same_as_v1.txt"
+DESCRIPTION_FITS = P / "compose_description_fits_v1.txt"
 TAG = ""            # prefix for a run's files (--tag), so a test run keeps the other runs' files
 READ_ONCE = False   # version B (DECISIONS 2026-11-06): each section read once, facts matched without re-reading; a setting until tested
 
@@ -494,10 +471,7 @@ def read_once(q, pieces, home, secs, corpus, pool, mark):
         return i
     if found:
         numbered = "\n".join(f"{i}. {f}" for i, f in enumerate(facts, 1))
-        r = mark.ask(mark.READER_STANDARD, f"Question: {q['query']}\n\nFacts:\n{numbered}\n\nThe first {n} are the parts of the answer so "
-                     f"far. For each number after {n}, same_as is the earliest number that gives the same thing the question asks for "
-                     "(the same item, way, option, reason or step, even in other words or with a further detail about it); its own number "
-                     "if no earlier one does. A different item, option or step is not the same.", Sames)
+        r = mark.ask(mark.READER_STANDARD, fill(SAME_AS, query=q["query"], facts=numbered, n=n), Sames)
         for s in sorted(r.pairs if r else [], key=lambda s: s.number):
             if n < s.number <= len(facts) and 1 <= s.same_as < s.number:
                 root[s.number - 1] = top(s.same_as - 1)
@@ -550,8 +524,8 @@ def check_composed(row, secs, corpus, pool, mark):
     if row["kind"] == "chain":
         if not mark.real_chain(q, shown):
             return None, "not a chain: the last step stands alone"
-        ok, note = mark.absent(row["description"], q, secs, pool, f"Does this passage name something other than {row['name']} that this "
-                               "description also fits", skip={(home[0]["doc"], home[0]["start"])})
+        ok, note = mark.absent(row["description"], q, secs, pool, fill(DESCRIPTION_FITS, name=row["name"]),
+                               skip={(home[0]["doc"], home[0]["start"])})
         if not ok:
             return None, f"description fits something else too: {note[-60:]}"
     if row["kind"] == "comparison" and not mark.real_comparison(q, shown):
@@ -661,8 +635,7 @@ def home_of(p, secs):
     return next(s for s in secs if s["doc"] == p["doc"] and s["start"] == p["sec_start"])
 
 
-SAME_ASK = ("Question 1: {a}\nQuestion 2: {b}\n\nDo these two questions ask for the same thing, so that one full answer would answer "
-            "both? Quote the shared request if yes.")
+SAME_ASK = P / "compose_same_ask_v1.txt"
 
 
 def distinct(plans, vectors, ask, system):
@@ -671,7 +644,7 @@ def distinct(plans, vectors, ask, system):
     kept = []
     for i, p in enumerate(plans):
         close = [j for j in kept if float(vectors[i] @ vectors[j]) >= SAME_SIM]
-        if not any((r := ask(system, SAME_ASK.format(a=plans[j]["need"], b=p["need"]), Link)) and r.yes for j in close):
+        if not any((r := ask(system, fill(SAME_ASK, a=plans[j]["need"], b=p["need"]), Link)) and r.yes for j in close):
             kept.append(i)
     return [plans[i] for i in kept]
 
@@ -750,9 +723,8 @@ def compose_inputs(link, rng):
     who = f"{persona.name}: {persona.role_description}" if persona else link["persona"]
     length = rng.choices(["medium", "long"], [LENGTHS["medium"][0], LENGTHS["long"][0]])[0]
     q1, q2 = link["pieces"]
-    text = (f"Question 1: {q1['query']}\nAnswer 1: {q1['answer']}\nThe passage says: \"{q1['span']['text']}\"\n\n"
-            f"Question 2: {q2['query']}\nAnswer 2: {q2['answer']}\nThe passage says: \"{q2['span']['text']}\"\n\n"
-            f"The words in question 2 that name the thing: {link['words']}")
+    text = fill(CHAIN_MATERIAL, q1=q1["query"], a1=q1["answer"], s1=q1["span"]["text"], q2=q2["query"], a2=q2["answer"],
+                s2=q2["span"]["text"], words=link["words"])
     return who, length, text
 
 
@@ -770,9 +742,7 @@ def compose_prompt(shown):
         input_model = ComposeInput
         output_model = Composed
     p = Compose()
-    p.instruction = (CHAIN_RULE + f"\nquery_length sets how long the question is: {length_rule()}. "
-                     "Count the words.\n\nWorked examples, from other documents. Learn the shape a real person's question takes; take no "
-                     "topic or wording from them.\n\n" + shown)
+    p.instruction = fill(CHAIN, lengths=length_rule(), examples=shown)
     p.examples = []
     return p
 
@@ -861,6 +831,7 @@ def main():
     global TAG
     TAG = getattr(a, "tag", "")
     {"prove": cmd_prove, "link": cmd_link, "write": cmd_write, "check": cmd_check}[a.cmd](a)
+    trace.record("prompt files", files=prompts.loaded())
 
 
 if __name__ == "__main__":

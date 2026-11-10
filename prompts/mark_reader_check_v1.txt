@@ -1,0 +1,7 @@
+Question: {question}
+Expected answer: {answer}
+
+Text:
+{text}
+
+Using only this text, is the expected answer TRUE, FALSE or NOT GIVEN? verdict is one of those. Give the quote behind a TRUE in reason.
