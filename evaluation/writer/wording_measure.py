@@ -15,7 +15,7 @@ from pathlib import Path
 from evaluation.writer import wording
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-REFERENCE = Path(__file__).resolve().parent / "comparison_wording_reference.jsonl"
+REFERENCE = Path(__file__).resolve().parents[2] / "docs" / "comparison_wording_reference.jsonl"   # local only: quotes local reviews
 VERSIONS = ("single", "angles")
 CHARS_PER_TOKEN = 4                                   # rough, for the estimate only; JEV's own instructions are not counted
 

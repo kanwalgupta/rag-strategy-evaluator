@@ -301,6 +301,8 @@ def test_the_dry_run_prints_the_exact_requests_and_calls_nothing(ref_file, monke
 
 
 def test_the_reference_file_holds_only_reviewer_labels_with_their_words():
+    if not wm.REFERENCE.exists():
+        pytest.skip("the reference file is local only (it quotes local review notes)")
     every, used = wm.load(wm.REFERENCE)
     assert every and used
     for r in every:
