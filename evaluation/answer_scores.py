@@ -49,18 +49,25 @@ def load_answers(folder, corpus, split):
 
 def saved(path, repeats=1):
     """Verdicts already paid for, from a run's file: item -> verdict. Only complete ones count (both checks answered, with
-    at least `repeats` judgments); the last line for an item wins. A missing file is an empty start."""
+    at least `repeats` judgments); the last line for an item wins. A missing file is an empty start. A line a crash cut off
+    (no newline at its end) is not a verdict: that answer is judged again."""
     done = {}
     if path.exists():
-        for line in map(json.loads, open(path, encoding="utf-8")):
+        finished = path.read_text(encoding="utf-8").split("\n")[:-1]
+        for line in map(json.loads, filter(str.strip, finished)):
             if good(line["verdict"]) is not None and len(line["verdict"].get("runs", [1])) >= repeats:
                 done[line["item"]] = line["verdict"]
     return done
 
 
 def saver(path, rows):
-    """Appends one verdict line the moment it arrives, so a crash or a stop loses nothing that was paid for."""
+    """Appends one verdict line the moment it arrives, so a crash or a stop loses nothing that was paid for. A line a crash
+    left half written is cut off first, so the next verdict starts on a line of its own."""
     lock, by_item = threading.Lock(), {r["item"]: r for r in rows}
+    if path.exists():
+        raw = path.read_bytes()
+        if raw and not raw.endswith(b"\n"):
+            path.write_bytes(raw[:raw.rfind(b"\n") + 1])
 
     def save(v):
         r = by_item[v["item"]]

@@ -140,6 +140,19 @@ def test_saved_skips_unjudged_lines_and_the_last_line_wins(tmp_path):
     assert s.saved(path) == {3: verdict("yes", "correct")} and s.saved(tmp_path / "none.jsonl") == {}
 
 
+def test_a_line_cut_off_by_a_crash_is_not_a_verdict_and_the_next_save_starts_on_a_new_line(tmp_path):
+    """A process killed while appending leaves half a line. The resume must read every finished verdict, and the next
+    verdict saved must not be glued onto the half line (it would be lost and paid for again)."""
+    path = tmp_path / "verdicts.jsonl"
+    rows = [row(1, "a"), row(2, "b"), row(3, "c")]
+    one = {**verdict("yes", "correct"), "item": 1, "runs": [{}]}
+    path.write_text(json.dumps({"item": 1, "verdict": one}) + "\n" + json.dumps({"item": 2, "verdict": one})[:30],
+                    encoding="utf-8")
+    assert set(s.saved(path)) == {1}
+    s.saver(path, rows)({**verdict("yes", "wrong"), "item": 3, "runs": [{}]})
+    assert set(s.saved(path)) == {1, 3}
+
+
 def test_estimate_and_folder_spend_by_hand(tmp_path):
     rows = [row(i, f"q{i}") for i in range(1, 21)] + [row(21, "q21", answer=None)]
     todo, repeats, dollars = s.estimate(rows, done={1: 1, 2: 1}, repeats_done={1: 1}, share=0.1)
