@@ -1,0 +1,4 @@
+Quoted passage:
+{passage}
+
+Does this quoted passage contradict the claim '{claim}'? Answer yes only if the quote itself states something incompatible with the claim; a passage that does not mention it is not a contradiction. If yes, copy the words of the passage that contradict the claim exactly.

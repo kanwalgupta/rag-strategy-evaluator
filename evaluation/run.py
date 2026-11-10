@@ -20,6 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from evaluation import confirmation
 from evaluation import config as cfg
 from evaluation.check_questions import check_rows, duplicate_ids, line_ending_problems
 from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokenizer
@@ -177,11 +178,20 @@ def grading_check_section(title, rows, top=5):
     return lines
 
 
+def confirmation_lines(by_group, group):
+    """The Yes / No count of a group's confirmation questions (evaluation/confirmation.py); ALL sums every group."""
+    if group != ALL:
+        return confirmation.report_lines(by_group.get(group))
+    total = {k: sum(c[k] for c in by_group.values()) for k in ("n", "Yes", "No", "other")}
+    return confirmation.report_lines(total)
+
+
 def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None,
-                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5):
+                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5, confirmations=None):
     """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
     setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files.
-    top_k = the k of the "Top k" column."""
+    top_k = the k of the "Top k" column. confirmations = {corpus: confirmation.counts per group}."""
+    confirmations = confirmations or {}
     corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
     lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
              HOW_TO_READ.format(budget=budget, rounds=SPEED_ROUNDS, top=top_k)]
@@ -193,6 +203,8 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
         if corpus in grading_check:
             lines += grading_check_section(corpus_names.get(corpus, corpus),
                                            [r for r in per_question if r["corpus"] == corpus], top_k)
+            for group, c in confirmations.get(corpus, {}).items():
+                lines += [x for line in confirmation.report_lines(c) for x in ("", f"{group}: {line}")]
             continue
         for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
@@ -215,8 +227,10 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                       + ("".join(f" Cheaper alternative: {name(r)}, {r['budget']:.0%} "
                                  f"({100 * r['gap_to_best']:.0f} points behind), "
                                  f"{r['times_faster']:.0f}x faster or more in every round; not clearly worse here, "
-                                 f"not proven as good." for r in cheaper[:2]) if cheaper else ""), "",
-                      f"| Chunking | Search | Found within budget | Top {top_k} | MRR | Speed | Won / lost vs best | "
+                                 f"not proven as good." for r in cheaper[:2]) if cheaper else ""), ""]
+            for line in confirmation_lines(confirmations.get(corpus, {}), group):
+                lines += [line, ""]
+            lines += [f"| Chunking | Search | Found within budget | Top {top_k} | MRR | Speed | Won / lost vs best | "
                       "Gap to best [range] | Verdict |",
                       "|---|---|---|---|---|---|---|---|---|"]
             found = {(x["id"], x["chunking"], x["method"]): float(x["budget"]) for x in rows}
@@ -590,7 +604,7 @@ def run(plan):
         raise SystemExit(f"search.budget_tokenizer = \"{plan['tokenizer']}\": tiktoken has no tokenizer for this model "
                          "name. Use an OpenAI model name such as gpt-4o-mini.") from None
     per_question, summary, speed, settings_chunks, recommendations, skipped_by_corpus = [], [], [], {}, [], {}
-    unread_by_corpus = {}
+    unread_by_corpus, confirmations = {}, {}
     print(f"Results: {split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
           f" fully / touched = every needed piece fully / at least partly in the top 10; pieces = average share of needed"
           f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {budget} {gen.name}"
@@ -609,6 +623,7 @@ def run(plan):
         elements = {name: parse(name, text) for name, text in texts.items()}
         where = {q["id"]: answer_location(q, elements) for q in answerable}
         skipped_by_corpus[corpus] = {k: v for k, v in unanswerable_counts(questions, group_of_q).items() if not k.startswith("tag ")}
+        confirmations[corpus] = confirmation.counts(questions, group_of_q)
         unread_by_corpus[corpus] = unreadable(folder)
         if unread_by_corpus[corpus]:
             print(f"WARNING {corpus}: files no parser reads yet were left out: "
@@ -704,7 +719,7 @@ def run(plan):
                         ks=ks)
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     write_report(out_dir / "REPORT.md", split, per_question, recommendations, skipped_by_corpus, unread_by_corpus,
-                 plan["grading_check"], budget, report_k(ks))
+                 plan["grading_check"], budget, report_k(ks), confirmations)
     winner = export_winner(plan, recommendations, out_dir) if plan["settings"] else None
     print(f"\nSaved: {shown(out_dir)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json"
           + (", winning_config.toml: the recommended setup as a config file" if winner else "") + ")")

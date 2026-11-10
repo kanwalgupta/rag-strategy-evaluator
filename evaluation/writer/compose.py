@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from pathlib import Path
 
+from evaluation import confirmation
 from evaluation.writer import prompts, trace, wording
 from evaluation.writer.prompts import fill
 from evaluation.writer.settings import LENGTHS, WORK
@@ -589,10 +590,62 @@ def check_composed(row, secs, corpus, pool, mark):
     return out, "kept"
 
 
+# ---------- confirmation questions (DECISIONS 2026-11-09, "Nested referee and confirmation checks agreed") ----------
+
+CONTRADICTS_CLAIM = P / "compose_contradicts_claim_v1.txt"
+prompts.text(CONTRADICTS_CLAIM)                      # read at import, so a missing or broken file stops the run before any call
+
+
+class Contradiction(BaseModel):
+    contradicts: bool
+    quote: str
+
+
+def exact_span(g, corpus):
+    """A key span whose text is exactly the file's text at its positions."""
+    text = g.get("text") or ""
+    return bool(text.strip()) and corpus.get(g.get("doc"), "")[g.get("start", 0):g.get("end", 0)] == text
+
+
+def contradicting_quote(claim, span, corpus, mark):
+    """Sonnet reads one quoted span against the claim; the words it says contradict the claim must be in the span (spacing
+    aside). Returns those words, or '' when the span does not contradict it or the quote is not in the span."""
+    r = mark.ask(mark.READER_STANDARD, fill(CONTRADICTS_CLAIM, claim=claim, passage=labelled(span, corpus)["text"]), Contradiction)
+    ok = bool(r and r.contradicts and r.quote.strip() and quoted(r.quote, span["text"]))
+    trace.record("confirmation: contradiction", claim=claim, doc=span["doc"], start=span["start"],
+                 contradicts=bool(r and r.contradicts), quote=r.quote if r else "", quote_in_span=ok)
+    return r.quote.strip() if ok else ""
+
+
+def confirmation_key(row, corpus, mark):
+    """The key of a confirmation question must be accurate (DECISIONS 2026-11-09). Free checks first: each half of the claim is
+    its own needed piece with at least one exact quote (two or more pieces, gold_mode all), and the expected answer opens with
+    Yes or No. A No then needs a quote that contradicts the claim, never silence: each span of the key (copies included, since
+    they are worded differently) is read in key order until one does. The claim is the question as asked. Returns (ok, reason
+    or note)."""
+    gold = row["gold"]
+    pieces = sorted({g.get("piece") for g in gold if g.get("piece") is not None})
+    if row.get("gold_mode") != "all" or len(pieces) < 2 or any(not any(exact_span(g, corpus) for g in gold if g.get("piece") == k)
+                                                               for k in pieces):
+        return False, "confirmation: a half of the claim has no proven piece"
+    said = confirmation.verdict(row["expected_answer"])
+    if said is None:
+        return False, "confirmation: answer is not a yes or no"
+    if said == "Yes":
+        return True, "Confirmation question: Yes."
+    for k in pieces:
+        for span in [g for g in gold if g.get("piece") == k and exact_span(g, corpus)]:
+            words = contradicting_quote(row["question"], span, corpus, mark)
+            if words:
+                return True, f"Confirmation question: No, contradicted by piece {k}: {words!r}."
+    return False, "confirmation: a No without a quote that contradicts the claim"
+
+
 def check_row(row, secs, corpus, pool, mark):
     """A composed row to a checked row, or (None, reason). A comparison first goes through the wording gate (wording.py): JEV is
     cheap, so a question that gives away its options or asks two in one is dropped before any paid check, and counted under its
-    reason. A kept comparison's note carries every angle's answer; a dropped one's answers are in the trace."""
+    reason. A kept comparison's note carries every angle's answer; a dropped one's answers are in the trace. A comparison the
+    gate's referee calls a confirmation question is tagged "confirmation" and kept only if its key passes confirmation_key."""
     if row["kind"] != "comparison":
         return check_composed(row, secs, corpus, pool, mark)
     ok, why, result = wording.gate(row["query"].strip(), mark.jev)
@@ -604,7 +657,15 @@ def check_row(row, secs, corpus, pool, mark):
     if not ok:
         return None, why
     built, why = check_composed(row, secs, corpus, pool, mark)
-    return ({**built, "note": f"{built['note']} {wording.summary(result)}"} if built else None), why
+    if not built:
+        return None, why
+    built = {**built, "note": f"{built['note']} {wording.summary(result)}"}
+    if wording.tagged(result):
+        ok, said = confirmation_key(built, corpus, mark)
+        if not ok:
+            return None, said
+        built = {**built, "tags": built["tags"] + [confirmation.TAG], "note": f"{built['note']} {said}"}
+    return built, why
 
 
 def check_rows(rows, one, rows_pool, spent=lambda: 0.0):

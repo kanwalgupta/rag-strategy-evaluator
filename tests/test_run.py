@@ -260,3 +260,76 @@ def test_report_shows_a_grading_check_corpus_without_a_recommendation(tmp_path):
     assert "## SQuAD: grading check, not used to pick a strategy" in text
     assert "| SQuAD (10) | 500-token chunks | keyword (BM25) | 90% | 90% | 0.90 |" in text
     assert "Recommended: " not in text.split("## SQuAD")[1] and "random" not in text.split("## SQuAD")[1]
+
+
+# --- confirmation questions: tagged by the question writer, counted Yes / No per group (DECISIONS 2026-11-09) ----------
+@pytest.mark.parametrize("answer, said", [("Yes.", "Yes"), ("  no, it does not", "No"), ("YES", "Yes"), ("No", "No"),
+                                          ("Not quite.", None), ("Nobody knows.", None), ("Maybe.", None), ("", None),
+                                          (None, None), ("It does. Yes.", None), ("Yesterday.", None)])
+def test_the_verdict_of_a_confirmation_answer_is_its_opening_yes_or_no(answer, said):
+    from evaluation import confirmation
+    assert confirmation.verdict(answer) == said
+
+
+def confirmation_questions():
+    tagged = lambda i, answer, source="hand-written": {"id": f"fa-{i}", "source": source, "tags": ["confirmation"],
+                                                       "expected_answer": answer, "gold": [GOLD]}
+    return [tagged(1, "Yes."), tagged(2, "No, it is not."), tagged(3, "Yes, both."), tagged(4, "Yes.", "llm-written"),
+            {"id": "fa-5", "source": "hand-written", "tags": ["paraphrase"], "expected_answer": "No.", "gold": [GOLD]},
+            {"id": "fa-6", "source": "hand-written", "tags": None, "expected_answer": "Yes.", "gold": [GOLD]}]
+
+
+def test_confirmation_questions_are_counted_yes_and_no_per_group():
+    from evaluation import confirmation
+    from evaluation.run import group_of
+    got = confirmation.counts(confirmation_questions(), group_of)
+    assert got == {"FastAPI hand-written": {"n": 3, "Yes": 2, "No": 1, "other": 0},
+                   "FastAPI llm-written": {"n": 1, "Yes": 1, "No": 0, "other": 0}}
+    assert confirmation.report_lines(got["FastAPI hand-written"]) == ["Confirmation questions: 3 (Yes 2, No 1)."]
+    assert confirmation.report_lines(got["FastAPI llm-written"]) == [
+        "Confirmation questions: 1 (Yes 1, No 0); a model that always answers the same would score 100% on these; "
+        "read their results with care."]
+    assert confirmation.report_lines({"n": 2, "Yes": 0, "No": 2, "other": 0})[0].endswith("read their results with care.")
+    assert confirmation.report_lines({"n": 3, "Yes": 1, "No": 1, "other": 1}) == ["Confirmation questions: 3 (Yes 1, No 1, other 1)."]
+    assert confirmation.report_lines(None) == [] and confirmation.report_lines({"n": 0, "Yes": 0, "No": 0, "other": 0}) == []
+
+
+def test_the_report_shows_the_yes_no_count_and_its_warning_under_each_group(tmp_path):
+    from evaluation import confirmation
+    from evaluation.run import ALL, group_of, recommend, write_report
+    recs, rows = [], []
+    for group in ("FastAPI hand-written", "FastAPI llm-written"):
+        mine = [{"corpus": "fastapi", "group": group, "kind": "how-to", "tags": "", "where": "code", "shape": "one place",
+                 "top5": x["budget"], **x} for x in _rows({("structure", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [0] * 10})]
+        rows += mine
+        recs += [{"corpus": "fastapi", "group": g, "n": 10, **o}
+                 for g in ([group] if group.endswith("llm-written") else [ALL, group])
+                 for o in recommend(mine, {("structure", "hybrid"): [25.0], ("size-500", "BM25"): [3.0]})]
+    counts = confirmation.counts(confirmation_questions(), group_of)
+    write_report(tmp_path / "REPORT.md", "dev", rows, recs, {}, {}, confirmations={"fastapi": counts})
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    hand, llm = text.split("## FastAPI docs: hand-written")[1], text.split("## FastAPI docs: llm-written")[1]
+    assert "Confirmation questions: 3 (Yes 2, No 1).\n" in hand.split("## ")[0] and "care" not in hand.split("## ")[0]
+    assert "Confirmation questions: 1 (Yes 1, No 0); a model that always answers the same would score 100%" in llm
+    assert "Confirmation questions: 4 (Yes 3, No 1)." in text.split("## FastAPI docs: all")[1].split("## ")[0]   # ALL: summed
+    write_report(tmp_path / "plain.md", "dev", rows, recs, {}, {})
+    assert "Confirmation" not in (tmp_path / "plain.md").read_text(encoding="utf-8")       # none tagged: no line
+
+
+def test_the_report_shows_the_count_for_a_grading_check_corpus_too(tmp_path):
+    from evaluation.run import write_report
+    rows = [{"corpus": "squad", "group": "SQuAD", "top5": v, **r} for r, v in
+            [(x, x["budget"]) for x in _rows({("size-500", "BM25"): [1] * 9 + [0]})]]
+    write_report(tmp_path / "REPORT.md", "dev", rows, [], {}, {},
+                 confirmations={"squad": {"SQuAD": {"n": 2, "Yes": 1, "No": 1, "other": 0}}})
+    assert "SQuAD: Confirmation questions: 2 (Yes 1, No 1)." in (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+
+
+def test_confirmation_questions_get_their_own_tag_table():
+    from evaluation.run import in_slice, make_slices
+    rows = [{"id": "qw-1", "group": "tool-written", "kind": "comparison", "where": "text", "shape": "several pieces", "tags": "confirmation"},
+            {"id": "qw-2", "group": "tool-written", "kind": "comparison", "where": "text", "shape": "several pieces",
+             "tags": "paraphrase;confirmation"},
+            {"id": "qw-3", "group": "tool-written", "kind": "comparison", "where": "text", "shape": "several pieces", "tags": ""}]
+    assert ("tag", "confirmation") in make_slices(rows)
+    assert [r["id"] for r in rows if in_slice(r, "tag", "confirmation")] == ["qw-1", "qw-2"]

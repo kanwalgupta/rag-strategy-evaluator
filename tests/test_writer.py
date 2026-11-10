@@ -56,7 +56,7 @@ def test_exact_copies_finds_every_place():
 
 def test_every_kind_and_trap_has_a_recipe():
     assert {r.kind for r in RECIPES} == KINDS
-    assert {t for r in RECIPES for t in r.tags} == TAGS
+    assert {t for r in RECIPES for t in r.tags} == TAGS - {"confirmation"}   # set by the comparison checks, not asked for by a recipe
     assert {r.outcome for r in RECIPES} == {"answer", "partly", "unanswerable", "false-premise"}
 
 

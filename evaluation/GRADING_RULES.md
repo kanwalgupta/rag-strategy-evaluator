@@ -24,7 +24,7 @@ Every row stores where its answer is: file name + start and end character positi
 |---|---|---|
 | Answerable (`type: lookup`) | The answer is in the files; its position is marked. | Scored. |
 | Unanswerable (`type: unanswerable`) | No file answers it. | Not scored for search — there is no right text to find. Counted separately. At the answer step (PR #4 and PR #5) the right reply is "not in the documents". |
-| Tagged kinds (`tags`) | Partly answerable, false premise, conflicting facts, exclusion ("but not…"), chronology, paraphrase (deliberately worded differently from the documents; 2026-10-24). | A tag doesn't change grading. It lets results be split by tag, to see which kinds a search method fails on. Partly answerable rows are scored on the part that is answered; false-premise rows are unanswerable. |
+| Tagged kinds (`tags`) | Partly answerable, false premise, conflicting facts, exclusion ("but not…"), chronology, paraphrase (deliberately worded differently from the documents; 2026-10-24), confirmation (states a claim to confirm or deny; 2026-11-09). | A tag doesn't change grading. It lets results be split by tag, to see which kinds a search method fails on. Partly answerable rows are scored on the part that is answered; false-premise rows are unanswerable. |
 
 **When is the answer found.** A returned chunk (or several together) must cover **at least half** of the marked answer's characters. If a question has more than one marked place, its `gold_mode` says whether **any one** is enough or **all** are needed.
 
@@ -66,7 +66,7 @@ The test I hold it to: someone else should be able to label questions and grade 
 - Every id is unique. Fields allowed: `id`, `question`, `type`, `source`, `split`, `gold`, `gold_mode`, `reference_answer`, `expected_answer`, and the optional `tags`, `note`, `kind`, `evidence` (verified passages behind a false premise or trap), `persona` (who the question writer wrote as) and `question_as_typed` (the original wording before spelling fixes). Anything else is an error.
 - `split` is `dev` or `holdout` on every row.
 - Every row has a non-empty `expected_answer`.
-- `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written`, `llm-written` or `ragas-written` (the question writer's); every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`, `paraphrase`; a `kind` is one of `fact`, `exact term`, `how-to`, `why`, `yes/no`, `list`, `comparison`, `chained`.
+- `type` is `lookup` or `unanswerable`; `source` is `squad_v2`, `hand-written`, `llm-written` or `ragas-written` (the question writer's); every tag is one of `partly-answerable`, `false-premise`, `conflicting`, `exclusion`, `chronology`, `paraphrase`, `confirmation` (a question that states a claim and asks the reader to confirm or deny it; set by the question writer, 2026-11-09); a `kind` is one of `fact`, `exact term`, `how-to`, `why`, `yes/no`, `list`, `comparison`, `chained`.
 - piece numbers appear only in "all" rows, then on every span, as whole numbers from 1 with at least two different pieces; every evidence span's text equals the file at its positions.
 - A row is `type: "unanswerable"` exactly when `gold` is empty, and exactly when `reference_answer` is `"NOT IN CORPUS"`.
 - Every gold `doc` is a file in the corpus, and every gold span has `0 <= start < end <= length of the file`.
@@ -224,7 +224,7 @@ The next five are kinds of questions, not kinds of search results. They matter m
    - `type` — `lookup` or `unanswerable`.
    - `source` — `squad_v2`, `hand-written` or `llm-written`.
    - `split` — `dev` or `holdout` (section 2); assigned by the seeded rule, never by hand.
-   - `tags` — optional list, for the question kinds in edge cases 11–15.
+   - `tags` — optional list, for the question kinds in edge cases 11–15, and `confirmation` for a question that states a claim and asks the reader to confirm or deny it (its expected answer opens with Yes or No).
    - `kind` — what the question asks for (fact, exact term, how-to, why, yes/no, list, comparison, chained); on FastAPI rows (`fa-NNN`, in `evaluation/fastapi/questions.jsonl`), proposed by Claude and confirmed by Kanwal.
    - `gold` — list of `{doc, start, end}`; empty for unanswerable. When a row has more than one span, each span also stores its own `text` (exactly `file_text[start:end]`), because different copies are worded differently.
    - `gold_mode` — written only when the row has more than one span.
@@ -256,7 +256,7 @@ Example rows:
 
 ## 9. Built and not built yet (keep this list exact)
 
-As of 2026-11-09. Every code change updates this list in the same commit.
+As of 2026-11-10. Every code change updates this list in the same commit.
 
 **Built and tested** (`evaluation/grader.py`, `chunker.py`, `parse.py`, `search.py`, `tokens.py`, `splits.py`, `run.py`, `answers.py`, `label.py`, `judge.py`, `answer_scores.py`, `pool.py`, `site.py` and the question writer in `evaluation/writer/`; tests in `tests/`):
 - covered characters, the half rule, fully covered (section 4)
@@ -284,6 +284,7 @@ As of 2026-11-09. Every code change updates this list in the same commit.
 - fast and full mode (`python -m evaluation.run --config <file> --mode fast|full`, `evaluation/full.py`): fast is retrieval only; full adds answers for every question x compared setup and the judge, into one results folder and one REPORT.md, after printing the estimated cost and refusing unless `spending.budget_usd` covers it; verdicts saved as they arrive and the answers when the writing step ends (also when an account refusal stops it), account refusals stop at once, `--resume` pays only for what is missing (also after a crash: the folder is marked resumable before any paid step)
 - the winning-configuration file: `winning_config.toml` in the results folder of a config run, the input config with search narrowed to the recommended chunking + method (picked by the existing rule on all answerable questions together when there are several groups, or on `report.pick_group`; each group's own pick listed), its score, the margin-of-error verdict and the results folder as comments; fed back in, it runs
 - the wording gate for several-page comparison questions (`evaluation/writer/wording.py`, wired in `compose.check_row`): JEV answers 3 yes/no angles for "gives away its options" and 1, chosen by measurement on 45 blind-labeled questions, for "asks two questions in one"; more than half yes rejects, more than half no clears, a tie or missing replies is undecided and also rejects under its own reason; a kept row's note and the trace hold every angle's answer. Measured against 22 reviewed comparison questions (`wording_measure.py`, 2026-11-09): agreement 18 of 19 and 13 of 15, as good as or better than one broad question; results in DECISIONS
+- confirmation questions (2026-11-10, tested on fake replies only; no paid run yet): the same JEV call asks one more yes/no question (`prompts/wording_confirmation_v1.txt`); yes tags a kept comparison `confirmation` and never rejects. A tagged row is kept only if its key passes (`compose.confirmation_key`): at least two pieces in an "all" key, each with a span equal to the file's text; an expected answer opening with Yes or No; and for a No, a span Sonnet says contradicts the claim (`prompts/compose_contradicts_claim_v1.txt`), its quoted words checked in Python to be in that span. Otherwise the row is rejected under its own counted reason. REPORT.md shows each group's confirmation questions as Yes / No, with a warning when all are the same; the per-tag tables show their search scores. The checker exam (`evaluation/writer/exam.py`) scores the gate, tag included, on the local exam files per label and per part (reviews 1-3, cmp4); built and tested on fake replies, not run
 - the results page: `evaluation/site.py` builds one static `site/index.html` from results folders (every number read from the files, each table naming its source); `.github/workflows/pages.yml` deploys it on manual dispatch once the repo is public
 - pooled judgments in the scoring: `evaluation/pool.py` is built and was tried on a sample of 11 generated several-page questions (2026-11-09): it judges every passage the nine setups hand over that lacks a needed piece and writes the found places into a separate `*_pooled.jsonl` file.
 
@@ -297,6 +298,7 @@ As of 2026-11-09. Every code change updates this list in the same commit.
 - picking the winner on the answer score (needs a tie rule; full mode picks on the search score and shows the answer scores beside it)
 - timing the unanswerable questions (speed is measured on the answerable ones; section 6)
 - the wording gate for the one-page comparison recipe (`mark.build_row`); the gate's effect on a fresh sample of comparison questions against the 70% bar (not run yet)
+- the confirmation tag and checks on a real run, and the checker exam run for real (both paid); pooling of missing copies for confirmation questions; the confirmation tag outside comparison questions
 - the judge run with Gemini 3.8 Flash (Google overloaded on 2026-11-09)
 - pooling: the run reading pooled keys, pooling the checked FastAPI and SQuAD sets, and a check of the judge's yes and no answers against a person's
 - the run command repeating the loading checks of section 1 for the built-in corpora (today `check_questions.py` does them; a config run's own questions file is checked with the same rules before scoring)
