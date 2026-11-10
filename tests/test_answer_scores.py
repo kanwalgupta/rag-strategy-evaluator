@@ -183,6 +183,15 @@ def test_folder_spend_adds_every_trace_file_of_a_resumed_run(tmp_path):
     assert s.folder_spend(tmp_path).dollars() == pytest.approx(4.0)
 
 
+def test_folder_spend_reads_a_trace_a_crash_cut_off(tmp_path):
+    """The trace of a killed run can end in half a line; the resumed run's report reads every trace of the folder, so that
+    half line must not stop it (the results page reads the traces of a run still writing too)."""
+    (tmp_path / "traces").mkdir()
+    full_line = json.dumps({"event": "judge", "model": "gemini-4-argon", "tokens_in": 1_000_000, "tokens_out": 0})
+    (tmp_path / "traces" / "killed.jsonl").write_text(full_line + "\n" + full_line[:25], encoding="utf-8")
+    assert s.folder_spend(tmp_path).dollars() == pytest.approx(2.0)
+
+
 def test_estimate_and_folder_spend_by_hand(tmp_path):
     rows = [row(i, f"q{i}") for i in range(1, 21)] + [row(21, "q21", answer=None)]
     todo, repeats, dollars = s.estimate(rows, done={1: 1, 2: 1}, repeats_done={1: 1}, share=0.1)

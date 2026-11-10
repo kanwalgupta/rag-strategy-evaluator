@@ -53,11 +53,15 @@ def saved(path, repeats=1):
     (no newline at its end) is not a verdict: that answer is judged again."""
     done = {}
     if path.exists():
-        finished = path.read_text(encoding="utf-8").split("\n")[:-1]
-        for line in map(json.loads, filter(str.strip, finished)):
+        for line in finished_lines(path):
             if good(line["verdict"]) is not None and len(line["verdict"].get("runs", [1])) >= repeats:
                 done[line["item"]] = line["verdict"]
     return done
+
+
+def finished_lines(path):
+    """A JSONL file's lines that end in a newline, read as JSON: the piece after the last newline may be half written."""
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")[:-1] if line.strip()]
 
 
 def saver(path, rows):
@@ -124,10 +128,11 @@ def repeat_check(ask, rows, verdicts, audience, share=REPEAT_SHARE, seed=42, mod
 
 
 def folder_spend(out):
-    """Every dollar spent in a run folder, from the token counts in all its traces (a resumed run adds a trace file)."""
+    """Every dollar spent in a run folder, from the token counts in all its traces (a resumed run adds a trace file). A line
+    a crash cut off has no token counts yet and is skipped."""
     spend = Spend()
     for path in sorted((out / "traces").glob("*.jsonl")):
-        for line in map(json.loads, open(path, encoding="utf-8")):
+        for line in finished_lines(path):
             if line.get("event") == "judge" and line.get("model") in PRICES:
                 spend.add(line["model"], line.get("tokens_in") or 0, line.get("tokens_out") or 0)
     return spend
