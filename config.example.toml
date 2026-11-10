@@ -37,8 +37,10 @@ split = "dev"
 # a paragraph, list, table or code block (at most 500 tokens).
 chunkings = ["size-500", "size-200", "structure"]
 # How chunks are found for a question. "BM25": keyword search. "bge-small": search by meaning (a local model, free).
-# "hybrid": both merged. "random": a random order, a ruler check that shows what luck scores; never recommended.
-methods = ["random", "BM25", "bge-small", "hybrid"]
+# "hybrid": both merged. "rerank": hybrid's top candidates reordered by a re-ranker model that reads the question
+# with each chunk (local, free, slower). "random": a random order, a ruler check that shows what luck scores; never
+# recommended.
+methods = ["random", "BM25", "bge-small", "hybrid", "rerank"]
 # The main score: is the answer inside the first this-many tokens of search results, about what an AI answer-writer
 # reads? The same amount of text for every chunking, so big and small chunks compete fairly.
 budget_tokens = 2000
@@ -50,6 +52,13 @@ embedding_model = "BAAI/bge-small-en-v1.5"
 embedding_revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
 # Whose tokens the budget counts: the answer-writer's (an OpenAI model name; its tokenizer is public and works offline).
 budget_tokenizer = "gpt-4o-mini"
+# The re-ranker of "rerank", pinned to one version. Two are built: "BAAI/bge-reranker-base" at
+# "2cfc18c9415c912f9d8155881c133215df768a70" (the default; about 4-8 seconds per question on a laptop CPU), and the
+# larger "BAAI/bge-reranker-v2-m3" at "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e" (about 3x slower).
+rerank_model = "BAAI/bge-reranker-base"
+rerank_revision = "2cfc18c9415c912f9d8155881c133215df768a70"
+# How many of hybrid's first chunks the re-ranker reorders (1 to 50); the rest of hybrid's list follows unchanged.
+rerank_candidates = 20
 
 [report]
 # Which questions the winning configuration is picked on. Leave it "" to pick on all answerable questions together

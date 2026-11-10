@@ -8,8 +8,9 @@
 #                                                   judge (paid; evaluation/full.py), all in one results folder
 # --mode fast (the default) is the retrieval scores only: local and free (DECISIONS 2026-10-28, 2026-11-09).
 # For each corpus that has answerable questions and each chunking (500 tokens, 200 tokens, structure), it runs random /
-# BM25 / bge-small / hybrid, grades every ranked list, and prints tables split by group, by where the answer sits, by
-# question kind and by tag, with each method compared to BM25 question by question, and search speed. Results go to results/.
+# BM25 / bge-small / hybrid / rerank (hybrid's top 20 reordered by a local re-ranker model), grades every ranked list,
+# and prints tables split by group, by where the answer sits, by question kind and by tag, with each method compared to
+# BM25 question by question, and search speed. Results go to results/.
 import argparse
 import csv
 import json
@@ -26,7 +27,9 @@ from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokeniz
 from evaluation.grader import (answer_location, found_at_k, found_within_budget, is_fully_covered, is_touched,
                                reciprocal_rank, share_at_k)
 from evaluation.parse import READABLE, parse, unreadable
-from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, HybridSearch, random_search
+from evaluation.search import (LIST_LENGTH, QUERY_INSTRUCTION, RERANK_CANDIDATES, RERANK_MAX_LENGTH, RERANK_MAX_LENGTHS,
+                               RERANK_MODEL, RERANK_REVISION, BM25Search, EmbeddingSearch, HybridSearch, RerankSearch,
+                               load_reranker, random_search)
 from evaluation.tokens import GENERATOR, GeneratorTokens
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,12 +41,14 @@ CORPORA = {"squad": (SQUAD, QUESTION_FILES), "fastapi": (FASTAPI, ["questions.js
 GROUPS = {"sq": "SQuAD", "hw": "hand-written", "ec": "edge-case", "fa": "FastAPI", "qw": "tool-written"}   # edge cases are kept apart
 SPLIT_BY_SOURCE = {"fa"}                              # one file, two writers: Kanwal's and LLM-written questions compared
 CHUNKINGS = {"size-500": ("size", 500), "size-200": ("size", 200), "structure": ("structure", 500)}
-METHODS = ["random", "BM25", "bge-small", "hybrid"]
+METHODS = ["random", "BM25", "bge-small", "hybrid", "rerank"]
+RERANK = {"model": RERANK_MODEL, "revision": RERANK_REVISION, "candidates": RERANK_CANDIDATES}   # the default run's
 KS = [1, 3, 5, 10]
 OVERLAP = 0.10
 BUDGET = 2000                                         # tokens the generator reads (GRADING_RULES section 6)
 TOO_FEW = 5                                           # groups smaller than this are shown as "too few to compare"
 SPEED_ROUNDS = 5                                      # timed rounds after one discarded warm-up (Marina, PR #3)
+SLOW = {"rerank"}                                     # seconds per question on a CPU: one timed round (time_once)
 GRADING_CHECK = {"squad"}                             # proves the grading, never picks a strategy (Marina, PR #3)
 ALL = "all"                                           # a config run's group of every answerable question (DECISIONS 2026-11-09)
 
@@ -120,7 +125,8 @@ def unanswerable_counts(questions, group=group_of):
 
 
 CHUNKING_NAMES = {"size-500": "500-token chunks", "size-200": "200-token chunks", "structure": "structure chunks"}
-METHOD_NAMES = {"BM25": "keyword (BM25)", "bge-small": "meaning (bge-small)", "hybrid": "hybrid (keyword + meaning)"}
+METHOD_NAMES = {"BM25": "keyword (BM25)", "bge-small": "meaning (bge-small)", "hybrid": "hybrid (keyword + meaning)",
+                "rerank": "hybrid + re-ranker"}
 HOW_TO_READ = """## How to read this
 
 Each question has its answer marked in the documents. A search method returns a ranked list of text chunks; the
@@ -137,9 +143,10 @@ question counts as **found** when the returned text holds at least half of the m
 - **Won / lost**: questions this setup found within the budget and the best didn't, and the other way round.
 - **Recommended**: the setup with the best main score (then higher MRR, then faster).
 - **Speed**: the median search time across {rounds} timed rounds after a discarded warm-up round, with the fastest and
-  slowest round in brackets.
+  slowest round in brackets. Re-ranking takes seconds per question, so it is timed in one round (after a warm-up call).
 - **Cheaper alternative**: a setup not clearly worse than the recommended one and at least twice as fast in every
-  round. Information only. Search speeds here are a few to ~30 ms, small next to an AI writing an answer (seconds).
+  round. Information only. Search speeds here are a few to ~100 ms, small next to an AI writing an answer (seconds);
+  re-ranking takes seconds itself.
   All methods run locally, cost $0.
 - **Where the answer sits**: the document element holding the marked answer (text, code, list, table, box);
   **mixed** = an answer whose pieces sit in different element types, e.g. a sentence and a code block.
@@ -310,6 +317,19 @@ def time_searches(searches, args, rounds=SPEED_ROUNDS):
     return kept
 
 
+def time_once(search, inputs):
+    """A search too slow to repeat (SLOW): one warm-up call on the first question, discarded, then one timed call per
+    question, whose ranked list is also the one graded. Returns ([ranked list per question], [ms per question])."""
+    if inputs:
+        search(inputs[0])
+    ranked, ms = [], []
+    for x in inputs:
+        t0 = time.perf_counter()
+        ranked.append(search(x))
+        ms.append(1000 * (time.perf_counter() - t0))
+    return ranked, ms
+
+
 def recommend(rows, speed_rounds):
     """Pick the configuration (chunking + method) for one group of questions (DECISIONS 2026-10-24):
     1. main score = found within the text budget (the same amount of text from every chunking: fair);
@@ -431,8 +451,9 @@ def default_plan(args):
     if not any(q["gold"] for qs in work.values() for q in qs):
         raise SystemExit(f"No answerable questions in the {args.split} split: nothing to score.")
     return {"split": args.split, "chunkings": list(CHUNKINGS) if args.chunking == "all" else [args.chunking],
-            "methods": METHODS, "ks": KS, "budget": BUDGET, "tokenizer": GENERATOR, "results": ROOT / "results",
-            "folder": args.split, "grading_check": GRADING_CHECK, "settings": None,
+            "methods": [m for m in METHODS if m in (args.methods or METHODS)], "ks": KS, "budget": BUDGET,
+            "tokenizer": GENERATOR, "results": ROOT / "results",
+            "folder": args.split, "grading_check": GRADING_CHECK, "settings": None, "rerank": RERANK,
             "corpora": {c: {"docs": CORPORA[c][0] / "docs", "files": [CORPORA[c][0] / f for f in CORPORA[c][1]],
                             "questions": work[c], "group": group_of} for c in corpora}}
 
@@ -455,6 +476,7 @@ def config_plan(path):
             "ks": s["ks"], "budget": s["budget_tokens"], "tokenizer": s["budget_tokenizer"],
             "results": Path(settings["report"]["results_folder"]), "folder": f"{c['name']}_{c['split']}",
             "grading_check": set(), "settings": settings, "config": Path(path).resolve(), "all_group": True,
+            "rerank": {"model": s["rerank_model"], "revision": s["rerank_revision"], "candidates": s["rerank_candidates"]},
             "corpora": {c["name"]: {"docs": Path(c["documents"]), "files": [Path(c["questions"])], "questions": questions,
                                     "group": group_by_source(c["name"], questions)}}}
 
@@ -555,6 +577,8 @@ def main(argv=None):
     ap.add_argument("--split", choices=["dev", "holdout"])
     ap.add_argument("--corpus", choices=["all"] + list(CORPORA))
     ap.add_argument("--chunking", choices=["all"] + list(CHUNKINGS))
+    ap.add_argument("--methods", nargs="+", choices=METHODS,
+                    help="only these searches (default: all); e.g. CI leaves out rerank, whose model is a large download")
     ap.add_argument("--config", help="a TOML file naming your documents folder, questions file and settings "
                                      "(config.example.toml); the other options then come from it")
     ap.add_argument("--mode", choices=["fast", "full"], default="fast",
@@ -567,8 +591,9 @@ def main(argv=None):
     if args.resume and args.mode != "full":
         ap.error("--resume finishes a stopped full run: use it with --mode full")
     if args.config:
-        if args.split or args.corpus or args.chunking:
-            ap.error("--config names the split, corpus and chunkings itself: use it without --split, --corpus, --chunking")
+        if args.split or args.corpus or args.chunking or args.methods:
+            ap.error("--config names the split, corpus, chunkings and methods itself: use it without --split, --corpus, "
+                     "--chunking, --methods")
         plan = config_plan(args.config)
     else:
         args.split, args.corpus, args.chunking = args.split or "dev", args.corpus or "all", args.chunking or "all"
@@ -591,6 +616,8 @@ def run(plan):
                          "name. Use an OpenAI model name such as gpt-4o-mini.") from None
     per_question, summary, speed, settings_chunks, recommendations, skipped_by_corpus = [], [], [], {}, [], {}
     unread_by_corpus = {}
+    rr = plan.get("rerank", RERANK)
+    reranker = load_reranker(rr["model"], rr["revision"]) if "rerank" in methods else None   # once: a large model
     print(f"Results: {split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
           f" fully / touched = every needed piece fully / at least partly in the top 10; pieces = average share of needed"
           f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {budget} {gen.name}"
@@ -619,17 +646,24 @@ def run(plan):
             chunks, _ = chunk_corpus(folder, tok, size, OVERLAP, method=method)
             settings_chunks[f"{corpus}/{chunking}"] = len(chunks)
             bm25 = BM25Search(chunks)
-            bge = EmbeddingSearch(chunks) if {"bge-small", "hybrid"} & set(methods) else None   # the model is slow to load
+            bge = EmbeddingSearch(chunks) if {"bge-small", "hybrid", "rerank"} & set(methods) else None   # slow to load
             searches = {"random": lambda q: random_search(q["id"], chunks), "BM25": lambda q: bm25.search(q["question"]),
                         "bge-small": lambda q: bge.search(q["question"]),
-                        "hybrid": HybridSearch(bm25, bge).search}
+                        "hybrid": HybridSearch(bm25, bge).search,
+                        "rerank": RerankSearch(HybridSearch(bm25, bge), reranker, rr["candidates"]).search}
             searches = {m: searches[m] for m in methods}
             inputs = {m: [q if m in ("random", "BM25", "bge-small") else q["question"] for q in answerable] for m in methods}
-            times = time_searches(searches, inputs)
+            fast = [m for m in methods if m not in SLOW]
+            times = time_searches({m: searches[m] for m in fast}, {m: inputs[m] for m in fast}) if fast else {}
+            once = {}
+            for m in methods:
+                if m in SLOW:                                          # one timed round, its lists graded
+                    once[m], ms = time_once(searches[m], inputs[m])
+                    times[m] = [ms] * SPEED_ROUNDS                     # the same round in every slot recommend() compares
             rows = []
             for i, q in enumerate(answerable):
                 for m in methods:
-                    ranked = searches[m](inputs[m][i])
+                    ranked = once[m][i] if m in once else searches[m](inputs[m][i])
                     rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of_q(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
                                  "shape": answer_shape(q), "where": where[q["id"]], "method": m,
@@ -644,13 +678,14 @@ def run(plan):
                     for s in print_table(f"{label} = {value}", part, methods, ks):
                         summary.append({"corpus": corpus, "chunking": chunking, **s})
             per_round = {m: [statistics.median(r) for r in rounds] for m, rounds in times.items()}
-            pooled = {m: sorted(x for r in rounds for x in r) for m, rounds in times.items()}
+            pooled = {m: sorted(x for r in (rounds[:1] if m in once else rounds) for x in r) for m, rounds in times.items()}
             line = ", ".join(f"{m} {statistics.median(per_round[m]):.1f} ms (p99 {t[max(0, math.ceil(0.99 * len(t)) - 1)]:.1f})"
                              for m, t in pooled.items())
-            print(f"  search time per question, median over {SPEED_ROUNDS} rounds (p99): {line}; cost $0 (all local)")
+            print(f"  search time per question, median over {SPEED_ROUNDS} rounds (p99): {line}; cost $0 (all local)"
+                  + "".join(f"; {m}: one timed round (too slow to repeat)" for m in once))
             speed += [{"corpus": corpus, "chunking": chunking, "method": m, "median_ms": statistics.median(per_round[m]),
                        "fastest_round_ms": min(per_round[m]), "slowest_round_ms": max(per_round[m]),
-                       "p99_ms": t[max(0, math.ceil(0.99 * len(t)) - 1)], "rounds": SPEED_ROUNDS}
+                       "p99_ms": t[max(0, math.ceil(0.99 * len(t)) - 1)], "rounds": 1 if m in once else SPEED_ROUNDS}
                       for m, t in pooled.items()]
             speed_rounds.update({(chunking, m): v for m, v in per_round.items()})
 
@@ -693,6 +728,9 @@ def run(plan):
                 "budget_tokenizer": gen.name, "embedding_model": MODEL, "model_revision": MODEL_REVISION,
                 "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
                 "hybrid": "reciprocal rank fusion of BM25 and bge-small, k=60, equal say", "random_seed": 42,
+                "rerank": (f"hybrid's top {rr['candidates']} reordered by {rr['model']} at revision {rr['revision']} "
+                           f"(cross-encoder, raw scores, at most {RERANK_MAX_LENGTHS.get(rr['model'], RERANK_MAX_LENGTH)} "
+                           "tokens per pair), then the rest of hybrid's list" if "rerank" in methods else "not run"),
                 "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
                 "speed": f"1 warm-up round discarded, {SPEED_ROUNDS} timed rounds, median per round",
                 "grading_check_corpora": sorted(plan["grading_check"]),

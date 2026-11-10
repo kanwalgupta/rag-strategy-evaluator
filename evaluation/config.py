@@ -26,12 +26,15 @@ DEFAULTS = {
     },
     "search": {
         "chunkings": ["size-500", "size-200", "structure"],
-        "methods": ["random", "BM25", "bge-small", "hybrid"],
+        "methods": ["random", "BM25", "bge-small", "hybrid", "rerank"],
         "budget_tokens": 2000,
         "ks": [1, 3, 5, 10],
         "embedding_model": "BAAI/bge-small-en-v1.5",
         "embedding_revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
         "budget_tokenizer": "gpt-4o-mini",
+        "rerank_model": "BAAI/bge-reranker-base",
+        "rerank_revision": "2cfc18c9415c912f9d8155881c133215df768a70",
+        "rerank_candidates": 20,
     },
     "report": {
         "pick_group": "",                             # "" = all answerable questions together (DECISIONS 2026-11-09)
@@ -66,7 +69,9 @@ DEFAULTS = {
 PATHS = {("corpus", "documents"), ("corpus", "questions"), ("report", "results_folder"), ("generator", "prompt"),
          ("judge", "faithful_prompt"), ("judge", "correct_prompt")}
 CHUNKINGS = ["size-500", "size-200", "structure"]     # the built ones (evaluation/run.py CHUNKINGS)
-METHODS = ["random", "BM25", "bge-small", "hybrid"]   # the built ones (evaluation/run.py METHODS)
+METHODS = ["random", "BM25", "bge-small", "hybrid", "rerank"]   # the built ones (evaluation/run.py METHODS)
+RERANK_MODELS = {"BAAI/bge-reranker-base": "2cfc18c9415c912f9d8155881c133215df768a70",    # the pinned ones
+                 "BAAI/bge-reranker-v2-m3": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"}   # (evaluation/search.py)
 LIST_LENGTH = 50                                      # a search returns at most 50 chunks (evaluation/search.py)
 SPLITS = ["dev", "holdout"]
 RENAMED = {"judge.mode": "judge.runs (1 = one judgment per answer with the repeat check, 3 = three with a majority)",
@@ -171,6 +176,12 @@ def problems(s):
             se["embedding_revision"] != DEFAULTS["search"]["embedding_revision"]:
         out.append(f"search.embedding_model: only {DEFAULTS['search']['embedding_model']} at revision "
                    f"{DEFAULTS['search']['embedding_revision']} is built; a second embedding model is planned")
+    if not (isinstance(se["rerank_model"], str) and RERANK_MODELS.get(se["rerank_model"]) == se["rerank_revision"]):
+        out.append("search.rerank_model and search.rerank_revision must be one of the pinned pairs: "
+                   + "; ".join(f"{m} at {r}" for m, r in RERANK_MODELS.items()))
+    n = se["rerank_candidates"]
+    if not (isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= LIST_LENGTH):
+        out.append(f"search.rerank_candidates must be a whole number from 1 to {LIST_LENGTH}")
     for section, key in [("search", "budget_tokenizer"), ("generator", "model"), ("judge", "model"), ("judge", "audience")] + \
                         [("question_writer", k) for k in DEFAULTS["question_writer"]]:
         if isinstance(s[section][key], str) and not text(section, key):

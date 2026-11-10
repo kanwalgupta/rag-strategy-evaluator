@@ -2,7 +2,8 @@
 # model and the token counter's file downloaded at build time, so a run needs no setup (Marina's timeline, DECISIONS 2026-11-08).
 #   docker build -t rag-eval .
 #   docker run --rm rag-eval                                   tests, question checks and a small SQuAD run (what CI runs)
-#   docker run --rm rag-eval python -m evaluation.run          the full search comparison on the dev questions
+#   docker run --rm rag-eval python -m evaluation.run          the full search comparison on the dev questions (its
+#                                                              rerank method downloads its re-ranker model, about 1 GB, at run time)
 # No API key is ever copied in (.dockerignore); the paid answer step runs only where a key is given at run time.
 FROM python:3.12-slim
 
