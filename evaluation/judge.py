@@ -37,6 +37,12 @@ AT_ONCE = 8                                           # calls in flight
 CALL_SECONDS, TRIES = 180, 6                          # one Gemini call's time limit, and tries before it counts as missing
 NOT_INDEPENDENT = {3}                                 # item 3 was Claude's worked example before Kanwal labeled it (log, 2026-11-08)
 GRADES = ["wrong", "partly", "correct"]               # in order, so a three-way split takes the middle one
+ACCOUNT_WORDS = ("spending cap", "spend cap", "outstanding balance", "prepay", "credit balance", "credits")
+
+
+class AccountError(RuntimeError):
+    """The provider refuses for the account (no credit left, a spend cap, a bad key). Retrying can't help, so the run stops at
+    once and keeps what it has (2026-11-09: an empty prepaid balance was answered 'HTTP 429' and retried for 50 minutes)."""
 
 
 class Claim(BaseModel):
@@ -243,14 +249,22 @@ def make_ask(spend):
                 r = json.load(urllib.request.urlopen(req, timeout=CALL_SECONDS))
                 break
             except urllib.error.HTTPError as e:                    # busy (Gemini 3.8 Flash answered 503 'high demand', 2026-11-09)
+                try:
+                    detail = e.read().decode("utf-8", "replace")[:500]
+                except Exception:
+                    detail = ""
+                error = f"HTTP {e.code}: {detail}"                 # Google's reason goes into the trace, not only the code
+                if e.code in (401, 403) or (e.code == 429 and any(w in detail.lower() for w in ACCOUNT_WORDS)):
+                    trace.record("judge call stopped", model=model, error=error, prompt=user)
+                    raise AccountError(error) from None
                 if e.code not in (429, 500, 503):
+                    trace.record("judge call failed", model=model, error=error, prompt=user)
                     raise
-                error = f"HTTP {e.code}"
             except (OSError, http.client.HTTPException, ValueError) as e:   # hung, dropped (RemoteDisconnected, 2026-11-09)
                 error = type(e).__name__                                    # or cut-off replies are retried, not fatal
             time.sleep(min(60, 2 ** attempt))
         if r is None:                                              # kept as a missing verdict and counted, never a crash
-            trace.record("judge call failed", model=model, error=error, tries=TRIES, prompt=user)
+            trace.record("judge call failed", model=model, error=error[:500], tries=TRIES, prompt=user)
             return None
         u = r.get("usageMetadata", {})
         out = u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)
@@ -271,7 +285,12 @@ def make_ask(spend):
             r = claude.messages.parse(model=model, max_tokens=16000, system=system, messages=[{"role": "user", "content": user}],
                                       output_format=schema, output_config={"effort": "high"})
         except anthropic.APIError as e:
-            trace.record("judge call failed", model=model, error=f"{type(e).__name__}: {e}"[:300], prompt=user)
+            error = f"{type(e).__name__}: {e}"[:500]
+            if isinstance(e, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)) or \
+                    any(w in str(e).lower() for w in ACCOUNT_WORDS):
+                trace.record("judge call stopped", model=model, error=error, prompt=user)
+                raise AccountError(error) from None
+            trace.record("judge call failed", model=model, error=error, prompt=user)
             return None
         spend.add(model, r.usage.input_tokens, r.usage.output_tokens)
         parsed = None if r.stop_reason in ("refusal", "max_tokens") else r.parsed_output

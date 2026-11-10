@@ -1,4 +1,7 @@
 # Answer scores per setup with fake judge replies: no model is called, nothing is paid. Every number is checked by hand.
+import json
+import sys
+
 import pytest
 
 from evaluation import answer_scores as s
@@ -87,6 +90,92 @@ def test_report_warns_below_the_bar(tmp_path):
     assert "**Warning:** below 90%" in text and "| size-500 + BM25 | 1 | 1 | 100% |" in text
     s.report(rows, v, {"n": 10, "faithful_match": 0.95, "correct_match": 0.95}, Spend(), tmp_path, "x")
     assert "Warning" not in (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+
+
+def counting_ask(refuse_after=None):
+    """A fake judge that counts its calls and, after `refuse_after` calls, answers like an empty account."""
+    calls = []
+
+    def ask(model, system, user, schema):
+        if refuse_after is not None and len(calls) >= refuse_after:
+            raise s.AccountError("HTTP 429: monthly spending cap")
+        calls.append(schema)
+        return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict="correct")
+    return ask, calls
+
+
+def test_a_stopped_run_keeps_every_paid_verdict_and_a_resume_pays_only_for_the_rest(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "AT_ONCE", 1)                   # one answer at a time, so the stop point is fixed
+    rows = [row(i, f"q{i}") for i in range(1, 21)]
+    path = tmp_path / "verdicts.jsonl"
+    ask, calls = counting_ask(refuse_after=12)          # the account runs dry after 6 answers (2 calls each)
+    stopped = []
+    first = s.judge_all(ask, rows, "x", budget=5, spend=Spend(), done=s.saved(path), save=s.saver(path, rows), stopped=stopped)
+    paid = {i for i, v in first.items() if s.good(v) is not None}
+    assert stopped == ["HTTP 429: monthly spending cap"]   # asked once more after the money ran out, then no more
+    assert len(paid) == 6 and set(s.saved(path)) == paid   # every verdict paid for is on disk
+    ask, calls = counting_ask()
+    second = s.judge_all(ask, rows, "x", budget=5, spend=Spend(), done=s.saved(path), save=s.saver(path, rows))
+    assert len(calls) == 2 * 14                             # only the 14 missing answers are asked
+    assert all(s.good(v) == 1 for v in second.values()) and len(s.saved(path)) == 20
+
+
+def test_the_resumed_repeat_check_picks_the_same_answers_and_reuses_them(tmp_path):
+    rows = [row(i, f"q{i}") for i in range(1, 41)]
+    verdicts = {i: verdict("yes", "correct") for i in range(1, 41)}
+    path = tmp_path / "repeat_verdicts.jsonl"
+    ask, calls = counting_ask()
+    first = s.repeat_check(ask, rows, verdicts, "x", share=0.1, done=s.saved(path), save=s.saver(path, rows))
+    assert first["n"] == 4 and len(calls) == 8
+    ask, calls = counting_ask()
+    again = s.repeat_check(ask, rows, verdicts, "x", share=0.1, done=s.saved(path), save=s.saver(path, rows))
+    assert again["items"] == first["items"] and calls == []
+
+
+def test_saved_skips_unjudged_lines_and_the_last_line_wins(tmp_path):
+    path = tmp_path / "verdicts.jsonl"
+    lines = [{"item": 1, "verdict": None}, {"item": 2, "verdict": verdict("yes", None)},
+             {"item": 3, "verdict": verdict("no", "wrong")}, {"item": 3, "verdict": verdict("yes", "correct")}]
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+    assert s.saved(path) == {3: verdict("yes", "correct")} and s.saved(tmp_path / "none.jsonl") == {}
+
+
+def test_estimate_and_folder_spend_by_hand(tmp_path):
+    rows = [row(i, f"q{i}") for i in range(1, 21)] + [row(21, "q21", answer=None)]
+    todo, repeats, dollars = s.estimate(rows, done={1: 1, 2: 1}, repeats_done={1: 1}, share=0.1)
+    assert (todo, repeats) == (18, 1) and dollars == pytest.approx(19 * s.COST_PER_ANSWER)
+    (tmp_path / "traces").mkdir()
+    events = [{"event": "judge", "model": "gemini-4-argon", "tokens_in": 1_000_000, "tokens_out": 0},
+              {"event": "judge call failed", "model": "gemini-4-argon"},
+              {"event": "judge", "model": "gemini-4-argon", "tokens_in": 0, "tokens_out": 100_000}]
+    (tmp_path / "traces" / "a.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+    assert s.folder_spend(tmp_path).dollars() == pytest.approx(2.0 + 1.0)        # $2 per million in, $10 per million out
+
+
+def test_main_stops_on_an_empty_account_then_resumes(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "AT_ONCE", 1)
+    rows = [row(i, f"q{i}", setup) for i, setup in enumerate(s.setups(), 1)]    # one answer per setup
+    monkeypatch.setattr(s, "load_answers", lambda *a: rows)
+    ask, calls = counting_ask(refuse_after=6)
+    monkeypatch.setattr(s, "make_ask", lambda spend: ask)
+    argv = ["answer_scores", "--resume", str(tmp_path), "--budget", "5", "--repeat-share", "0.2"]
+    monkeypatch.setattr(sys, "argv", argv)
+    try:
+        with pytest.raises(SystemExit, match="STOPPED"):
+            s.main()
+    finally:
+        s.trace.stop()
+    report = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    assert "## Stopped early" in report and "spending cap" in report and len(s.saved(tmp_path / "verdicts.jsonl")) == 3
+    ask, calls = counting_ask()
+    monkeypatch.setattr(s, "make_ask", lambda spend: ask)
+    try:
+        s.main()
+    finally:
+        s.trace.stop()
+    assert len(calls) == 2 * (6 + 2)                        # the 6 missing answers and the 2 repeat-check answers
+    report = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    assert "Stopped" not in report and "2 answers judged a second time" in report
 
 
 def test_the_real_answers_load_with_their_keys():

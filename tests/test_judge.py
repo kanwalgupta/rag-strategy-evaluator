@@ -142,6 +142,33 @@ def test_a_dropped_gemini_connection_is_retried_not_fatal(monkeypatch):
     assert ask("gemini-4-argon", "s", "u", Correct).verdict == "partly" and len(calls) == 2
 
 
+def test_an_empty_account_stops_at_once_but_a_busy_spell_is_retried(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    pytest.importorskip("anthropic")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setattr(judge.time, "sleep", lambda s: None)
+    calls = []
+
+    def refuse(message):
+        def urlopen(req, timeout):
+            calls.append(1)
+            body = json.dumps({"error": {"code": 429, "message": message, "status": "RESOURCE_EXHAUSTED"}}).encode()
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(body))
+        return urlopen
+    # what Google answered on 2026-11-09 when the prepaid credit ran out: no retries, the run is told to stop
+    monkeypatch.setattr(urllib.request, "urlopen", refuse("Your project has exceeded its monthly spending cap. Please go to AI Studio"))
+    ask = judge.make_ask(judge.Spend())
+    with pytest.raises(judge.AccountError, match="spending cap"):
+        ask("gemini-4-argon", "s", "u", Correct)
+    assert len(calls) == 1
+    calls.clear()                                 # an ordinary rate limit is a busy spell: retried, then a missing verdict
+    monkeypatch.setattr(urllib.request, "urlopen", refuse("Resource has been exhausted (e.g. check quota)."))
+    assert ask("gemini-4-argon", "s", "u", Correct) is None and len(calls) == judge.TRIES
+
+
 def test_the_prompts_carry_the_rubric_rules():
     f, c = judge.FAITHFUL_PROMPT.read_text(encoding="utf-8"), judge.CORRECT_PROMPT.read_text(encoding="utf-8")
     assert "Every passage shown counts" in f and "Combining two or more passages counts" in f and "wrong assumption" in f
