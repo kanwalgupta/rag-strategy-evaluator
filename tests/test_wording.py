@@ -66,7 +66,7 @@ def test_jev_probability_becomes_yes_no_or_no_answer():
 def test_the_angles_are_one_call_with_every_angle_and_the_exact_prompt_file_text():
     state, questions = wording.request("Which is older, A or B?", "angles")
     assert state == {"question": "Which is older, A or B?"}
-    assert list(questions) == ANGLE_KEYS and len(ANGLE_KEYS) == 6
+    assert list(questions) == ANGLE_KEYS and len(ANGLE_KEYS) == 4                          # 3 + 1, chosen by measurement
     for f, angles in wording.ANGLE_FILES.items():
         for a, path in angles.items():
             raw = path.read_bytes()
@@ -92,13 +92,17 @@ def test_a_question_judged_by_angles_keeps_every_angle_answer():
 
 def test_a_missing_reply_is_counted_and_leaves_the_fault_undecided():
     says = all_say(0.1)
-    del says["two_asks_half"], says["two_asks_joined"]
+    del says["two_asks_answers"]
     r = wording.judge("q", FakeJev(says))
     t = r["faults"]["two_asks"]
-    assert (t["yes"], t["no"], t["none"], t["verdict"]) == (0, 1, 2, "undecided")
-    assert t["angles"]["half"] == {"p": None, "answer": "none"}
+    assert (t["yes"], t["no"], t["none"], t["verdict"]) == (0, 0, 1, "undecided")
+    assert t["angles"]["answers"] == {"p": None, "answer": "none"}
     ok, why = wording.verdict(r)
-    assert not ok and why.startswith("wording, not decided whether it asks two questions in one: yes 0, no 1, no reply 2")
+    assert not ok and why.startswith("wording, not decided whether it asks two questions in one: yes 0, no 0, no reply 1")
+    says = all_say(0.1)
+    del says["options_lists"], says["options_match"]
+    t = wording.judge("q", FakeJev(says))["faults"]["options"]
+    assert (t["yes"], t["no"], t["none"], t["verdict"]) == (0, 1, 2, "undecided")
 
 
 def test_a_failed_call_is_retried_then_every_answer_is_missing_and_the_question_rejected():
@@ -107,13 +111,13 @@ def test_a_failed_call_is_retried_then_every_answer_is_missing_and_the_question_
     jev = FakeJev(all_say(0.1), fail=99)
     r = wording.judge("q", jev)
     assert len(jev.calls) == wording.TRIES and r["tokens"] == 0 and r["error"].startswith("RuntimeError")
-    assert all(t["none"] == 3 and t["verdict"] == "undecided" for t in r["faults"].values())
+    assert all(t["none"] == len(t["angles"]) and t["verdict"] == "undecided" for t in r["faults"].values())
     ok, why = wording.verdict(r)
     assert not ok and "not decided" in why and "RuntimeError" in why
 
 
 def test_a_found_fault_is_named_before_an_undecided_one():
-    says = all_say(0.1, two_asks_answers=0.9, two_asks_half=0.9)
+    says = all_say(0.1, two_asks_answers=0.9)
     del says["options_lists"], says["options_match"]
     ok, why = wording.verdict(wording.judge("q", FakeJev(says)))
     assert not ok and why.startswith("wording, asks two questions in one:")
@@ -124,7 +128,7 @@ def test_a_clean_question_passes_and_its_summary_shows_every_angle():
     assert (ok, why) == (True, "kept")
     s = wording.summary(r)
     assert s.startswith("Wording check (JEV, angles): gives away its options 0 of 3 yes (lists no, match no, leads no)")
-    assert "asks two questions in one 0 of 3 yes (answers no, half no, joined no)" in s
+    assert "asks two questions in one 0 of 1 yes (answers no)" in s
 
 
 def test_the_single_version_asks_one_broad_question_per_fault():
@@ -147,6 +151,7 @@ def test_the_gate_traces_every_angle(tmp_path, monkeypatch):
 
 def test_the_new_prompt_files_are_loaded_by_the_module():
     names = {p.name for angles in wording.ANGLE_FILES.values() for p in angles.values()} | {p.name for p in wording.SINGLE_FILES.values()}
+    names |= {p.name for p in wording.OLD_TWO_ASKS.values()}                         # kept for the measurement script
     assert len(names) == 8 and names <= set(prompts.loaded())
 
 

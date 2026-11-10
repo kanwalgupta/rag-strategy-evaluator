@@ -13,11 +13,15 @@ NAMES = {"options": "gives away its options", "two_asks": "asks two questions in
 ANGLE_FILES = {                                       # fault -> angle -> versioned prompt file (DECISIONS section 4)
     "options": {"lists": P / "wording_options_lists_v1.txt", "match": P / "wording_options_match_v1.txt",
                 "leads": P / "wording_options_leads_v1.txt"},
-    "two_asks": {"answers": P / "wording_two_asks_answers_v1.txt", "half": P / "wording_two_asks_half_v1.txt",
-                 "joined": P / "wording_two_asks_joined_v1.txt"},
+    # one angle, chosen by measurement (DECISIONS 2026-11-09, "Choosing the wording-gate referees by measurement"): on 45
+    # blind-labeled questions it caught all 8 two-in-one questions and rejected 3 of 37 good ones; the 3 angles made 10
+    # mistakes, because "half" says yes to almost every comparison. The other angles' files stay for the measurement script.
+    "two_asks": {"answers": P / "wording_two_asks_answers_v1.txt"},
 }
+OLD_TWO_ASKS = {"half": P / "wording_two_asks_half_v1.txt", "joined": P / "wording_two_asks_joined_v1.txt"}
 SINGLE_FILES = {"options": P / "wording_options_single_v1.txt", "two_asks": P / "wording_two_asks_single_v1.txt"}
 ANGLES = {f: {a: prompts.text(p) for a, p in angles.items()} for f, angles in ANGLE_FILES.items()}
+OLD = {a: prompts.text(p) for a, p in OLD_TWO_ASKS.items()}
 SINGLE = {f: {"single": prompts.text(p)} for f, p in SINGLE_FILES.items()}
 METHOD = "angles"                                     # what the gate uses; "single" is the baseline, chosen by the measurement
 TRIES = 3                                             # a failed JEV call is tried this many times, then its answers are missing
