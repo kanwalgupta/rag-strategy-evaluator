@@ -67,7 +67,7 @@ def test_end_to_end_a_config_run_writes_the_report_and_a_winning_config_that_run
     assert "## tiny: dataset questions (7 answerable, 1 unanswerable not scored" in report
     assert "**Recommended:" in report and "## Winning configuration" in report
     recs = csv_rows(out / "recommendation.csv")
-    assert len(recs) == 9                                                  # 3 chunkings x 3 searches; random never a candidate
+    assert len(recs) == 12                                                 # 3 chunkings x 4 searches; random never a candidate
     best, = [r for r in recs if r["recommended"] == "True"]
 
     win_path = out / "winning_config.toml"
@@ -90,6 +90,31 @@ def test_end_to_end_a_config_run_writes_the_report_and_a_winning_config_that_run
     assert settings["config"] == str(win_path.resolve()) and settings["methods"] == [best["method"]]
 
 
+def test_the_config_names_the_reranker_and_how_many_candidates_it_reorders(tmp_path, monkeypatch):
+    from conftest import WordOverlapReranker
+    asked = []
+    monkeypatch.setattr(run, "load_reranker", lambda *a: asked.append(a) or WordOverlapReranker())
+    config = ('[corpus]\nname = "tiny"\ndocuments = "docs"\nquestions = "questions.jsonl"\n[report]\nresults_folder = "out"\n'
+              '[search]\nmethods = ["hybrid", "rerank"]\nrerank_model = "BAAI/bge-reranker-v2-m3"\n'
+              'rerank_revision = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"\nrerank_candidates = 3\n')
+    out = run.main(["--config", str(make(tmp_path, config=config))])
+    assert asked == [("BAAI/bge-reranker-v2-m3", "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e")]   # loaded once per run
+    assert {r["method"] for r in csv_rows(out / "per_question.csv")} == {"hybrid", "rerank"}
+    settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
+    assert settings["rerank"].startswith("hybrid's top 3 reordered by BAAI/bge-reranker-v2-m3 at revision 953dc6f")
+    assert "at most 1024 tokens" in settings["rerank"]
+    speed = [r for r in csv_rows(out / "speed.csv") if r["method"] == "rerank"]
+    assert {r["rounds"] for r in speed} == {"1"} and {r["rounds"] for r in csv_rows(out / "speed.csv")} == {"1", "5"}
+
+
+def test_a_run_without_rerank_loads_no_reranker(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "load_reranker", lambda *a: pytest.fail("the re-ranker was loaded"))
+    config = ('[corpus]\nname = "tiny"\ndocuments = "docs"\nquestions = "questions.jsonl"\n[report]\nresults_folder = "out"\n'
+              '[search]\nmethods = ["BM25"]\n')
+    out = run.main(["--config", str(make(tmp_path, config=config))])
+    assert json.loads((out / "settings.json").read_text(encoding="utf-8"))["rerank"] == "not run"
+
+
 def two_writers():
     """The 7 questions written twice, by two writers (sources), with their own ids: two groups of 7, 14 in all."""
     return [row(i, *q) for i, q in enumerate(QUESTIONS, 1)] + \
@@ -101,7 +126,7 @@ def test_the_winner_is_picked_on_all_questions_together_and_each_groups_pick_is_
     recs = csv_rows(out / "recommendation.csv")
     assert [g for g in dict.fromkeys(r["group"] for r in recs)] == [run.ALL, "tiny hand-written", "tiny llm-written"]
     every = [r for r in recs if r["group"] == run.ALL]
-    assert len(every) == 9 and {r["n"] for r in every} == {"14"}
+    assert len(every) == 12 and {r["n"] for r in every} == {"14"}
     # the all-questions score of a setup is its mean over all 14 questions, from per_question.csv: the same rule, more questions
     per_q = csv_rows(out / "per_question.csv")
     for r in every:
@@ -181,6 +206,15 @@ def test_config_cannot_be_mixed_with_the_old_options(tmp_path, capsys):
     with pytest.raises(SystemExit) as stop:
         run.main(["--config", str(make(tmp_path)), "--split", "holdout"])
     assert stop.value.code == 2 and "without --split" in capsys.readouterr().err
+
+
+def test_methods_option_narrows_the_default_run_in_the_usual_order(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run, "run", lambda plan: plan["methods"])
+    assert run.main(["--corpus", "squad", "--methods", "hybrid", "BM25"]) == ["BM25", "hybrid"]
+    assert run.main(["--corpus", "squad"]) == run.METHODS                    # every method by default, rerank too
+    with pytest.raises(SystemExit):
+        run.main(["--config", str(make(tmp_path)), "--methods", "BM25"])
+    assert "--methods" in capsys.readouterr().err
 
 
 def test_user_questions_keep_the_split_and_note_windows_line_endings(tmp_path, capsys):

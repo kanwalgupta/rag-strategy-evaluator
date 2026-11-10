@@ -24,7 +24,7 @@ GROUP_NAMES = {"FastAPI hand-written": "questions written by hand",
                "all": "all questions together"}       # a config run's "all" group (evaluation/run.py ALL)
 SPEED_COLUMNS = {"fastapi": "FastAPI docs, hand-checked questions", "fastapi-written": "FastAPI docs, tool-written questions"}
 SHORT_CHUNK ={"size-500": "500-token", "size-200": "200-token", "structure": "structure"}
-SHORT_METHOD = {"BM25": "keyword", "bge-small": "meaning", "hybrid": "hybrid"}
+SHORT_METHOD = {"BM25": "keyword", "bge-small": "meaning", "hybrid": "hybrid", "rerank": "re-ranked"}
 
 
 # ---------- reading ----------
@@ -429,8 +429,8 @@ def render(runs, answers):
     body = ["<h1>RAG Strategy Evaluator: results</h1>",
             "<p>A developer tool that measures which retrieval setup works for a given set of documents. Given a folder "
             "of documents and test questions whose answer locations are known (file and character positions), it runs "
-            "several setups (chunk sizes and structure-based chunks; keyword, meaning-based and hybrid search), scores "
-            "each with plain-Python metrics, tells which differences could be luck, and recommends a setup per group "
+            "several setups (chunk sizes and structure-based chunks; keyword, meaning-based and hybrid search; hybrid "
+            "re-ranked by a second model), scores each with plain-Python metrics, tells which differences could be luck, and recommends a setup per group "
             "of questions. It compares and recommends; it does not build the whole RAG system. AutoRAG does something "
             "similar; this is a from-scratch harness and a comparison study.</p>",
             f"<p class=\"src\">Embedding model {esc(first.get('embedding_model', ''))}; text budget "

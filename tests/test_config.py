@@ -89,6 +89,16 @@ def test_a_named_questions_file_must_exist(tmp_path):
     ('[search]\nks = [51]', "search.ks"),
     ('[search]\nembedding_model = "text-embedding-3-small"', "only BAAI/bge-small-en-v1.5"),
     ('[search]\nbudget_tokenizer = ""', "search.budget_tokenizer must not be empty"),
+    ('[search]\nmethods = ["rerank", "rerank"]', "search.methods"),
+    ('[search]\nmethods = ["re-rank"]', "search.methods"),
+    ('[search]\nrerank_model = "BAAI/bge-reranker-large"', "search.rerank_model and search.rerank_revision"),
+    ('[search]\nrerank_model = "BAAI/bge-reranker-v2-m3"', "pinned pairs"),    # v2-m3 with the base model's revision
+    ('[search]\nrerank_revision = "main"', "search.rerank_revision"),
+    ('[search]\nrerank_model = ["BAAI/bge-reranker-v2-m3"]', "search.rerank_model"),
+    ('[search]\nrerank_candidates = 0', "search.rerank_candidates"),
+    ('[search]\nrerank_candidates = 51', "search.rerank_candidates"),
+    ('[search]\nrerank_candidates = 2.5', "search.rerank_candidates"),
+    ('[search]\nrerank_candidates = true', "search.rerank_candidates"),
     ('[generator]\nmodel = 4', "generator.model must be text"),
     ('[generator]\nprompt = "missing.txt"', "generator.prompt: no such file"),
     ('[judge]\nrepeat_share = 0', "judge.repeat_share"),
@@ -187,6 +197,9 @@ def constant(module, name):
     ("search", "budget_tokens", "evaluation/run.py", "BUDGET"),
     ("search", "ks", "evaluation/run.py", "KS"),
     ("search", "methods", "evaluation/run.py", "METHODS"),
+    ("search", "rerank_model", "evaluation/search.py", "RERANK_MODEL"),
+    ("search", "rerank_revision", "evaluation/search.py", "RERANK_REVISION"),
+    ("search", "rerank_candidates", "evaluation/search.py", "RERANK_CANDIDATES"),
     ("generator", "model", "evaluation/answers.py", "MODEL"),
     ("generator", "prompt", "evaluation/answers.py", "PROMPT"),
     ("judge", "model", "evaluation/answer_scores.py", "JUDGE"),
@@ -210,5 +223,6 @@ def test_a_default_equals_the_constant_it_stands_for(section, key, module, name)
 def test_the_names_the_config_allows_are_the_built_ones():
     from evaluation import parse, run, search
     assert cfg.CHUNKINGS == list(run.CHUNKINGS) == cfg.DEFAULTS["search"]["chunkings"]
-    assert cfg.METHODS == run.METHODS
+    assert cfg.METHODS == run.METHODS and "rerank" in cfg.METHODS
+    assert cfg.RERANK_MODELS == search.RERANK_MODELS
     assert cfg.READABLE == parse.READABLE and cfg.LIST_LENGTH == search.LIST_LENGTH

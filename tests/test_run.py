@@ -240,6 +240,16 @@ def test_time_searches_discards_the_warm_up_round_and_keeps_every_timed_round():
     assert len(out["a"]) == 2 and all(len(r) == 3 for r in out["a"])    # the warm-up is not returned
 
 
+def test_time_once_warms_up_on_the_first_question_then_times_and_keeps_each_list_once():
+    from evaluation.run import SLOW, time_once
+    calls = []
+    ranked, ms = time_once(lambda q: calls.append(q) or [q, q], [1, 2, 3])
+    assert calls == [1, 1, 2, 3]                                         # one warm-up call, then one per question
+    assert ranked == [[1, 1], [2, 2], [3, 3]] and len(ms) == 3 and all(t >= 0 for t in ms)
+    assert time_once(calls.append, []) == ([], [])
+    assert SLOW == {"rerank"}
+
+
 def test_a_cheaper_alternative_must_be_twice_as_fast_in_every_round():
     from evaluation.run import recommend
     rows = _rows({("size-500", "hybrid"): [1] * 9 + [0], ("size-500", "BM25"): [1] * 8 + [0, 0]})
