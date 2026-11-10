@@ -225,6 +225,47 @@ def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
     assert out[0]["method"] == "bge-small" and out[0]["recommended"]                   # same score and MRR: faster
 
 
+def _same_score_rows(best_rr=0.6, fast_rr=0.5):
+    """Two setups that find the same 10 questions; the slow one ranks the right chunk higher (MRR)."""
+    return ([{"id": f"q{i}", "chunking": "structure", "method": "rerank", "budget": i < 8, "rr": best_rr} for i in range(10)]
+            + [{"id": f"q{i}", "chunking": "structure", "method": "hybrid", "budget": i < 8, "rr": fast_rr} for i in range(10)])
+
+
+def test_speed_decides_a_tie_when_the_faster_setup_saves_a_lot():
+    from evaluation.run import recommend
+    out = {o["method"]: o for o in recommend(_same_score_rows(), {("structure", "rerank"): [8900.0] * 5,
+                                                                  ("structure", "hybrid"): [50.0, 52, 55, 58, 60]})}
+    assert out["hybrid"]["recommended"] and not out["rerank"]["recommended"]          # same score, 160x faster
+    assert out["rerank"]["score_pick"] and out["rerank"]["tied_with_best"]           # the report names it
+    assert out["hybrid"]["gap_to_best"] == 0 and out["rerank"]["gap_to_best"] == 0   # gaps now measured against hybrid
+
+
+def test_speed_does_not_decide_when_it_saves_only_a_few_ms():
+    from evaluation.run import recommend
+    out = {o["method"]: o for o in recommend(_same_score_rows(), {("structure", "rerank"): [44.0] * 5,
+                                                                  ("structure", "hybrid"): [12.0] * 5})}
+    assert out["rerank"]["recommended"] and out["hybrid"]["cheaper_alternative"]    # 3.7x faster, but 32 ms saved
+
+
+def test_speed_does_not_decide_when_the_times_overlap_or_the_score_gap_is_real():
+    from evaluation.run import recommend
+    out = {o["method"]: o for o in recommend(_same_score_rows(), {("structure", "rerank"): [3000.0, 3000, 3000, 3000, 900],
+                                                                  ("structure", "hybrid"): [1000.0, 1000, 1000, 1000, 1000]})}
+    assert out["rerank"]["recommended"]                                              # hybrid's slowest round is not below
+    rows = _rows({("structure", "rerank"): [1] * 10, ("structure", "hybrid"): [0] * 10})
+    out = {o["method"]: o for o in recommend(rows, {("structure", "rerank"): [8900.0], ("structure", "hybrid"): [50.0]})}
+    assert out["rerank"]["recommended"] and not out["hybrid"]["tied_with_best"]      # 10 points better: not a tie
+
+
+def test_the_speed_rule_follows_its_settings():
+    from evaluation.run import recommend
+    timing = {("structure", "rerank"): [8900.0] * 5, ("structure", "hybrid"): [50.0] * 5}
+    out = {o["method"]: o for o in recommend(_same_score_rows(), timing, faster=500, min_saved_ms=500)}
+    assert out["rerank"]["recommended"]                                              # 178x is not 500x
+    out = {o["method"]: o for o in recommend(_same_score_rows(), timing, faster=2, min_saved_ms=10000)}
+    assert out["rerank"]["recommended"]                                              # saves 8.85 s, not 10 s
+
+
 def test_a_tied_setup_slower_than_the_best_is_not_a_cheaper_alternative():
     from evaluation.run import recommend
     rows = _rows({("size-500", "bge-small"): [1] * 9 + [0], ("structure", "hybrid"): [1] * 8 + [0, 0]})

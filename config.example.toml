@@ -72,6 +72,11 @@ results_folder = "results"
 # judge found that restate a needed fact) and it matches the questions file question for question, grade with it; REPORT.md
 # says which key was used. false = always the questions file's own key (the same as --no-pooled).
 use_pooled = true
+# When the best-scoring setup and another one can't be told apart (the gap could be luck), the faster one is recommended
+# if it is at least speed_wins_times faster in every timed round, its slowest round beats the other's fastest, and it
+# saves at least speed_wins_ms milliseconds per question (a few ms don't matter next to an AI answer).
+speed_wins_times = 2
+speed_wins_ms = 500
 
 # The settings below are for the paid steps: writing answers and judging them (full mode), and writing questions. Fast
 # mode makes no paid call and does not use them; they are read and checked on every run, so every model is named in one place.
