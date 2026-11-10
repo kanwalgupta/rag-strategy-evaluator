@@ -2,6 +2,8 @@
 #   python -m evaluation.run                        dev questions, all corpora, all chunkings (the default)
 #   python -m evaluation.run --corpus squad --chunking size-500     a quicker partial run
 #   python -m evaluation.run --split holdout        holdout: once, at the end of a week that tuned settings on dev
+#   python -m evaluation.run --config my.toml       your own documents folder and questions file (config.example.toml);
+#                                                   also writes winning_config.toml, the recommended setup in the same format
 # For each corpus that has answerable questions and each chunking (500 tokens, 200 tokens, structure), it runs random /
 # BM25 / bge-small / hybrid, grades every ranked list, and prints tables split by group, by where the answer sits, by
 # question kind and by tag, with each method compared to BM25 question by question, and search speed. Results go to results/.
@@ -15,12 +17,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from evaluation import config as cfg
+from evaluation.check_questions import check_rows, duplicate_ids, line_ending_problems
 from evaluation.chunker import MODEL, MODEL_REVISION, chunk_corpus, load_tokenizer
 from evaluation.grader import (answer_location, found_at_k, found_within_budget, is_fully_covered, is_touched,
                                reciprocal_rank, share_at_k)
 from evaluation.parse import READABLE, parse, unreadable
 from evaluation.search import LIST_LENGTH, QUERY_INSTRUCTION, BM25Search, EmbeddingSearch, HybridSearch, random_search
-from evaluation.tokens import GeneratorTokens
+from evaluation.tokens import GENERATOR, GeneratorTokens
 
 ROOT = Path(__file__).resolve().parent.parent
 SQUAD = ROOT / "evaluation" / "squad"
@@ -50,15 +54,15 @@ def load_questions(split, corpus="squad"):
     return [r for r in rows if r["split"] == split]
 
 
-def grade(row, ranked, tokens=None):
+def grade(row, ranked, tokens=None, ks=KS, budget=BUDGET):
     """Every score for one question and one ranked list."""
-    out = {f"top{k}": found_at_k(row, ranked, k) for k in KS}
+    out = {f"top{k}": found_at_k(row, ranked, k) for k in ks}
     out["rr"] = reciprocal_rank(row, ranked)
     out["fully10"] = found_at_k(row, ranked, 10, span_test=is_fully_covered)
     out["touched10"] = found_at_k(row, ranked, 10, span_test=is_touched)
     out["pieces10"] = share_at_k(row, ranked, 10)                    # share of needed pieces in the top 10
     if tokens is not None:
-        out["budget"] = found_within_budget(row, ranked, BUDGET, tokens.count, tokens.keep_end)
+        out["budget"] = found_within_budget(row, ranked, budget, tokens.count, tokens.keep_end)
     out["rank"] = round(1 / out["rr"]) if out["rr"] else None          # 1..10, or None if not in the top 10
     return out
 
@@ -93,12 +97,20 @@ def in_slice(row, label, value):
     return bool(value) and value in row["tags"].split(";") if label == "tag" else row[label] == value
 
 
-def unanswerable_counts(questions):
+def group_by_source(name, questions):
+    """The results group of a question from a config's questions file: the corpus name, split by who wrote the question
+    (its source) when the file holds more than one writer, as the FastAPI file is. Ids can be anything in a user's file,
+    so they don't name groups there."""
+    several = len({q["source"] for q in questions}) > 1
+    return lambda q: f"{name} {q['source']}" if several else name
+
+
+def unanswerable_counts(questions, group=group_of):
     """Unanswerable questions per group and per tag: they have no answer location, so they are counted, not scored."""
     counts = {}
     for q in questions:
         if not q["gold"]:
-            for key in [group_of(q)] + [f"tag {t}" for t in q.get("tags") or []]:
+            for key in [group(q)] + [f"tag {t}" for t in q.get("tags") or []]:
                 counts[key] = counts.get(key, 0) + 1
     return counts
 
@@ -113,7 +125,7 @@ question counts as **found** when the returned text holds at least half of the m
 - **Found within budget** (the main score): the share of questions whose answer is inside the first {budget} tokens of
   search results, about what an AI answer-writer would read. Every chunking gets the same amount of text, so big and
   small chunks are compared fairly.
-- **Top 5**: the share of questions whose answer is in the first 5 chunks.
+- **Top {top}**: the share of questions whose answer is in the first {top} chunks.
 - **MRR**: how high the answer sits on average: 1.00 = always first, 0.50 = second on average, 0 = never in the top 10.
 - **Gap to best [range]**: how far behind the best setup, in the main score. The range is where the gap would
   likely fall with a different set of similar questions (95% paired bootstrap). A range that includes 0 means the
@@ -128,18 +140,23 @@ question counts as **found** when the returned text holds at least half of the m
 - **Where the answer sits**: the document element holding the marked answer (text, code, list, table, box);
   **mixed** = an answer whose pieces sit in different element types, e.g. a sentence and a code block.
 
-Top 5 and MRR count chunks, not text, so they favour big chunks (5 big chunks hold more text than 5 small ones);
+Top {top} and MRR count chunks, not text, so they favour big chunks ({top} big chunks hold more text than {top} small ones);
 that is why the main score is the budget. Unanswerable questions (no answer in the documents) are not scored here;
 they are graded when answers are written. Groups are small, so results are directional, not proof.
 """
 
 
-def grading_check_section(title, rows):
+def report_k(ks):
+    """The "Top k" column of REPORT.md: top 5, or the largest k asked for when 5 isn't one of them."""
+    return 5 if 5 in ks else max(ks)
+
+
+def grading_check_section(title, rows, top=5):
     """A corpus that only proves the grading works: its scores per group, with no recommendation or verdict."""
     lines = ["", f"## {title}: grading check, not used to pick a strategy", "",
              "These rows show the grading behaves as expected and how the person who wrote a question changes the scores; the "
              "strategy comparison comes from the other corpus.", "",
-             "| Questions | Chunking | Search | Found within budget | Top 5 | MRR |", "|---|---|---|---|---|---|"]
+             f"| Questions | Chunking | Search | Found within budget | Top {top} | MRR |", "|---|---|---|---|---|---|"]
     for group in dict.fromkeys(r["group"] for r in rows):
         mine = [r for r in rows if r["group"] == group]
         n = len({r["id"] for r in mine})
@@ -151,25 +168,27 @@ def grading_check_section(title, rows):
             sel = [r for r in mine if (r["chunking"], r["method"]) == (c, m)]
             lines.append(f"| {group} ({n}) | {CHUNKING_NAMES[c]} | {METHOD_NAMES[m]} | "
                          f"{statistics.mean(float(r['budget']) for r in sel):.0%} | "
-                         f"{statistics.mean(float(r['top5']) for r in sel):.0%} | "
+                         f"{statistics.mean(float(r[f'top{top}']) for r in sel):.0%} | "
                          f"{statistics.mean(r['rr'] for r in sel):.2f} |")
     return lines
 
 
-def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None):
+def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None,
+                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5):
     """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
-    setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files."""
+    setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files.
+    top_k = the k of the "Top k" column."""
     corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
     lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
-             HOW_TO_READ.format(budget=BUDGET, rounds=SPEED_ROUNDS)]
+             HOW_TO_READ.format(budget=budget, rounds=SPEED_ROUNDS, top=top_k)]
     for corpus, unread in (unread_by_corpus or {}).items():
         if unread:
             lines += ["", f"**Not read: {corpus_names.get(corpus, corpus)} has files no parser reads yet ("
                       + ", ".join(f"{n} x {ext}" for ext, n in unread.items()) + "); they are not part of these results.**"]
     for corpus in dict.fromkeys(r["corpus"] for r in per_question):
-        if corpus in GRADING_CHECK:
+        if corpus in grading_check:
             lines += grading_check_section(corpus_names.get(corpus, corpus),
-                                           [r for r in per_question if r["corpus"] == corpus])
+                                           [r for r in per_question if r["corpus"] == corpus], top_k)
             continue
         for group in dict.fromkeys(r["group"] for r in recommendations if r["corpus"] == corpus):
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
@@ -181,7 +200,7 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
             name = lambda r: f"{CHUNKING_NAMES[r['chunking']]} + {METHOD_NAMES[r['method']]}"
             skipped = skipped_by_corpus.get(corpus, {}).get(group, 0)
             title = corpus_names.get(corpus, corpus)
-            label = "dataset" if group == title else group.removeprefix("FastAPI ").strip()
+            label = "dataset" if group == title else group.removeprefix("FastAPI ").removeprefix(f"{title} ").strip()
             lines += ["", f"## {title}: {label} questions "
                           f"({best['n']} answerable{f', {skipped} unanswerable not scored' if skipped else ''}; "
                           f"one question = {100 / best['n']:.1f} points)", "",
@@ -193,21 +212,21 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                                  f"({100 * r['gap_to_best']:.0f} points behind), "
                                  f"{r['times_faster']:.0f}x faster or more in every round; not clearly worse here, "
                                  f"not proven as good." for r in cheaper[:2]) if cheaper else ""), "",
-                      "| Chunking | Search | Found within budget | Top 5 | MRR | Speed | Won / lost vs best | "
+                      f"| Chunking | Search | Found within budget | Top {top_k} | MRR | Speed | Won / lost vs best | "
                       "Gap to best [range] | Verdict |",
                       "|---|---|---|---|---|---|---|---|---|"]
             found = {(x["id"], x["chunking"], x["method"]): float(x["budget"]) for x in rows}
             ids = sorted({x["id"] for x in rows})
             for r in recs:
                 mine = [x for x in rows if (x["chunking"], x["method"]) == (r["chunking"], r["method"])]
-                top5 = statistics.mean(float(x["top5"]) for x in mine)
+                share_top = statistics.mean(float(x[f"top{top_k}"]) for x in mine)
                 me, top = (r["chunking"], r["method"]), (best["chunking"], best["method"])
                 won = sum(found[(i, *me)] > found[(i, *top)] for i in ids)
                 lost = sum(found[(i, *me)] < found[(i, *top)] for i in ids)
                 verdict = ("**recommended**" if r["recommended"] else "not clearly worse, cheaper" if r["cheaper_alternative"]
                            else "not clearly worse" if r["tied_with_best"] else "worse")
                 lines.append(f"| {CHUNKING_NAMES[r['chunking']]} | {METHOD_NAMES[r['method']]} | {r['budget']:.0%} | "
-                             f"{top5:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms ({r['ms_low']:.0f}-{r['ms_high']:.0f}) | "
+                             f"{share_top:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms ({r['ms_low']:.0f}-{r['ms_high']:.0f}) | "
                              f"{'-' if r['recommended'] else f'{won} / {lost}'} | "
                              f"{r['gap_to_best']:+.2f} [{r['gap_low']:+.2f}, {r['gap_high']:+.2f}] | {verdict} |")
             mine = [x for x in rows if (x["chunking"], x["method"]) == (best["chunking"], best["method"])]
@@ -230,10 +249,10 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def summarize(results):
+def summarize(results, ks=KS):
     n = len(results)
     s = {"n": n}
-    for key in [f"top{k}" for k in KS] + ["fully10", "touched10", "pieces10", "budget"]:
+    for key in [f"top{k}" for k in ks] + ["fully10", "touched10", "pieces10", "budget"]:
         if key in results[0]:
             s[key] = sum(r[key] for r in results) / n
     s["mrr"] = sum(r["rr"] for r in results) / n
@@ -319,20 +338,22 @@ def recommend(rows, speed_rounds):
     return out
 
 
-def print_table(title, rows):
+def print_table(title, rows, methods=METHODS, ks=KS):
     """One table: a line per method, for one slice of questions (rows = per-question results)."""
     n = len({r["id"] for r in rows})
     if n < TOO_FEW:
         print(f"  {title}: n = {n}, too few to compare")
         return []
     print(f"\n  {title} (n = {n}; one question = {100 / n:.1f} points)")
-    print(f"    {'method':10} {'top 1':>6} {'top 3':>6} {'top 5':>6} {'top 10':>7} {'MRR':>6} {'fully':>6} {'touched':>8} {'pieces':>7} {'budget':>7}")
+    width = {k: len(f"top {k}") + 1 for k in ks}                   # top 1 .. top 5: 6 wide, top 10: 7
+    print(f"    {'method':10} " + " ".join(f"{f'top {k}':>{width[k]}}" for k in ks)
+          + f" {'MRR':>6} {'fully':>6} {'touched':>8} {'pieces':>7} {'budget':>7}")
     out, base = [], {r["id"]: r["rr"] for r in rows if r["method"] == "BM25"}
-    for m in METHODS:
+    for m in methods:
         mine = [r for r in rows if r["method"] == m]
         if not mine:
             continue
-        s = summarize(mine)
+        s = summarize(mine, ks)
         vs = ""
         if m != "BM25" and base:
             better = sum(r["rr"] > base[r["id"]] for r in mine)
@@ -342,46 +363,224 @@ def print_table(title, rows):
                      vs_bm25_mrr_gap=gap, vs_bm25_mrr_low=low, vs_bm25_mrr_high=high)
             vs = (f"   vs BM25: better {better}, worse {worse}, p = {s['vs_bm25_p']:.2f}; "
                   f"MRR {gap:+.2f} [{low:+.2f}, {high:+.2f}]")
-        print(f"    {m:10} {s['top1']:6.0%} {s['top3']:6.0%} {s['top5']:6.0%} {s['top10']:7.0%} {s['mrr']:6.2f} "
+        print(f"    {m:10} " + " ".join(f"{s[f'top{k}']:{width[k]}.0%}" for k in ks) + f" {s['mrr']:6.2f} "
               f"{s['fully10']:6.0%} {s['touched10']:8.0%} {s['pieces10']:7.0%} {s.get('budget', 0):7.0%}{vs}")
         out.append({"slice": title, "method": m, **s})
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--split", choices=["dev", "holdout"], default="dev")
-    ap.add_argument("--corpus", choices=["all"] + list(CORPORA), default="all")
-    ap.add_argument("--chunking", choices=["all"] + list(CHUNKINGS), default="all")
-    args = ap.parse_args()
+NO_QUESTIONS = """No questions file in {config} (corpus.questions is empty), so there is nothing to score yet.
+The scores need test questions whose answers are marked in your documents: the file name and the character positions of
+each answer (one JSON row per question; the format is in evaluation/GRADING_RULES.md section 8, and
+evaluation/fastapi/questions.jsonl has examples). Two ways to get them:
+  - write them yourself, about 10 to 20 questions a user of these documents would really ask, and mark where each
+    answer is;
+  - let the question writer write them (evaluation/writer/, README): a paid step that calls OpenAI, Anthropic and JEV
+    models, and today reads documents placed in evaluation/<name>/docs.
+Then name the file in corpus.questions and run again."""
+SHOWN_PROBLEMS = 20                                   # a long problem list is cut here, with the total
 
+
+def shown(path):
+    """A path as printed: inside this repo relative to it, elsewhere in full."""
+    path = Path(path)
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
+def read_documents(folder):
+    """{file name: text} of every file a parser reads, as stored on disk (no line-ending translation)."""
+    return {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(Path(folder).iterdir())
+            if p.is_file() and p.suffix.lower() in READABLE}
+
+
+def user_questions(path, docs, split):
+    """A config's questions file, checked with the same rules as check_questions.py (every span must slice its file
+    exactly), then cut to the split. Stops with the problems listed, never with a traceback."""
+    texts = read_documents(docs)
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError:
+        raise SystemExit(f"{path} is not UTF-8 text: save it as UTF-8 and run again.") from None
+    rows, problems = check_rows(lines, texts, Path(path).name)
+    problems += duplicate_ids(rows)
+    if problems:
+        more = f"\n  ... and {len(problems) - SHOWN_PROBLEMS} more" if len(problems) > SHOWN_PROBLEMS else ""
+        raise SystemExit(f"The questions file {path} has {len(problems)} problem(s); nothing was scored. The rules are in "
+                         f"evaluation/GRADING_RULES.md section 8.\n  " + "\n  ".join(problems[:SHOWN_PROBLEMS]) + more)
+    if not rows:
+        raise SystemExit(f"The questions file {path} holds no questions.")
+    crlf = line_ending_problems(texts, shown(docs))
+    if crlf:
+        print(f"Note: {len(crlf)} document(s) use Windows line endings (\\r\\n). The answer positions are read from the files "
+              "as stored, so they stay exact; keep the files unchanged after marking answers.")
+    mine = [r for r in rows if r["split"] == split]
+    if not any(q["gold"] for q in mine):
+        raise SystemExit(f"No answerable questions in the {split} split of {path} ({len(rows)} rows in all): nothing to "
+                         f"score. Set corpus.split, or the rows' \"split\" field.")
+    return mine
+
+
+def default_plan(args):
+    """What to run when no config is given: today's built-in corpora and settings, exactly as before."""
     corpora = list(CORPORA) if args.corpus == "all" else [args.corpus]
-    chunkings = list(CHUNKINGS) if args.chunking == "all" else [args.chunking]
     work = {c: load_questions(args.split, c) for c in corpora}
     if not any(q["gold"] for qs in work.values() for q in qs):
         raise SystemExit(f"No answerable questions in the {args.split} split: nothing to score.")
+    return {"split": args.split, "chunkings": list(CHUNKINGS) if args.chunking == "all" else [args.chunking],
+            "methods": METHODS, "ks": KS, "budget": BUDGET, "tokenizer": GENERATOR, "results": ROOT / "results",
+            "folder": args.split, "grading_check": GRADING_CHECK, "settings": None,
+            "corpora": {c: {"docs": CORPORA[c][0] / "docs", "files": [CORPORA[c][0] / f for f in CORPORA[c][1]],
+                            "questions": work[c], "group": group_of} for c in corpora}}
 
-    tok, gen = load_tokenizer(), GeneratorTokens()
+
+def config_plan(path):
+    """What to run from a config file: one documents folder, one questions file, the config's settings."""
+    try:
+        settings = cfg.load(path)
+    except cfg.ConfigError as e:
+        raise SystemExit(f"Config problem: {e}") from None
+    c, s = settings["corpus"], settings["search"]
+    if not c["questions"]:
+        raise SystemExit(NO_QUESTIONS.format(config=path))
+    questions = user_questions(c["questions"], c["documents"], c["split"])
+    folders = [p.name for p in sorted(Path(c["documents"]).iterdir()) if p.is_dir()]
+    if folders:
+        print(f"Note: only files directly in {c['documents']} are read; {len(folders)} subfolder(s) are not: "
+              + ", ".join(folders[:5]) + (", ..." if len(folders) > 5 else ""))
+    return {"split": c["split"], "chunkings": s["chunkings"], "methods": [m for m in METHODS if m in s["methods"]],
+            "ks": s["ks"], "budget": s["budget_tokens"], "tokenizer": s["budget_tokenizer"],
+            "results": Path(settings["report"]["results_folder"]), "folder": f"{c['name']}_{c['split']}",
+            "grading_check": set(), "settings": settings, "config": Path(path).resolve(),
+            "corpora": {c["name"]: {"docs": Path(c["documents"]), "files": [Path(c["questions"])], "questions": questions,
+                                    "group": group_by_source(c["name"], questions)}}}
+
+
+def new_folder(parent, name):
+    """A new results folder; never an earlier run's (a second run in the same second gets "_2")."""
+    out, n = Path(parent) / name, 1
+    while out.exists():
+        n += 1
+        out = Path(parent) / f"{name}_{n}"
+    out.mkdir(parents=True)
+    return out
+
+
+def pick(recommendations, corpus, group=""):
+    """The recommended setup the winning-configuration file is built from, by the run's own rule (recommend()): for the
+    named question group, or by default for the group with the most answerable questions (the first by name on a tie).
+    None when no group was big enough to compare."""
+    best = [r for r in recommendations if r["corpus"] == corpus and r["recommended"] and (not group or r["group"] == group)]
+    return min(best, key=lambda r: (-r["n"], r["group"]), default=None)
+
+
+def setup_name(r):
+    return f"{CHUNKING_NAMES[r['chunking']]} + {METHOD_NAMES.get(r['method'], r['method'])}"
+
+
+def winner_header(best, recs, others, split, budget, out_dir):
+    """The comments at the top of winning_config.toml: what was picked, on which questions, by how much, and how sure."""
+    tied = [r for r in recs if r["tied_with_best"] and not r["recommended"]]
+    worse = [r for r in recs if not r["tied_with_best"]]
+    lines = [f"Winning configuration, written by python -m evaluation.run on {datetime.now():%Y-%m-%d %H:%M}.",
+             "Run it again with: python -m evaluation.run --config <this file>",
+             "",
+             f"Recommended: {setup_name(best)} (search.chunkings and search.methods below).",
+             f"Picked on: the \"{best['group']}\" questions, {best['n']} answerable {split} questions.",
+             "Rule (REPORT.md, \"How to read this\"): the best found-within-budget score, then the higher MRR, then the faster.",
+             f"Score: found within the {budget:,}-token budget for {best['budget']:.0%} of these questions; MRR "
+             f"{best['mrr']:.2f}; {best['median_ms']:.0f} ms per question (median).",
+             f"Margin of error: {len(tied)} other setup{'s' if len(tied) != 1 else ''} not clearly worse (the 95% bootstrap "
+             f"range of the gap holds 0, so the gap could be luck), {len(worse)} clearly worse."]
+    lines += [f"  not clearly worse: {setup_name(r)}, {r['budget']:.0%}, behind it by {r['gap_to_best']:+.2f} "
+              f"[{r['gap_low']:+.2f}, {r['gap_high']:+.2f}]" + (", cheaper alternative (2x faster or more in every round)"
+                                                               if r["cheaper_alternative"] else "") for r in tied]
+    lines += ["Results are directional, not proof: with few questions, setups close to this one may do as well."]
+    lines += [f"Other question group: \"{r['group']}\" ({r['n']} answerable) picked {setup_name(r)}, {r['budget']:.0%}."
+              for r in others]
+    lines += [f"Results folder: {Path(out_dir).as_posix()}"]
+    return lines
+
+
+def winning_config(settings, best, recs, others, split, out_dir):
+    """winning_config.toml's text: the run's own settings, with search narrowed to the recommended chunking and method,
+    in the config file's format so it can be fed back."""
+    win = {s: dict(keys) for s, keys in settings.items()}
+    win["search"]["chunkings"], win["search"]["methods"] = [best["chunking"]], [best["method"]]
+    notes = {("search", "chunkings"): "recommended", ("search", "methods"): "recommended"}
+    header = winner_header(best, recs, others, split, settings["search"]["budget_tokens"], out_dir)
+    return cfg.to_toml(win, header, notes)
+
+
+def export_winner(plan, recommendations, out_dir):
+    """Write winning_config.toml after a config run, and say so in REPORT.md. Prints why when there is no winner."""
+    corpus = next(iter(plan["corpora"]))
+    group = plan["settings"]["report"]["pick_group"]
+    best = pick(recommendations, corpus, group)
+    if best is None:
+        groups = sorted({r["group"] for r in recommendations if r["corpus"] == corpus})
+        why = (f"report.pick_group = \"{group}\" is not a question group with a recommendation (groups: {groups or 'none'})"
+               if group else f"no question group has {TOO_FEW} or more answerable questions to compare")
+        print(f"No winning_config.toml: {why}.")
+        return None
+    recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == best["group"]]
+    others = [r for r in recommendations if r["corpus"] == corpus and r["recommended"] and r["group"] != best["group"]]
+    path = out_dir / "winning_config.toml"
+    path.write_text(winning_config(plan["settings"], best, recs, others, plan["split"], out_dir), encoding="utf-8")
+    with open(out_dir / "REPORT.md", "a", encoding="utf-8") as f:
+        f.write(f"\n## Winning configuration\n\n`winning_config.toml` in this folder: {setup_name(best)}, picked on the "
+                f"{best['group']} questions ({best['n']} answerable). It is the config this run used, with the search narrowed "
+                f"to that setup; run it again with `python -m evaluation.run --config winning_config.toml`.\n")
+    return path
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--split", choices=["dev", "holdout"])
+    ap.add_argument("--corpus", choices=["all"] + list(CORPORA))
+    ap.add_argument("--chunking", choices=["all"] + list(CHUNKINGS))
+    ap.add_argument("--config", help="a TOML file naming your documents folder, questions file and settings "
+                                     "(config.example.toml); the other options then come from it")
+    args = ap.parse_args(argv)
+    if args.config:
+        if args.split or args.corpus or args.chunking:
+            ap.error("--config names the split, corpus and chunkings itself: use it without --split, --corpus, --chunking")
+        plan = config_plan(args.config)
+    else:
+        args.split, args.corpus, args.chunking = args.split or "dev", args.corpus or "all", args.chunking or "all"
+        plan = default_plan(args)
+    return run(plan)
+
+
+def run(plan):
+    """Chunk, search and grade every corpus of the plan; print the tables; save the results folder. Returns its path."""
+    split, chunkings, methods, ks, budget = plan["split"], plan["chunkings"], plan["methods"], plan["ks"], plan["budget"]
+    corpora = list(plan["corpora"])
+    tok = load_tokenizer()
+    try:
+        gen = GeneratorTokens(plan["tokenizer"])
+    except KeyError:
+        raise SystemExit(f"search.budget_tokenizer = \"{plan['tokenizer']}\": tiktoken has no tokenizer for this model "
+                         "name. Use an OpenAI model name such as gpt-4o-mini.") from None
     per_question, summary, speed, settings_chunks, recommendations, skipped_by_corpus = [], [], [], {}, [], {}
     unread_by_corpus = {}
-    print(f"Results: {args.split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
+    print(f"Results: {split} split. Found in top k = answer in the first k chunks (half rule); MRR = average 1/rank;"
           f" fully / touched = every needed piece fully / at least partly in the top 10; pieces = average share of needed"
-          f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {BUDGET} {gen.name}"
+          f" pieces found in the top 10 (partial credit for list and multi-part answers); budget = found within the first {budget} {gen.name}"
           " tokens of results (fair across chunk sizes). Unanswerable questions are skipped (graded at the answer step).")
     for corpus in corpora:
-        questions = work[corpus]
+        questions, group_of_q = plan["corpora"][corpus]["questions"], plan["corpora"][corpus]["group"]
         answerable = [q for q in questions if q["gold"]]
         if not answerable:
-            folder, files = CORPORA[corpus]
-            missing = [f for f in files if not (folder / f).exists()]
-            why = f"question file not found: {', '.join(missing)}" if missing else f"no answerable {args.split} questions yet"
+            missing = [f.relative_to(CORPORA[corpus][0]).as_posix() if corpus in CORPORA else str(f)
+                       for f in plan["corpora"][corpus]["files"] if not f.exists()]
+            why = f"question file not found: {', '.join(missing)}" if missing else f"no answerable {split} questions yet"
             print(f"\n=== {corpus}: {why}, skipped")
             continue
-        folder = CORPORA[corpus][0] / "docs"
+        folder = plan["corpora"][corpus]["docs"]
         texts = {p.name: open(p, encoding="utf-8", newline="").read() for p in sorted(folder.glob("*")) if p.suffix.lower() in READABLE}
         elements = {name: parse(name, text) for name, text in texts.items()}
         where = {q["id"]: answer_location(q, elements) for q in answerable}
-        skipped_by_corpus[corpus] = {k: v for k, v in unanswerable_counts(questions).items() if not k.startswith("tag ")}
+        skipped_by_corpus[corpus] = {k: v for k, v in unanswerable_counts(questions, group_of_q).items() if not k.startswith("tag ")}
         unread_by_corpus[corpus] = unreadable(folder)
         if unread_by_corpus[corpus]:
             print(f"WARNING {corpus}: files no parser reads yet were left out: "
@@ -392,28 +591,29 @@ def main():
             chunks, _ = chunk_corpus(folder, tok, size, OVERLAP, method=method)
             settings_chunks[f"{corpus}/{chunking}"] = len(chunks)
             bm25 = BM25Search(chunks)
-            bge = EmbeddingSearch(chunks)
+            bge = EmbeddingSearch(chunks) if {"bge-small", "hybrid"} & set(methods) else None   # the model is slow to load
             searches = {"random": lambda q: random_search(q["id"], chunks), "BM25": lambda q: bm25.search(q["question"]),
                         "bge-small": lambda q: bge.search(q["question"]),
                         "hybrid": HybridSearch(bm25, bge).search}
-            inputs = {m: [q if m in ("random", "BM25", "bge-small") else q["question"] for q in answerable] for m in METHODS}
+            searches = {m: searches[m] for m in methods}
+            inputs = {m: [q if m in ("random", "BM25", "bge-small") else q["question"] for q in answerable] for m in methods}
             times = time_searches(searches, inputs)
             rows = []
             for i, q in enumerate(answerable):
-                for m in METHODS:
+                for m in methods:
                     ranked = searches[m](inputs[m][i])
-                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of(q),
+                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of_q(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
                                  "shape": answer_shape(q), "where": where[q["id"]], "method": m,
-                                 "ms": round(statistics.median(r[i] for r in times[m]), 2), **grade(q, ranked, gen)})
+                                 "ms": round(statistics.median(r[i] for r in times[m]), 2), **grade(q, ranked, gen, ks, budget)})
             per_question += rows
-            skipped = ", ".join(f"{k} {v}" for k, v in sorted(unanswerable_counts(questions).items()))
+            skipped = ", ".join(f"{k} {v}" for k, v in sorted(unanswerable_counts(questions, group_of_q).items()))
             print(f"\n=== {corpus} / {chunking}: {len(chunks)} chunks, {len(answerable)} answerable questions, "
                   f"{len(questions) - len(answerable)} unanswerable skipped" + (f" ({skipped})" if skipped else ""))
             for label, value in make_slices(rows):
                 part = [r for r in rows if in_slice(r, label, value)]
                 if part:
-                    for s in print_table(f"{label} = {value}", part):
+                    for s in print_table(f"{label} = {value}", part, methods, ks):
                         summary.append({"corpus": corpus, "chunking": chunking, **s})
             per_round = {m: [statistics.median(r) for r in rounds] for m, rounds in times.items()}
             pooled = {m: sorted(x for r in rounds for x in r) for m, rounds in times.items()}
@@ -427,11 +627,11 @@ def main():
             speed_rounds.update({(chunking, m): v for m, v in per_round.items()})
 
         # recommendation per group, across every chunking x method (DECISIONS 2026-10-24)
-        if corpus in GRADING_CHECK:
+        if corpus in plan["grading_check"]:
             print(f"\n=== {corpus}: grading check, no recommendation (the strategy comparison comes from FastAPI)")
             continue
         mine = [r for r in per_question if r["corpus"] == corpus]
-        print(f"\n=== {corpus}: recommendation per group (main score = found within the {BUDGET}-token budget; "
+        print(f"\n=== {corpus}: recommendation per group (main score = found within the {budget}-token budget; "
               f"[range] = 95% bootstrap range of the gap to the best; best score wins; tied = the gap could be luck)")
         for group in sorted({r["group"] for r in mine}):
             part = [r for r in mine if r["group"] == group]
@@ -448,8 +648,7 @@ def main():
                       f"{o['median_ms']:5.1f} ms  gap to best {o['gap_to_best']:+.2f} [{o['gap_low']:+.2f}, {o['gap_high']:+.2f}]{mark}")
             recommendations += [{"corpus": corpus, "group": group, "n": n, **o} for o in ranked]
 
-    out_dir = ROOT / "results" / f"{datetime.now():%Y-%m-%d_%H%M%S}_{args.split}"
-    out_dir.mkdir(parents=True, exist_ok=False)                       # never overwrite an earlier run
+    out_dir = new_folder(plan["results"], f"{datetime.now():%Y-%m-%d_%H%M%S}_{plan['folder']}")   # never an earlier run's
     for name, rows in [("summary.csv", summary), ("per_question.csv", per_question), ("speed.csv", speed),
                        ("recommendation.csv", recommendations)]:
         keys = list(dict.fromkeys(k for r in rows for k in r))         # first-seen order: the same every run
@@ -457,19 +656,27 @@ def main():
             w = csv.DictWriter(f, fieldnames=keys)
             w.writeheader()
             w.writerows(rows)
-    settings = {"split": args.split, "corpora": corpora, "chunkings": {c: CHUNKINGS[c] for c in chunkings},
-                "chunks": settings_chunks, "overlap_for_size_chunks": OVERLAP, "budget_tokens": BUDGET,
+    settings = {"split": split, "corpora": corpora, "chunkings": {c: CHUNKINGS[c] for c in chunkings},
+                "chunks": settings_chunks, "overlap_for_size_chunks": OVERLAP, "budget_tokens": budget,
                 "budget_tokenizer": gen.name, "embedding_model": MODEL, "model_revision": MODEL_REVISION,
                 "bge_query_instruction": QUERY_INSTRUCTION, "bm25": "rank-bm25 BM25Okapi k1=1.5 b=0.75",
                 "hybrid": "reciprocal rank fusion of BM25 and bge-small, k=60, equal say", "random_seed": 42,
                 "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
                 "speed": f"1 warm-up round discarded, {SPEED_ROUNDS} timed rounds, median per round",
-                "grading_check_corpora": sorted(GRADING_CHECK),
+                "grading_check_corpora": sorted(plan["grading_check"]),
                 "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; cheaper alternative = tied and at least 2x faster in every timed round",
                 "list_length": LIST_LENGTH, "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    if plan["settings"]:                                               # a config run: say which file and what it set
+        c = plan["settings"]["corpus"]
+        settings.update(config=str(plan["config"]), documents=c["documents"], questions=c["questions"], methods=methods,
+                        ks=ks)
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    write_report(out_dir / "REPORT.md", args.split, per_question, recommendations, skipped_by_corpus, unread_by_corpus)
-    print(f"\nSaved: {out_dir.relative_to(ROOT)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json)")
+    write_report(out_dir / "REPORT.md", split, per_question, recommendations, skipped_by_corpus, unread_by_corpus,
+                 plan["grading_check"], budget, report_k(ks))
+    winner = export_winner(plan, recommendations, out_dir) if plan["settings"] else None
+    print(f"\nSaved: {shown(out_dir)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json"
+          + (", winning_config.toml: the recommended setup as a config file" if winner else "") + ")")
+    return out_dir
 
 
 if __name__ == "__main__":
