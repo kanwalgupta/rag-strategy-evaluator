@@ -101,6 +101,8 @@ def test_a_named_questions_file_must_exist(tmp_path):
     ('[judge]\nruns = "3"', "judge.runs"),
     ('[judge]\naudience = " "', "judge.audience must not be empty"),
     ('[spending]\nbudget_usd = -1', "spending.budget_usd"),
+    ('[spending]\nbudget_usd = nan', "spending.budget_usd"),             # not a number: no budget gate could hold
+    ('[spending]\nbudget_usd = "5"', "spending.budget_usd"),
     ('[question_writer]\nwriter = " "', "question_writer.writer must not be empty"),
 ])
 def test_a_bad_value_stops_with_a_message_naming_the_setting(tmp_path, line, words):

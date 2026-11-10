@@ -236,6 +236,27 @@ def test_full_mode_and_resume_need_their_partners(tmp_path, capsys):
     assert "use it with --mode full" in capsys.readouterr().err
 
 
+def test_resume_refuses_a_folder_started_with_other_questions_before_anything_runs(tmp_path, monkeypatch):
+    path, client, calls = setup(tmp_path, monkeypatch, 5)
+    folder = tmp_path / "earlier"
+    folder.mkdir()
+    (folder / full.RUN_FILE).write_text(json.dumps({"generator": {"model": "gpt-4o-mini-2024-07-18"}, "judge": {},
+                                                    "setups": [], "questions": ["other"], "runs": []}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="The questions differ"):
+        run.main(["--config", str(path), "--mode", "full", "--resume", str(folder)])
+    assert client.sent == [] and calls == [] and not (tmp_path / "out").exists()
+
+
+def test_answers_that_do_not_match_the_runs_questions_and_setups_are_refused_before_any_call(tmp_path, monkeypatch):
+    path, client, calls = setup(tmp_path, monkeypatch, 5)
+    plan = run.config_plan(path)
+    questions = plan["corpora"]["tiny"]["questions"]
+    old = [{"id": "zz", "chunking": "size-500", "method": "BM25", "answer": None}]
+    with pytest.raises(SystemExit, match="does not match this run's questions and setups"):
+        full.write_answers(tmp_path, plan, questions, [("size-500", "BM25")], {"model": "m", "prompt": "p"}, old, 5)
+    assert client.sent == []
+
+
 def test_resume_refuses_a_folder_that_is_not_a_full_run(tmp_path, monkeypatch):
     path, client, calls = setup(tmp_path, monkeypatch, 5)
     (tmp_path / "elsewhere").mkdir()

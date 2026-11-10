@@ -225,6 +225,16 @@ def test_without_an_all_group_the_one_group_there_is_picks():
     assert run.pick([rec("b", 7), rec("a", 7)], "c")["group"] == "a"
 
 
+def test_no_winner_file_when_no_group_is_big_enough_or_the_named_group_has_none(tmp_path, capsys):
+    plan = {"corpora": {"c": {}}, "settings": cfg.load(make(tmp_path)), "split": "dev"}
+    assert run.export_winner(plan, [], tmp_path) is None
+    assert "no question group has 5 or more answerable questions" in capsys.readouterr().out
+    plan["settings"]["report"]["pick_group"] = "z"
+    assert run.export_winner(plan, [rec("a", 5)], tmp_path) is None
+    assert "report.pick_group = \"z\" is not a question group with a recommendation (groups: ['a'])" in capsys.readouterr().out
+    assert not (tmp_path / "winning_config.toml").exists()
+
+
 def test_new_folder_never_reuses_an_earlier_runs_folder(tmp_path):
     first, second, third = (run.new_folder(tmp_path, "2026_dev") for _ in range(3))
     assert [p.name for p in (first, second, third)] == ["2026_dev", "2026_dev_2", "2026_dev_3"]

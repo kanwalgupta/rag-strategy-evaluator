@@ -153,6 +153,36 @@ def test_a_line_cut_off_by_a_crash_is_not_a_verdict_and_the_next_save_starts_on_
     assert set(s.saved(path)) == {1, 3}
 
 
+def test_a_run_with_no_verdict_names_no_best_and_counts_every_answer_as_not_judged(tmp_path):
+    rows = [row(1, "a"), row(2, "b", answer=None), row(3, "c")]
+    text = s.report_text(rows, {1: verdict("yes", None)}, {"n": 0}, Spend(), tmp_path, "x")
+    assert "Is the best setup clearly better?" not in text and "3 of 3 answers have no verdict" in text
+    assert "| size-500 + BM25 | 3 | 0 | - | - | - | - | - | 100% |" in text and "No answers judged a second time." in text
+
+
+def test_the_repeat_check_counts_only_the_second_judgments_that_came_back(tmp_path):
+    rows = [{**row(i, f"q{i}"), "question": f"q{i}"} for i in range(1, 21)]
+    first = {i: verdict("yes", "correct") for i in range(1, 21)}
+
+    def ask(model, system, user, schema):                     # every odd item's second correct call fails
+        if schema is Correct and int(user.split("Question: q")[1].split("\n")[0]) % 2:
+            return None
+        return Faithful(claims=[]) if schema is Faithful else Correct(points=[], reasoning="r", verdict="correct")
+    check = s.repeat_check(ask, rows, first, "x", share=0.2)
+    came_back = [i for i in check["items"] if i % 2 == 0]
+    assert check["of"] == 4 and check["n"] == len(came_back) and 0 < check["n"] < 4
+    text = s.report_text(rows, first, check, Spend(), tmp_path, "x")
+    assert f"{check['n']} answers judged a second time (of 4 picked)" in text
+
+
+def test_folder_spend_adds_every_trace_file_of_a_resumed_run(tmp_path):
+    (tmp_path / "traces").mkdir()
+    for name in ("first.jsonl", "resumed.jsonl"):
+        (tmp_path / "traces" / name).write_text(json.dumps({"event": "judge", "model": "gemini-4-argon",
+                                                            "tokens_in": 1_000_000, "tokens_out": 0}) + "\n", encoding="utf-8")
+    assert s.folder_spend(tmp_path).dollars() == pytest.approx(4.0)
+
+
 def test_estimate_and_folder_spend_by_hand(tmp_path):
     rows = [row(i, f"q{i}") for i in range(1, 21)] + [row(21, "q21", answer=None)]
     todo, repeats, dollars = s.estimate(rows, done={1: 1, 2: 1}, repeats_done={1: 1}, share=0.1)

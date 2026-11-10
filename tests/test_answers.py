@@ -81,6 +81,26 @@ def test_write_all_answers_every_item_of_the_work():
     assert len(rows) == 9 and len(client.sent) == 9
 
 
+def test_no_new_call_starts_once_the_budget_is_spent(monkeypatch):
+    """Each fake answer costs $0.00021 (1,000 tokens in, 100 out); a $0.0003 budget allows a second call, not a third."""
+    monkeypatch.setattr(a, "AT_ONCE", 1)
+    client = FakeClient()
+    work = [(Q, s, PASSAGES, None) for s in a.setups()]
+    rows = asyncio.run(a.write_all(client, "RULES", work, budget=0.0003))
+    assert len(client.sent) == 2 and sum(r["answer"] is not None for r in rows) == 2
+    assert all(r["error"] == "not asked: the $0.00 budget is spent" for r in rows[2:])
+
+
+def test_an_account_refusal_stops_every_later_call():
+    class AuthenticationError(Exception):
+        pass
+    client = FakeClient(fail=AuthenticationError("Incorrect API key provided"))
+    stopped = []
+    rows = asyncio.run(a.write_all(client, "RULES", [(Q, s, PASSAGES, None) for s in a.setups()], stopped=stopped))
+    assert len(client.sent) <= a.AT_ONCE and stopped and all(r["answer"] is None for r in rows)
+    assert a.is_account_error(RuntimeError("Error code: 429 - insufficient_quota")) and not a.is_account_error(RuntimeError("busy"))
+
+
 def test_the_prompt_file_holds_the_rules_and_names_no_corpus():
     text = a.PROMPT.read_text(encoding="utf-8")
     assert "only what the passages say" in text and "do not answer" in text
