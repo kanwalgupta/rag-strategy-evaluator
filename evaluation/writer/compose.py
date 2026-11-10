@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from pathlib import Path
 
-from evaluation.writer import prompts, trace
+from evaluation.writer import prompts, trace, wording
 from evaluation.writer.prompts import fill
 from evaluation.writer.settings import LENGTHS, WORK
 from evaluation.writer.spans import heading_trail
@@ -589,6 +589,37 @@ def check_composed(row, secs, corpus, pool, mark):
     return out, "kept"
 
 
+def check_row(row, secs, corpus, pool, mark):
+    """A composed row to a checked row, or (None, reason). A comparison first goes through the wording gate (wording.py): JEV is
+    cheap, so a question that gives away its options or asks two in one is dropped before any paid check, and counted under its
+    reason. A kept comparison's note carries every angle's answer; a dropped one's answers are in the trace."""
+    if row["kind"] != "comparison":
+        return check_composed(row, secs, corpus, pool, mark)
+    ok, why, result = wording.gate(row["query"].strip(), mark.jev)
+    with mark.counting:
+        mark.usage["jev_calls"] += result["calls"]
+        mark.usage["jev_in"] += result["tokens"]
+        if result["error"]:
+            mark.failures["wording " + result["error"].split(":")[0]] += 1
+    if not ok:
+        return None, why
+    built, why = check_composed(row, secs, corpus, pool, mark)
+    return ({**built, "note": f"{built['note']} {wording.summary(result)}"} if built else None), why
+
+
+def check_rows(rows, one, rows_pool, spent=lambda: 0.0):
+    """Every row through `one`, in order. Returns (kept rows, log): each row's outcome is logged and traced, so a rejected row is
+    counted under its reason, never dropped unseen."""
+    kept, log = [], []
+    for row, (built, why) in zip(rows, rows_pool.map(one, rows)):
+        log.append({"recipe": f"composed-{row['kind']}", "outcome": why, "question": row["query"]})
+        trace.record("row outcome", kind=row["kind"], question=row["query"], outcome=why)
+        print(f"{row['kind']:7} {why[:70]:70} {row['query'][:60]}  ${spent():.2f}", flush=True)
+        if built:
+            kept.append(built)
+    return kept, log
+
+
 # ---------- commands ----------
 
 def load(name):
@@ -787,18 +818,12 @@ def cmd_check(a):
     mark = setup("check")
     corpus, secs = mark.load_corpus()
     rows = [r for r in load(TAG + "composed_written.jsonl") if not r.get("failed") and not r.get("skip") and r.get("query")]
-    kept, log = [], []
     with ThreadPoolExecutor(64) as pool, ThreadPoolExecutor(8) as rows_pool:
         def one(row):
             if mark.spent() >= a.budget:
                 return None, "not checked: budget reached"
-            return check_composed(row, secs, corpus, pool, mark)
-        for row, (built, why) in zip(rows, rows_pool.map(one, rows)):
-            log.append({"recipe": f"composed-{row['kind']}", "outcome": why, "question": row["query"]})
-            trace.record("row outcome", kind=row["kind"], question=row["query"], outcome=why)
-            print(f"{row['kind']:7} {why[:70]:70} {row['query'][:60]}  ${mark.spent():.2f}", flush=True)
-            if built:
-                kept.append(built)
+            return check_row(row, secs, corpus, pool, mark)
+        kept, log = check_rows(rows, one, rows_pool, mark.spent)
     kept, capped = variety(kept)
     for r, why in capped:
         log.append({"recipe": f"composed-{r['kind']}", "outcome": why, "question": r["question"]})

@@ -1,0 +1,308 @@
+# The wording gate for comparison questions and its measurement, on fake JEV replies: no API call, no cost (Kanwal, 2026-11-01).
+import json
+import math
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from evaluation.writer import prompts, wording
+from evaluation.writer import wording_measure as wm
+
+ANGLE_KEYS = [wording.key(f, a) for f, angles in wording.ANGLES.items() for a in angles]
+
+
+class FakeJev:
+    """JEV's client: answers each named yes/no question with the probability `says` gives it (missing: not in the reply), and
+    fails the first `fail` calls."""
+    def __init__(self, says=None, fail=0, tokens=10):
+        self.says, self.fail, self.tokens, self.calls = says or {}, fail, tokens, []
+
+    def system_one(self, state, questions):
+        self.calls.append((state, questions))
+        if len(self.calls) <= self.fail:
+            raise RuntimeError("busy")
+        got = {k: SimpleNamespace(noul=self.says[k]) for k in questions if k in self.says}
+        return SimpleNamespace(answers=got, usage=SimpleNamespace(input_tokens=self.tokens))
+
+
+def all_say(p, **over):
+    return {**{k: p for k in ANGLE_KEYS + ["options_single", "two_asks_single"]}, **over}
+
+
+# ---------- the tally ----------
+
+@pytest.mark.parametrize("replies, verdict", [
+    ([True, True, False], "fault"),            # 2 of 3: a majority
+    ([True, False, False], "clear"),
+    ([True, True, True], "fault"),
+    ([False, False, False], "clear"),
+    ([True, False], "undecided"),              # a tie is never a pass or a fail
+    ([True, None, None], "undecided"),         # missing replies: no majority either way
+    ([False, None, True], "undecided"),
+    ([True, True, None], "fault"),             # a majority of all angles, the missing one counted
+    ([False, False, None], "clear"),
+    ([None, None, None], "undecided"),
+    ([], "undecided"),
+    ([True], "fault"),                         # the single broad question
+    ([None], "undecided"),
+])
+def test_a_fault_needs_more_than_half_of_its_angles(replies, verdict):
+    t = wording.tally(replies)
+    assert t["verdict"] == verdict
+    assert t["yes"] + t["no"] + t["none"] == len(replies)
+    assert t["none"] == sum(r is None for r in replies)
+
+
+def test_jev_probability_becomes_yes_no_or_no_answer():
+    assert wording.answer(0.93) is True and wording.answer(0.07) is False
+    assert wording.answer(0.51) is True and wording.answer(0.49) is False
+    for p in (0.5, None, math.nan, "0.9", True):
+        assert wording.answer(p) is None
+
+
+# ---------- one question judged ----------
+
+def test_the_angles_are_one_call_with_every_angle_and_the_exact_prompt_file_text():
+    state, questions = wording.request("Which is older, A or B?", "angles")
+    assert state == {"question": "Which is older, A or B?"}
+    assert list(questions) == ANGLE_KEYS and len(ANGLE_KEYS) == 6
+    for f, angles in wording.ANGLE_FILES.items():
+        for a, path in angles.items():
+            raw = path.read_bytes()
+            assert b"\r" not in raw and raw.endswith(b"\n") and raw.count(b"\n") == 1, path.name   # one plain question
+            assert questions[wording.key(f, a)] == {"type": "noul", "instructions": raw.decode("utf-8")[:-1]}
+            assert raw.decode("utf-8").rstrip().endswith("?"), path.name
+    state, single = wording.request("q", "single")
+    assert list(single) == ["options_single", "two_asks_single"]
+    with pytest.raises(ValueError):
+        wording.request("q", "both")
+
+
+def test_a_question_judged_by_angles_keeps_every_angle_answer():
+    jev = FakeJev(all_say(0.1, options_lists=0.9, options_match=0.8))
+    r = wording.judge("Which plate setting built the Alps: compression or collision?", jev)
+    assert len(jev.calls) == 1 and r["tokens"] == 10 and r["error"] == ""
+    o = r["faults"]["options"]
+    assert o["verdict"] == "fault" and (o["yes"], o["no"], o["none"]) == (2, 1, 0)
+    assert o["angles"]["lists"] == {"p": 0.9, "answer": "yes"} and o["angles"]["leads"]["answer"] == "no"
+    assert r["faults"]["two_asks"]["verdict"] == "clear"
+    assert wording.verdict(r) == (False, "wording, gives away its options: yes 2, no 1, no reply 0 of 3 angles")
+
+
+def test_a_missing_reply_is_counted_and_leaves_the_fault_undecided():
+    says = all_say(0.1)
+    del says["two_asks_half"], says["two_asks_joined"]
+    r = wording.judge("q", FakeJev(says))
+    t = r["faults"]["two_asks"]
+    assert (t["yes"], t["no"], t["none"], t["verdict"]) == (0, 1, 2, "undecided")
+    assert t["angles"]["half"] == {"p": None, "answer": "none"}
+    ok, why = wording.verdict(r)
+    assert not ok and why.startswith("wording, not decided whether it asks two questions in one: yes 0, no 1, no reply 2")
+
+
+def test_a_failed_call_is_retried_then_every_answer_is_missing_and_the_question_rejected():
+    jev = FakeJev(all_say(0.1), fail=1)
+    assert wording.judge("q", jev)["faults"]["options"]["verdict"] == "clear" and len(jev.calls) == 2
+    jev = FakeJev(all_say(0.1), fail=99)
+    r = wording.judge("q", jev)
+    assert len(jev.calls) == wording.TRIES and r["tokens"] == 0 and r["error"].startswith("RuntimeError")
+    assert all(t["none"] == 3 and t["verdict"] == "undecided" for t in r["faults"].values())
+    ok, why = wording.verdict(r)
+    assert not ok and "not decided" in why and "RuntimeError" in why
+
+
+def test_a_found_fault_is_named_before_an_undecided_one():
+    says = all_say(0.1, two_asks_answers=0.9, two_asks_half=0.9)
+    del says["options_lists"], says["options_match"]
+    ok, why = wording.verdict(wording.judge("q", FakeJev(says)))
+    assert not ok and why.startswith("wording, asks two questions in one:")
+
+
+def test_a_clean_question_passes_and_its_summary_shows_every_angle():
+    ok, why, r = wording.gate("Which gets hotter in July, Fresno or Jacksonville?", FakeJev(all_say(0.2)))
+    assert (ok, why) == (True, "kept")
+    s = wording.summary(r)
+    assert s.startswith("Wording check (JEV, angles): gives away its options 0 of 3 yes (lists no, match no, leads no)")
+    assert "asks two questions in one 0 of 3 yes (answers no, half no, joined no)" in s
+
+
+def test_the_single_version_asks_one_broad_question_per_fault():
+    ok, why, r = wording.gate("q", FakeJev(all_say(0.1, two_asks_single=0.8)), method="single")
+    assert not ok and why == "wording, asks two questions in one: yes 1, no 0, no reply 0 of 1 single"
+
+
+def test_the_gate_traces_every_angle(tmp_path, monkeypatch):
+    from evaluation.writer import trace
+    path = trace.start(tmp_path, "test")
+    try:
+        wording.gate("q", FakeJev(all_say(0.9)))
+    finally:
+        trace.stop()
+    events = [json.loads(line) for line in open(path, encoding="utf-8")]
+    assert [e["event"] for e in events] == ["JEV wording", "comparison wording"]
+    assert events[0]["replies"] == {k: 0.9 for k in ANGLE_KEYS}
+    assert events[1]["faults"]["options"]["angles"]["match"]["answer"] == "yes"
+
+
+def test_the_new_prompt_files_are_loaded_by_the_module():
+    names = {p.name for angles in wording.ANGLE_FILES.values() for p in angles.values()} | {p.name for p in wording.SINGLE_FILES.values()}
+    assert len(names) == 8 and names <= set(prompts.loaded())
+
+
+# ---------- the gate wired into the composer ----------
+
+@pytest.fixture
+def compose():
+    pytest.importorskip("pydantic")
+    from evaluation.writer import compose as c
+    return c
+
+
+def fake_mark(jev):
+    from collections import Counter
+    import threading
+    return SimpleNamespace(jev=jev, counting=threading.Lock(), usage=Counter(), failures=Counter())
+
+
+ROW = {"kind": "comparison", "query": "Which plate setting built the Alps: compression or collision?", "pieces": []}
+
+
+def test_a_comparison_the_gate_rejects_never_reaches_the_paid_checks(compose, monkeypatch):
+    checked = []
+    monkeypatch.setattr(compose, "check_composed", lambda *a: checked.append(a) or ({"note": "n"}, "kept"))
+    mark = fake_mark(FakeJev(all_say(0.9)))
+    built, why = compose.check_row(ROW, [], {}, None, mark)
+    assert built is None and why.startswith("wording, gives away its options") and checked == []
+    assert mark.usage["jev_calls"] == 1 and mark.usage["jev_in"] == 10
+
+
+def test_a_comparison_the_gate_passes_is_checked_and_its_note_carries_the_angles(compose, monkeypatch):
+    monkeypatch.setattr(compose, "check_composed", lambda *a: ({"question": "q", "note": "Places searched."}, "kept"))
+    built, why = compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1))))
+    assert why == "kept" and built["note"].startswith("Places searched. Wording check (JEV, angles):")
+    monkeypatch.setattr(compose, "check_composed", lambda *a: (None, "reader check FALSE"))
+    assert compose.check_row(ROW, [], {}, None, fake_mark(FakeJev(all_say(0.1)))) == (None, "reader check FALSE")
+
+
+def test_other_kinds_skip_the_gate(compose, monkeypatch):
+    monkeypatch.setattr(compose, "check_composed", lambda *a: (None, "checked"))
+    jev = FakeJev(all_say(0.9))
+    assert compose.check_row({**ROW, "kind": "spread"}, [], {}, None, fake_mark(jev)) == (None, "checked")
+    assert jev.calls == []
+
+
+def test_a_failed_jev_call_is_counted_as_a_failure(compose, monkeypatch):
+    monkeypatch.setattr(compose, "check_composed", lambda *a: ({"note": ""}, "kept"))
+    mark = fake_mark(FakeJev(fail=99))
+    built, why = compose.check_row(ROW, [], {}, None, mark)
+    assert built is None and "not decided" in why and mark.failures["wording RuntimeError"] == 1
+
+
+def test_a_rejected_row_is_dropped_and_counted_in_the_log(compose, monkeypatch):
+    monkeypatch.setattr(compose, "check_composed", lambda *a: ({"question": a[0]["query"], "note": ""}, "kept"))
+    mark = fake_mark(FakeJev(all_say(0.1)))
+    bad = {**ROW, "query": "Does X do this, or does Y do that?"}
+    jev = mark.jev
+
+    def says(state, questions):
+        p = 0.9 if state["question"] == bad["query"] else 0.1
+        return FakeJev({k: (p if k.startswith("two_asks") else 0.1) for k in questions}).system_one(state, questions)
+    jev.system_one = says
+    rows = [ROW, bad, {**ROW, "kind": "spread", "query": "What are the ways?"}]
+    pool = SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+    kept, log = compose.check_rows(rows, lambda r: compose.check_row(r, [], {}, None, mark), pool)
+    assert [k["question"] for k in kept] == [ROW["query"], "What are the ways?"]
+    assert [x["outcome"].split(":")[0] for x in log] == ["kept", "wording, asks two questions in one", "kept"]
+    assert log[1]["question"] == bad["query"] and log[1]["recipe"] == "composed-comparison"
+
+
+# ---------- the measurement ----------
+
+def ref_row(ref, question, options, two_asks):
+    return {"ref": ref, "question": question, "options": options, "options_words": "w" if options != "not stated" else "",
+            "two_asks": two_asks, "two_asks_words": "w" if two_asks != "not stated" else ""}
+
+
+REF = [ref_row("r1", "Give away?", "yes", "not stated"), ref_row("r2", "Fine?", "no", "no"),
+       ref_row("r3", "Unlabeled?", "not stated", "not stated"), ref_row("r4", "Two in one?", "not stated", "yes")]
+
+
+@pytest.fixture
+def ref_file(tmp_path):
+    path = tmp_path / "ref.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in REF), encoding="utf-8")
+    return path
+
+
+def test_rows_with_no_review_label_are_left_out(ref_file):
+    every, used = wm.load(ref_file)
+    assert len(every) == 4 and [r["ref"] for r in used] == ["r1", "r2", "r4"]
+
+
+def test_a_label_other_than_yes_no_or_not_stated_is_refused(tmp_path):
+    path = tmp_path / "bad.jsonl"
+    path.write_text(json.dumps(ref_row("x", "q", "maybe", "no")) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        wm.load(path)
+
+
+def test_counts_keep_undecided_apart():
+    c = wm.counts([("yes", "fault"), ("yes", "clear"), ("yes", "undecided"), ("no", "fault"), ("no", "clear"), ("no", "clear")])
+    assert c == {"labeled": 6, "agree": 3, "caught": 1, "missed": 1, "false_alarm": 1, "cleared": 2, "undecided": 1}
+
+
+def says_by_question(table):
+    class Jev(FakeJev):
+        def system_one(self, state, questions):
+            self.calls.append((state, questions))
+            p = table[state["question"]]
+            return SimpleNamespace(answers={k: SimpleNamespace(noul=p(k)) for k in questions if p(k) is not None},
+                                   usage=SimpleNamespace(input_tokens=7))
+    return Jev()
+
+
+def test_the_measurement_reports_agreement_per_fault_and_version(ref_file, tmp_path):
+    _, rows = wm.load(ref_file)
+    jev = says_by_question({
+        # r1 (options yes): the single question misses it, two of three angles catch it
+        "Give away?": lambda k: {"options_single": 0.2, "options_lists": 0.9, "options_match": 0.8}.get(k, 0.1),
+        # r2 (both no): the single options question gives a false alarm; one angle has no reply, the other two say no
+        "Fine?": lambda k: {"options_single": 0.7, "options_leads": None}.get(k, 0.1),
+        # r4 (two asks yes): both versions catch it
+        "Two in one?": lambda k: 0.9 if k.startswith("two_asks") else 0.1,
+    })
+    save = tmp_path / "replies.jsonl"
+    records = wm.measure(rows, jev, save=save)
+    assert len(jev.calls) == 6 and len(open(save, encoding="utf-8").readlines()) == 3
+    lines, table = wm.report(records)
+    o, t = table["options"], table["two_asks"]
+    assert o["single"] == {"labeled": 2, "agree": 0, "caught": 0, "missed": 1, "false_alarm": 1, "cleared": 0, "undecided": 0}
+    assert o["angles"] == {"labeled": 2, "agree": 2, "caught": 1, "missed": 0, "false_alarm": 0, "cleared": 1, "undecided": 0}
+    assert o["angle leads"]["undecided"] == 1 and o["angle lists"]["caught"] == 1
+    assert t["single"]["labeled"] == 2 and t["single"]["agree"] == 2 and t["angles"]["agree"] == 2
+    text = "\n".join(lines)
+    assert "gives away its options: 1 questions the review names it in, 1 it says are fine" in text
+    assert "single 3 calls, 21 input tokens" in text and "angles 3 calls, 21 input tokens" in text
+
+
+def test_the_dry_run_prints_the_exact_requests_and_calls_nothing(ref_file, monkeypatch, capsys):
+    import evaluation.env
+    monkeypatch.setattr(evaluation.env, "load_env", lambda: pytest.fail("the dry run must not load keys"))
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", None)              # importing the client would fail the test
+    monkeypatch.setattr(sys, "argv", ["wording_measure", "--reference", str(ref_file), "--dry-run", "--limit", "1"])
+    wm.main()
+    out = capsys.readouterr().out
+    assert "4 reviewed comparison questions, 1 with a review label used here" in out
+    assert "== r1" in out and "== r2" not in out
+    for text in [t for angles in wording.ANGLES.values() for t in angles.values()] + [t["single"] for t in wording.SINGLE.values()]:
+        assert text in out
+    assert "Would make 2 JEV calls" in out and "Nothing was called." in out
+
+
+def test_the_reference_file_holds_only_reviewer_labels_with_their_words():
+    every, used = wm.load(wm.REFERENCE)
+    assert every and used
+    for r in every:
+        for f in wording.NAMES:
+            assert bool(r[f + "_words"]) == (r[f] != "not stated"), r["ref"]
