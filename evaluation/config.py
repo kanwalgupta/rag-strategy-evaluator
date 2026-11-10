@@ -88,7 +88,7 @@ def read(path):
     if not path.is_file():
         raise ConfigError(f"Config file not found: {path}")
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))   # -sig: a byte order mark (Windows editors) is dropped
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path} is not valid TOML: {e}") from None
 

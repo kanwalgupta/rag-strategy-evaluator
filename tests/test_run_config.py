@@ -201,6 +201,13 @@ def test_a_line_separator_inside_a_json_text_does_not_split_the_row(tmp_path):
     assert [r["question"] for r in kept] == [q["question"]]
 
 
+def test_a_questions_file_saved_with_a_byte_order_mark_is_read(tmp_path):
+    make(tmp_path, [row(1, *QUESTIONS[0])])
+    path = tmp_path / "questions.jsonl"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    assert [q["id"] for q in run.user_questions(path, tmp_path / "docs", "dev")] == ["q1"]
+
+
 def test_groups_follow_the_writer_only_when_the_file_has_several():
     one = [{"source": "hand-written"}, {"source": "hand-written"}]
     two = one + [{"source": "llm-written"}]

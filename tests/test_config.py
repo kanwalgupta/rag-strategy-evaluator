@@ -157,6 +157,14 @@ def test_a_written_config_reads_back_to_the_same_settings(tmp_path):
     assert cfg.load(again) == s
 
 
+def test_a_config_saved_with_a_byte_order_mark_loads(tmp_path):
+    """Windows PowerShell 5.1 (Set-Content / Out-File -Encoding utf8) and Notepad's 'UTF-8 with BOM' start the file with
+    a byte order mark; TOML itself then fails with 'Invalid statement (at line 1, column 1)'."""
+    path = write(tmp_path, "")
+    path.write_bytes(b"\xef\xbb\xbf" + b'[corpus]\ndocuments = "docs"\n')
+    assert cfg.load(path)["corpus"]["name"] == "docs"
+
+
 def test_an_unlimited_budget_reads_back(tmp_path):
     """TOML spells an unlimited number `inf`; the config accepts it, so the winning-configuration file must write it so
     that it reads back (JSON's spelling, Infinity, is not TOML)."""
