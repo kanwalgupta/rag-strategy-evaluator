@@ -13,5 +13,6 @@ typesafe-sdk==0.7.5
 # too (2026-11-09: a writer environment built from this file alone stopped at 'No module named sentence_transformers').
 # Install torch first from its CPU-only index, as the Dockerfile does:
 #   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1
+rank-bm25==0.2.2         # keyword search: pooling (pool all) hands the search setups' passages to its judge
 sentence-transformers==6.1.0
 transformers==5.20.1
