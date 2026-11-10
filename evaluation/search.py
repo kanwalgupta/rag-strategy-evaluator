@@ -1,4 +1,4 @@
-# The three searches for week 2. Each one takes a question and the list of chunks and returns the chunks
+# The searches (week 2; then hybrid and re-ranking). Each takes a question and the list of chunks and returns the chunks
 # ranked best first, at most 50 (GRADING_RULES section 6: top k uses the first 10, the text budget reads to 50).
 # Ties in score are broken by chunk id (the chunk's position in the corpus), so every run gives the same order.
 import hashlib
@@ -99,3 +99,48 @@ class HybridSearch:
     def search(self, question):
         merged = rrf([self.bm25.search(question), self.embedding.search(question)])
         return [c for c, _ in merged[:LIST_LENGTH]]
+
+
+# --- 5. re-ranking: a second model reorders hybrid's top candidates (DECISIONS section 1, "Re-ranking") ------------
+# A cross-encoder reads the question and one chunk together and gives the pair a score; it is too slow to read every
+# chunk, so it reads only the first stage's top candidates. Local and free; pinned to exact versions like bge-small.
+# Measured on this project's CPU (2026-11-10, FastAPI chunks, 20 pairs per question): v2-m3 0.8 pairs/s on 500-token
+# chunks (26 s per question), about 2.9 hours for the default run; base 2.5 pairs/s (8 s per question), about an hour.
+# So base is the default and v2-m3, the stronger model, is a setting (search.rerank_model).
+RERANK_MODEL = "BAAI/bge-reranker-base"                                   # the default
+RERANK_REVISION = "2cfc18c9415c912f9d8155881c133215df768a70"               # exact version on Hugging Face
+RERANK_MODELS = {RERANK_MODEL: RERANK_REVISION,                                                   # every pinned one
+                 "BAAI/bge-reranker-v2-m3": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"}    # larger, about 3x slower
+RERANK_CANDIDATES = 20                                # hybrid's top 20 are reordered
+RERANK_MAX_LENGTH = 512                               # question + chunk in the model's tokens: base reads at most 512, so
+                                                      # the end of a 500-token chunk can be cut (about half of them, by <= 50)
+RERANK_MAX_LENGTHS = {"BAAI/bge-reranker-v2-m3": 1024}   # v2-m3 reads longer text: a 500-token chunk is never cut
+
+
+def reorder(ranked, scores):
+    """ranked = the first stage's list; scores[i] = the re-ranker's score for ranked[i], given for the first len(scores)
+    chunks only. Those chunks are sorted by score, highest first (equal scores: lower chunk id first); the rest of the
+    list follows unchanged, so the result holds the same chunks as ranked."""
+    n = len(scores)
+    top = sorted(range(n), key=lambda i: (-scores[i], ranked[i]["id"]))
+    return [ranked[i] for i in top] + list(ranked[n:])
+
+
+def load_reranker(model=RERANK_MODEL, revision=RERANK_REVISION):
+    """The cross-encoder at its pinned version. Raw scores (no sigmoid), so two very confident pairs never round to the
+    same 1.0 and tie."""
+    import torch
+    from sentence_transformers import CrossEncoder
+    return CrossEncoder(model, revision=revision, device="cpu",
+                        max_length=RERANK_MAX_LENGTHS.get(model, RERANK_MAX_LENGTH), activation_fn=torch.nn.Identity())
+
+
+class RerankSearch:
+    def __init__(self, first_stage, reranker, candidates=RERANK_CANDIDATES):
+        self.first_stage, self.reranker, self.candidates = first_stage, reranker, candidates
+
+    def search(self, question):
+        ranked = self.first_stage.search(question)
+        pairs = [(question, c["text"]) for c in ranked[:self.candidates]]
+        scores = self.reranker.predict(pairs, batch_size=len(pairs), show_progress_bar=False).tolist() if pairs else []
+        return reorder(ranked, scores)

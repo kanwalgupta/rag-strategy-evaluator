@@ -1,0 +1,7 @@
+Question: {query}
+Answer: {answer}
+
+Passages:
+{passages}
+
+Would {reader} who read only this answer lack something the passages state and the question asks for, such as the name of the thing, the option to set, or remaining items? If yes, set yes and quote exactly the missing words. If it's complete, answer no.

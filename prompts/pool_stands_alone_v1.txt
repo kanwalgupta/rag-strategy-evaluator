@@ -1,0 +1,3 @@
+Text: {text}
+
+Read alone, with nothing before it, is it clear what this text is about? Answer no if 'this', 'it', 'they', 'his', 'her' or a similar word points at something it never names. Quote the words that name it if yes.

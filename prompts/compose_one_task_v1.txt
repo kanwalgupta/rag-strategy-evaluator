@@ -1,0 +1,5 @@
+A person's need: {need}
+
+{passages}
+
+This person has this one need in one situation. Which of these passages would they really use to meet it? Leave out a passage that only mentions the same words, covers a neighbouring topic, or answers a different need. For each passage kept, give its letter and quote the words that serve the need, exactly as written.

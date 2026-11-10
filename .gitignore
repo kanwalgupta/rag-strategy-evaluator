@@ -8,3 +8,9 @@ CLAUDE.md
 docs/*
 !docs/DECISIONS.md
 .claude/
+
+# API keys, never pushed
+.env
+
+# question writer working files
+evaluation/*/generated/

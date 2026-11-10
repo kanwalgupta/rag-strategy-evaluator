@@ -113,7 +113,7 @@ A **random-order** run is graded only as a ruler check (GRADING_RULES section 6)
 - **How my questions were written.** Topic by topic, from short summaries, plain technical briefings or the real pages; the hard and trick ones from the real pages. My original typing is kept in `question_as_typed` (24 rows). Not recorded per row: which of the three each question came from.
 - **How the LLM-written questions were written.** In my style and with my kind of thinking, approved by me before labeling, written without typos. They include 12 deliberately reworded questions (tag `paraphrase`; measured below), exclusion and chronology questions, and no "conflicting" ones (no two pages actually disagree). The 7 exact-term questions were added after the review found none of that kind; two were meant to need linking two passages, but both labelers found a single passage that answers each.
 - **Kinds:** how-to 27, yes/no 19, why 17, fact 15, list 12, exact term 7, comparison 5, chained 5. **Tags:** partly-answerable 16, false-premise 13, paraphrase 12, exclusion 6, chronology 4.
-- **Answer shape:** 39 rows need several pieces (`all`, every one with piece numbers: same number = copies of one piece), 27 have several alternative places (`any`), 18 have one place, 23 have none. 421 marked places in all.
+- **Answer shape:** 39 rows need several pieces (`all`, every one with piece numbers: same number = copies of one piece), 26 have several alternative places (`any`), 19 have one place, 23 have none. 419 marked places in all (as of 2026-11-09).
 - **Dev / holdout split:** 30% of each source held out by a seeded shuffle (`evaluation/splits.py`); the 7 exact-term questions were split on their own, so adding them moved no earlier question. Dev: 59 answerable (20 mine, 39 LLM-written) + 16 unanswerable. Holdout: 25 answerable (9 mine, 16 LLM-written) + 7 unanswerable. `check_questions.py` verifies the split.
 
 ## How it was labeled and checked
@@ -121,9 +121,10 @@ A **random-order** run is graded only as a ruler check (GRADING_RULES section 6)
 1. Two labelers (AI helpers) marked every question independently, from the 98 pages only, under written rules: every copy of an answer in every file; each copy understandable on its own; for answers that need several pieces, a piece number per span (AND across pieces, OR across copies); proof of absence (the searches and their hit counts) for unanswerable rows; the contradicting passage for false premises.
 2. I compared them question by question and settled every difference from the page text (56 of the first 100 differed; 12 only by a missing field). Rule used: a piece is one fact the answer needs; facts in one passage are one piece; list items one span each; a copy that needs a bridge is rejected.
 3. Two more independent checks: shown only the question and the marked text, can it be answered? And is every claim in the expected answer in the marked text? (21 answers trimmed, 3 rows retagged partly-answerable, some spans widened or dropped.)
-4. I reviewed and accepted the set ("I am ok with the question set").
+4. I reviewed and accepted the set.
 5. **A second full check** before PR #3 (five checkers, every row, all 98 pages), after a spot check found real problems in 3 of 17 rows. 58 of 100 were fine; 42 needed a fix: about half were notes that contradicted their data, the rest real (copies inside one piece that said different things, missing copies or alternatives, spans that didn't stand alone, answers claiming more than the marked text). All fixed and re-checked by script.
 6. `check_questions.py` checks every marked place against the file (character for character), the start and end of each marked text, piece numbers, evidence spans and the split; all pass.
+7. **Key changes on 2026-11-09**, from the check of the answer labels (below): fa-088 gained the second copy its own note names (the command for the preprocessed openapi.json file), so it is now a `gold_mode: any` row with two places; the search run was re-done (results/2026-11-09_000430_dev) and the headline numbers did not change. fa-002: the documents also say FastAPI was inspired to be a micro-framework unlike Django; not added, because the question is open-ended and a further required piece would change what "found" means; recorded as a known gap. A re-check of 12 sampled keys found every span exact and one key incomplete: fa-020 missed two copies of its piece 5 (`tutorial__response-model.md`, lines 105 and 288); both were added the same day (Kanwal agreed). One incomplete key in a sample of 12 means the other keys are not claimed to be complete either: pooling (planned) is the check for that.
 
 ## Word overlap
 
@@ -132,6 +133,15 @@ A **random-order** run is graded only as a ruler check (GRADING_RULES section 6)
 ## Results
 
 Found within the 2,000-token budget (dev results/2026-10-25_011601_dev; holdout results/2026-10-25_010756_holdout, scored once): my questions, dev (20) best structure chunks + bge-small 65%, BM25 at 500 tokens 45%; holdout (9) all setups 56% except BM25 at 500 tokens 44%, too few to separate. LLM-written, dev (39) best structure chunks + hybrid 79%, every BM25 setup clearly worse; holdout (16) best 500-token chunks + hybrid 75%, the dev pick (structure + hybrid) 69% and not clearly worse. Lists are rarely complete in the top 10 (an "all" row needs every item; the share of pieces column shows the near misses), and many answers sit across element types ("mixed").
+
+## Answer labels (week 4)
+
+- **Sample.** 60 written answers to FastAPI dev questions (`evaluation/fastapi/answer_sample.jsonl`): all 33 trap questions plus 27 others drawn with seed 42, one answer per question, the nine setups dealt out evenly (6-7 answers each). Labeled blind (no setup, no search score) in shuffled order. Traps are 55% of the sample against 44% of the dev set, so PR #5 reports the judge's agreement per group (trap / other) as well as overall.
+- **Final labels** (2026-11-09): faithful 44 yes / 16 no; correct 32 / partly 16 / wrong 12.
+- **Which label is mine.** `evaluation/fastapi/answer_labels.jsonl` keeps one line per click. My independent label for an answer is the first one saved. Later lines are labels after Claude's check: on items 1 and 5 I re-clicked after we discussed the quotes; the others were typed by Claude at my instruction (marked `saved_by`), each with its reason.
+- **Item 3** is not independent: it was Claude's worked example before I labeled it (recorded in DECISIONS, not as a field in the file).
+- **Flaw in the final check.** My labels were in the checkers' input files, so the checkers saw them before judging.
+- **My notes** in the labels file are kept exactly as typed: raw notes, never edited.
 
 ## What's missing
 

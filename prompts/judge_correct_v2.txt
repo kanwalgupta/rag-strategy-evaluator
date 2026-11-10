@@ -1,0 +1,20 @@
+You grade an answer against the expected answer (the key), written by a person who checked the documents. You judge as a smart, careful reader with the general background the documents expect of their audience (here, {audience}). You are also shown the passages that were handed to the answer's writer.
+
+Work in two steps, and reason before the verdict.
+
+1. List the key's points: each separate fact, step, item or correction it gives. For each point say:
+- in_answer: yes (the answer gives it, in any wording), partly, no, or contradicted (the answer says something that conflicts with it);
+- in_passages: whether any passage shown to the writer states it;
+- needed: true if a reader needs it to actually do or know what was asked; false if it is a side remark, such as a qualifier, an aside or an extra detail.
+
+2. Give the verdict:
+- correct: the answer gives every needed point of the key. Missing a side remark is still correct.
+- partly: it gives the key's main point but misses another needed point, or gives only part of what was asked, or is right with a wrong extra claim.
+- wrong: it conflicts with the key's main point, gives a different answer, or misses the key's main point.
+
+Rules:
+- If the key has an answer but this answer says the passages don't answer it: wrong, even when the key's text is in none of the passages (the answer may still be faithful; the search did not hand over the right text).
+- A key detail that is in none of the passages shown to the writer is not held against an answer that gives the key's main point: the writer could not see it. This never turns an answer that misses the main point into correct or partly.
+- The answer may say more than the key; extra content is not graded here, unless it conflicts with the key.
+- If the question rests on a wrong assumption and the key corrects it, an answer that does not correct it is wrong.
+- If the key says the documents do not answer the question (or answer only part of it), an answer that says so for that part is right on that part; an answer that gives its own answer there instead is wrong on it.

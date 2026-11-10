@@ -1,0 +1,6 @@
+Question: {query}
+
+Facts:
+{facts}
+
+The first {n} are the parts of the answer so far. For each number after {n}, same_as is the earliest number that gives the same thing the question asks for (the same item, way, option, reason or step, even in other words or with a further detail about it); its own number if no earlier one does. A different item, option or step is not the same.

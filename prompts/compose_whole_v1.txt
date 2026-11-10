@@ -1,0 +1,7 @@
+Question: {query}
+The full expected answer: {answer}
+
+Passage ({doc}):
+{passage}
+
+Does this passage on its own give the whole expected answer, every item and fact in it, not only some of them? Answer no if anything in the expected answer is missing here. If yes, quote the exact consecutive words of the passage that give it.

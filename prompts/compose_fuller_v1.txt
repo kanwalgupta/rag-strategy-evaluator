@@ -1,0 +1,10 @@
+Question: {query}
+
+Fact: {fact}
+
+Short quote: {quote}
+
+Section ({place}):
+{passage}
+
+The short quote does not state the whole fact on its own. Copy, character for character, the shortest consecutive text from the section that contains the short quote and states the whole fact. If the section does not state the whole fact, return an empty quote.

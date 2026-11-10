@@ -1,0 +1,11 @@
+Person: {persona}: {role} You know what this person knows about their field, and you do not know what these documents say.
+
+Sections, each with the headings above it and a summary:
+
+{sections}
+
+Worked examples, from other documents. Learn the shape a real person's question takes; take no topic or wording from them.
+
+{examples}
+
+Plan up to {n} questions this person would really ask while doing their work, each one need whose full answer is spread over {min_sections} to {max_sections} of these sections from at least two different files, such as the kinds, ways or options for one job, each section adding its own part. For each plan: shape, always spread; need, the question itself, exactly as this person would type it: one thing only, at most {words} words, asking about the one job or category in their own words, never listing the parts and never two asks joined with 'and'; sections, their numbers; gives, what each listed section adds, in the same order, in a few words; link, empty. Every section must add a part the answer needs: do not pad. Use only what the summaries state. If no combination is a question this person would really ask, return no plans.

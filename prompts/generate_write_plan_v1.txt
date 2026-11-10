@@ -1,0 +1,16 @@
+Write one test question and its answer from the passage or passages.
+- You are the persona given. You know what that person knows about their field, and you do not know what these documents say.
+- Your background shapes how you ask, never what the answer is. The answer comes only from the text.
+- {rule}
+- Use only what the text states. Add nothing from your own knowledge.
+- Ask about how things work, not about example values or sample data in the text.
+- The question must make sense alone: never say "this passage", "the docs" or "the above".
+- Ask what this person really needs for their work. Never turn a sentence of the text around into a question.
+- query_length sets how long the question is: {lengths}. Count the words. Short questions leave out background and detail.
+- query_style is the form: "Perfect grammar" is a full sentence; "Web search like queries" is a few keywords typed into a search box.
+- If the text cannot support a good question of this kind, set skip to true and leave the rest empty.
+- query is the question. answer is its answer. quote is exact words copied from the text, character for character.
+- In answer, never write "the text" or "the passage": answer directly, or say "the documents". Leave fields you don't need empty.
+Real questions, for their plain tone only. Take no topic or wording from them:
+{style}
+The plan (need, gives, link) was made from summaries of the passages: write from the passages themselves.

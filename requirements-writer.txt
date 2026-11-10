@@ -1,0 +1,18 @@
+anthropic==2.3.0
+instructor==1.11.3
+langchain==0.3.30
+langchain-community==0.3.31
+langchain-core==0.3.86
+langchain-openai==0.3.35
+openai==1.109.1
+pydantic==2.14.2
+ragas==0.4.3
+RapidFuzz==3.14.6
+typesafe-sdk==0.7.5
+# the composer's link step searches by meaning (compose link), so the writer environment needs the pinned search libraries
+# too (2026-11-09: a writer environment built from this file alone stopped at 'No module named sentence_transformers').
+# Install torch first from its CPU-only index, as the Dockerfile does:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1
+rank-bm25==0.2.2         # keyword search: pooling (pool all) hands the search setups' passages to its judge
+sentence-transformers==6.1.0
+transformers==5.20.1

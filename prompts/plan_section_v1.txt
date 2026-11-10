@@ -1,0 +1,3 @@
+[{k}] file: {doc} | headings: {trail}
+summary: {summary}
+themes: {themes}

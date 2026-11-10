@@ -1,0 +1,125 @@
+# Example config for the RAG Strategy Evaluator. Copy it, point it at your own documents, and run:
+#   python -m evaluation.run --config my_config.toml
+# The run compares every chunking x search method below on your questions, writes REPORT.md and CSV files into a new
+# results folder, and writes winning_config.toml there: this same file with the search narrowed to the recommended setup.
+# That is fast mode (the default): retrieval scores only, local and free. Full mode adds the paid steps:
+#   python -m evaluation.run --config my_config.toml --mode full
+# It also writes an answer for every question x compared setup ([generator]) and judges each answer ([judge]), into the
+# same results folder and REPORT.md. It first prints the estimated cost and refuses to start unless [spending] budget_usd
+# covers it. A run stopped by the provider (no credit, a spend cap) keeps everything paid for; finish it with
+#   python -m evaluation.run --config my_config.toml --mode full --resume results/<that folder>
+#
+# Every setting is optional except corpus.documents; a setting left out keeps the value shown here. A setting the tool
+# does not know (a typo) stops the run with a message, so nothing is silently ignored.
+# Paths are read from this file's folder ("evaluation/fastapi/docs" below means <this folder>/evaluation/fastapi/docs).
+# Write paths with forward slashes, or inside single quotes on Windows: 'C:\docs\handbook'.
+
+[corpus]
+# A short name for this document set: letters, digits, '-', '_' and '.'. It names the results folder and the report's
+# sections. Leave it "" to use the documents folder's name.
+name = "fastapi-example"
+# The folder holding your documents. Files directly in it are read; subfolders are not. Formats read today: .md and
+# .txt (UTF-8). Other files are listed in the report as "not read".
+documents = "evaluation/fastapi/docs"
+# Your test questions: one JSON row per line, each with the file name and character positions of its answer
+# (format: evaluation/GRADING_RULES.md section 8; examples: evaluation/fastapi/questions.jsonl). Every row is checked
+# with the same rules as evaluation/check_questions.py before anything is scored: each answer position must cut exactly
+# the answer text out of its file. Leave it "" if you have none yet: the run then explains how to get them (write them
+# yourself, or use the question writer, a paid step).
+questions = "evaluation/fastapi/questions.jsonl"
+# Which questions to score: "dev" (the ones you tune on) or "holdout" (kept back, scored once at the end). Each row
+# says which it is in its "split" field.
+split = "dev"
+
+[search]
+# How documents are cut into chunks. "size-500" and "size-200": pieces of at most 500 or 200 tokens, cut only between
+# words, each repeating the last 10% of the one before. "structure": along the document's own sections, never splitting
+# a paragraph, list, table or code block (at most 500 tokens).
+chunkings = ["size-500", "size-200", "structure"]
+# How chunks are found for a question. "BM25": keyword search. "bge-small": search by meaning (a local model, free).
+# "hybrid": both merged. "rerank": hybrid's top candidates reordered by a re-ranker model that reads the question
+# with each chunk (local, free, slower). "random": a random order, a ruler check that shows what luck scores; never
+# recommended.
+methods = ["random", "BM25", "bge-small", "hybrid", "rerank"]
+# The main score: is the answer inside the first this-many tokens of search results, about what an AI answer-writer
+# reads? The same amount of text for every chunking, so big and small chunks compete fairly.
+budget_tokens = 2000
+# Also reported: is the answer in the first k chunks, for each k here (1 to 50).
+ks = [1, 3, 5, 10]
+# The model that turns chunks and questions into meaning vectors, pinned to one version. Only this one is built; a
+# second embedding model is planned.
+embedding_model = "BAAI/bge-small-en-v1.5"
+embedding_revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+# Whose tokens the budget counts: the answer-writer's (an OpenAI model name; its tokenizer is public and works offline).
+budget_tokenizer = "gpt-4o-mini"
+# The re-ranker of "rerank", pinned to one version. Two are built: "BAAI/bge-reranker-base" at
+# "2cfc18c9415c912f9d8155881c133215df768a70" (the default; about 4-8 seconds per question on a laptop CPU), and the
+# larger "BAAI/bge-reranker-v2-m3" at "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e" (about 3x slower).
+rerank_model = "BAAI/bge-reranker-base"
+rerank_revision = "2cfc18c9415c912f9d8155881c133215df768a70"
+# How many of hybrid's first chunks the re-ranker reorders (1 to 50); the rest of hybrid's list follows unchanged.
+rerank_candidates = 20
+
+[report]
+# Which questions the winning configuration is picked on. Leave it "" to pick on all answerable questions together
+# (more questions leave less to luck). Questions are also grouped by who wrote them (the rows' "source" field) when the
+# file holds more than one writer; REPORT.md and the comments in winning_config.toml show each group's own pick. To pick
+# on one group instead, name it here as REPORT.md does, e.g. "fastapi-example hand-written".
+pick_group = ""
+# Where results folders are created (one new folder per run; earlier runs are never overwritten).
+results_folder = "results"
+# When the questions file has a pooled key next to it (<name>_pooled.jsonl, written by python -m evaluation.pool: places a
+# judge found that restate a needed fact) and it matches the questions file question for question, grade with it; REPORT.md
+# says which key was used. false = always the questions file's own key (the same as --no-pooled).
+use_pooled = true
+
+# The settings below are for the paid steps: writing answers and judging them (full mode), and writing questions. Fast
+# mode makes no paid call and does not use them; they are read and checked on every run, so every model is named in one place.
+
+[generator]
+# The model that writes an answer from the chunks a setup returns, and its instructions (a versioned prompt file).
+# Full mode needs a model with a known price (gpt-4o-mini-2024-07-18 today), so its spending can be held to the budget.
+model = "gpt-4o-mini-2024-07-18"
+prompt = "prompts/answer_v1.txt"
+
+[judge]
+# The model that grades the written answers: is each claim backed by the chunks (faithful), and does the answer match
+# the key (correct / partly / wrong)? It comes from a different company than the generator. One prompt file per check.
+model = "gemini-4-argon"
+faithful_prompt = "prompts/judge_faithful_v1.txt"
+correct_prompt = "prompts/judge_correct_v2.txt"
+# Who the documents are written for. The judge reads as a careful person with that background: their vocabulary, but
+# not the answers ("a developer who reads code" for software docs, "an employee" for HR policies).
+audience = "a developer who reads code"
+# Judgments per answer. 1: each answer judged once, and a random share of answers (repeat_share) judged a second time
+# to check the judge repeats itself. 3: each answer judged 3 times and the majority verdict counts (about 3x the cost;
+# any odd number of 3 or more works).
+runs = 1
+# With runs = 1: the share of answers judged twice (0.10 = one in ten).
+repeat_share = 0.10
+# With runs = 1: if fewer than this share of repeated verdicts match, the report warns and advises runs = 3.
+repeat_bar = 0.90
+
+[spending]
+# The most full mode may spend, in US dollars (answers and judging together). Full mode prints its estimate first and
+# refuses to start unless this covers it; during the run, no new call starts once this much is spent. 0 = no paid step
+# may run. On a resume it is the most that resume may spend.
+budget_usd = 0.0
+
+[question_writer]
+# The models of the question writer (evaluation/writer/), which writes test questions with marked answers for a
+# documents folder. Paid; it needs requirements-writer.txt and API keys.
+# Reads every section once and notes what it is about.
+reader = "gpt-6-luna"
+# Writes the questions and their answers.
+writer = "gpt-6.1-sol"
+# Judges every other place in the documents that also answers a question (another company than the writer).
+key_judge = "claude-sonnet-5-5"
+# Reads the sections the first filter is already sure of.
+key_reader = "claude-sonnet-5-5"
+# Final check of questions that need several pages (another company than the key judge).
+final_check = "gpt-6.1-sol"
+# Groups sections by meaning while planning questions; local, outside the comparison.
+section_embedder = "sentence-transformers/all-mpnet-base-v2"
+# Judges extra answer places found by pooling several searches.
+pool_judge = "claude-sonnet-5-5"

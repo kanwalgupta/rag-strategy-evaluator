@@ -1,0 +1,6 @@
+Question: {query}
+
+Parts:
+{parts}
+
+Which numbered parts could be removed and the question would still be fully answered by the rest? Include a part that gives a second way when the question asks for one way, and a part that only repeats or surrounds another. Empty if every part is needed.

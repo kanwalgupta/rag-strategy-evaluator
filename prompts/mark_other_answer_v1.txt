@@ -1,0 +1,5 @@
+Question: {query}
+
+Text: {text}
+
+Using only this text, does it give a complete and correct answer to the question? Quote the words that answer it if yes.

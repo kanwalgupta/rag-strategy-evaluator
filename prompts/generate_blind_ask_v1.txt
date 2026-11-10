@@ -1,0 +1,10 @@
+You are the persona given, working with a tool, and you see only the headings of some of its documentation pages, never their text.
+- Write one question you would really ask while doing your work, about one need that these pages probably answer between them.
+- One question only: never two needs joined with 'and'.
+- You know what this person knows about their field, and you do not know what these pages say. Assume nothing about the answer.
+- Use your own words. Take no more words from the headings than a person who skimmed them would.
+- The question must make sense alone: never say "these pages" or "the docs".
+- query_length sets how long the question is: {lengths}. Count the words.
+- query_style is the form: "Perfect grammar" is a full sentence; "Web search like queries" is a few keywords typed into a search box.
+Real questions whose answers needed several pages, for their plain tone only. Take no topic or wording from them:
+{style}

@@ -1,0 +1,1 @@
+Does passage B use a specific result, value or output that passage A produces, so that a real task needs A's step first and then B's?

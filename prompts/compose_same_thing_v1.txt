@@ -1,0 +1,13 @@
+Passage A:
+{pa}
+
+Question 1: {q1}
+Answer 1, from passage A: {answer}
+The thing answer 1 names: {name}
+
+Passage B:
+{pb}
+
+Question 2, answered by passage B: {query}
+
+Does question 2 ask about exactly the thing answer 1 names, in the same sense and the same role as in passage A? Answer no if passage B uses the name for a different purpose or a different case, if it is only a thing of the same kind, or if the thing is the main subject of these documents, so a reader would never need answer 1 to know what is meant. If yes, quote the words in question 2 that refer to it, exactly as written there.

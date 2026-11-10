@@ -1,0 +1,7 @@
+Question: {query}
+
+The answer key uses: {fact}
+
+The documents also state: {other}
+
+Does the question make clear which of these it asks about, for example by naming the year, version, place or condition? Answer no if both would fit the question as asked. If yes, quote the words in the question that settle it.

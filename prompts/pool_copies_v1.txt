@@ -1,0 +1,10 @@
+Question: {question}
+Expected answer: {answer}
+
+Needed parts, each as worded in one place:
+{needed}
+
+Passage ({doc}):
+{passage}
+
+Which numbered parts does this passage state, in any wording? Different wording counts, and code counts. A part counts only if a reader who found this passage instead of the place quoted above would get the same fact for this answer. For each, give its number and the shortest exact quote, copied character for character, understandable alone: it must say what it is about. It must concern the same feature or subject as the question: the same statement about a different feature, or a general rule the passage doesn't tie to it, is not enough. A related topic or a shared name is not enough either. If none, return an empty list.

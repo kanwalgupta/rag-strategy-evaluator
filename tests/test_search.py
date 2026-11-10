@@ -149,3 +149,109 @@ def test_hybrid_list_is_at_most_50_with_no_repeats(bge_cache):
     hybrid = HybridSearch(BM25Search(many), EmbeddingSearch(many, cache_dir=bge_cache))
     result = hybrid.search("rivers")
     assert len(result) == 50 and len({c["id"] for c in result}) == 50
+
+
+# --- re-ranking: a fake cross-encoder, so the order is set by hand and no model is loaded -------------------------
+from evaluation.search import RERANK_MODEL, RERANK_MODELS, RERANK_REVISION, RerankSearch, reorder
+
+
+class FakeFirstStage:
+    """Returns a fixed ranked list, whatever the question."""
+    def __init__(self, ranked):
+        self.ranked = ranked
+
+    def search(self, question):
+        return list(self.ranked)
+
+
+class FakeReranker:
+    """Scores a pair by the number written in the chunk text after "score="; records every call."""
+    def __init__(self):
+        self.calls = []
+
+    def predict(self, pairs, **kw):
+        self.calls.append(pairs)
+        return np.array([float(text.split("score=")[1]) for _, text in pairs])
+
+
+def scored(scores, ids=None):
+    ids = ids if ids is not None else range(len(scores))
+    return [{"id": i, "text": f"chunk {i} score={s}"} for i, s in zip(ids, scores)]
+
+
+def test_rerank_reorders_the_top_n_by_score_and_keeps_the_rest_in_order():
+    ranked = scored([1, 5, 3, 9, 7, 2])                 # first stage order: ids 0..5
+    out = RerankSearch(FakeFirstStage(ranked), FakeReranker(), candidates=4).search("q")
+    assert [c["id"] for c in out] == [3, 1, 2, 0, 4, 5]   # top 4 by score 9, 5, 3, 1; then 4, 5 as they were
+
+
+def test_rerank_reads_only_the_top_n_with_the_question():
+    ranked, fake = scored([1, 2, 3, 4, 5]), FakeReranker()
+    RerankSearch(FakeFirstStage(ranked), fake, candidates=3).search("Where?")
+    assert fake.calls == [[("Where?", ranked[0]["text"]), ("Where?", ranked[1]["text"]), ("Where?", ranked[2]["text"])]]
+
+
+def test_rerank_equal_scores_go_by_chunk_id_not_first_stage_order():
+    ranked = scored([4, 4, 4, 8], ids=[7, 2, 5, 9])
+    out = RerankSearch(FakeFirstStage(ranked), FakeReranker(), candidates=4).search("q")
+    assert [c["id"] for c in out] == [9, 2, 5, 7]
+
+
+def test_rerank_with_fewer_candidates_than_n_reorders_them_all():
+    ranked = scored([1, 3, 2])
+    out = RerankSearch(FakeFirstStage(ranked), FakeReranker(), candidates=20).search("q")
+    assert [c["id"] for c in out] == [1, 2, 0]
+
+
+def test_rerank_of_an_empty_list_is_empty_and_calls_no_model():
+    fake = FakeReranker()
+    assert RerankSearch(FakeFirstStage([]), fake, candidates=20).search("q") == []
+    assert fake.calls == []
+
+
+def test_rerank_returns_the_same_chunks_as_the_first_stage():
+    ranked = scored([float(i % 7) for i in range(50)])
+    out = RerankSearch(FakeFirstStage(ranked), FakeReranker(), candidates=20).search("q")
+    assert sorted(c["id"] for c in out) == list(range(50)) and out[20:] == ranked[20:]
+
+
+def test_reorder_with_no_scores_keeps_the_list():
+    ranked = scored([3, 1, 2])
+    assert reorder(ranked, []) == ranked
+
+
+def test_rerank_model_is_pinned_to_an_exact_commit():
+    assert RERANK_MODEL == "BAAI/bge-reranker-base"
+    assert RERANK_REVISION == "2cfc18c9415c912f9d8155881c133215df768a70"
+    assert RERANK_MODELS["BAAI/bge-reranker-v2-m3"] == "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+    assert all(len(r) == 40 and all(ch in "0123456789abcdef" for ch in r) for r in RERANK_MODELS.values())
+
+
+def test_load_reranker_asks_for_the_pinned_revision_and_raw_scores(monkeypatch):
+    import sentence_transformers
+    from evaluation.search import RERANK_MAX_LENGTH, load_reranker
+    seen = {}
+    monkeypatch.setattr(sentence_transformers, "CrossEncoder", lambda name, **kw: seen.update(name=name, **kw) or "model")
+    assert load_reranker() == "model"
+    assert seen["name"] == RERANK_MODEL and seen["revision"] == RERANK_REVISION and seen["device"] == "cpu"
+    assert seen["max_length"] == RERANK_MAX_LENGTH == 512                # base reads at most 512 tokens
+    assert type(seen["activation_fn"]).__name__ == "Identity"          # no sigmoid: confident pairs can't round to a tie
+    load_reranker("BAAI/bge-reranker-v2-m3", RERANK_MODELS["BAAI/bge-reranker-v2-m3"])
+    assert seen["name"] == "BAAI/bge-reranker-v2-m3" and seen["revision"].startswith("953dc6f")
+    assert seen["max_length"] == 1024                                   # v2-m3 reads a whole 500-token chunk
+
+
+def _cached(model, revision):
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        return isinstance(try_to_load_from_cache(model, "config.json", revision=revision), str)
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _cached(RERANK_MODEL, RERANK_REVISION), reason="the re-ranker model is not downloaded here")
+def test_the_real_reranker_puts_the_answering_chunk_first():
+    from evaluation.search import load_reranker
+    first = FakeFirstStage(CHUNKS)                                       # Normandy chunk second in the first stage
+    out = RerankSearch(first, load_reranker(), candidates=4).search("Where did the Normans live?")
+    assert out[0]["id"] == 1
