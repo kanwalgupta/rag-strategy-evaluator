@@ -2,7 +2,7 @@
 
 A tool that measures which retrieval strategy actually works for a given set of documents.
 
-Given a folder of documents and a test set of questions with known answer locations, it runs several retrieval strategies (chunk sizes, keyword, semantic, hybrid; agentic retrieval is planned), scores each with deterministic metrics first (recall at a fixed text budget, recall@k, MRR), and produces a ranked table with a recommended setup per question group (a winning-configuration file is planned).
+Given a folder of documents and a test set of questions with known answer locations, it runs several retrieval strategies (chunk sizes, keyword, semantic, hybrid; agentic retrieval is planned), scores each with deterministic metrics first (recall at a fixed text budget, recall@k, MRR), and produces a ranked table with a recommended setup per question group and a winning-configuration file (the config with the recommended setup).
 
 Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists and does something similar; this is a from-scratch harness and a comparison study, not a competing product.
 
@@ -56,6 +56,7 @@ FastAPI is much harder than SQuAD. There, smaller single-section chunks and sear
 | `evaluation/label.py`, `evaluation/label_page.html` | A local page for hand-labeling 60 written answers, blind to the setup; labels go to `evaluation/fastapi/answer_labels.jsonl`. They are the reference the answer judge is checked against. |
 | `evaluation/fastapi/answer_sample.jsonl`, `evaluation/fastapi/answer_labels.jsonl` | The 60 answers picked for hand labels (all 33 trap questions + 27 drawn with seed 42) and my labels, one line per click. Final labels: faithful 44 yes / 16 no; correct 32 / partly 16 / wrong 12. |
 | `evaluation/writer/` | The question writer: writes a test set with answer positions for any documents folder. Paid (OpenAI, Anthropic and TypeSafe AI's JEV); needs `requirements-writer.txt`. Questions answered from one page work; questions needing several pages are a known limit. |
+| `config.example.toml`, `evaluation/config.py` | Every setting of a run, commented. Copy it, name your documents folder and questions file, and run `python -m evaluation.run --config my.toml`; the results folder then also holds `winning_config.toml`. Bad or unknown settings are rejected with a plain message. |
 | `evaluation/site.py`, `site/index.html`, `.github/workflows/pages.yml` | The results page: one static HTML file built from results folders (every number read from the files, each table names its source), committed because `results/` is not pushed; deployed to GitHub Pages by a manual workflow once the repo is public. Rebuild: `python -m evaluation.site --search results/<run>_dev --answers results/<run>_answer_scores`. |
 | `Dockerfile`, `ci/check.sh`, `.github/workflows/ci.yml` | The project in one image; on every push GitHub runs the unit tests, the question checks and a small SQuAD evaluation inside it (free, no API key). |
 | `docs/DECISIONS.md` | Decision log, current status, and open questions. |
