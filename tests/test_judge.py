@@ -169,6 +169,26 @@ def test_an_empty_account_stops_at_once_but_a_busy_spell_is_retried(monkeypatch)
     assert ask("gemini-4-argon", "s", "u", Correct) is None and len(calls) == judge.TRIES
 
 
+def test_a_bad_gemini_key_stops_the_run_like_an_empty_account(monkeypatch):
+    """Google answers a key it doesn't accept with HTTP 400 INVALID_ARGUMENT, reason API_KEY_INVALID, not 401 / 403. Every
+    later call fails the same way, so it is an account refusal (the run stops with its reason), not a crash."""
+    import io
+    import urllib.error
+    import urllib.request
+    pytest.importorskip("anthropic")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setattr(judge.time, "sleep", lambda s: None)
+    body = json.dumps({"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
+                                 "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}}).encode()
+
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    with pytest.raises(judge.AccountError, match="API key not valid"):
+        judge.make_ask(judge.Spend())("gemini-4-argon", "s", "u", Correct)
+
+
 def test_the_prompts_carry_the_rubric_rules():
     f, c = judge.FAITHFUL_PROMPT.read_text(encoding="utf-8"), judge.CORRECT_PROMPT.read_text(encoding="utf-8")
     assert "Every passage shown counts" in f and "Combining two or more passages counts" in f and "wrong assumption" in f

@@ -259,7 +259,8 @@ def make_ask(spend):
                 except Exception:
                     detail = ""
                 error = f"HTTP {e.code}: {detail}"                 # Google's reason goes into the trace, not only the code
-                if e.code in (401, 403) or (e.code == 429 and any(w in detail.lower() for w in ACCOUNT_WORDS)):
+                if e.code in (401, 403) or (e.code == 429 and any(w in detail.lower() for w in ACCOUNT_WORDS)) or \
+                        (e.code == 400 and "api_key_invalid" in detail.lower()):   # Google's answer to a bad key
                     trace.record("judge call stopped", model=model, error=error, prompt=user)
                     raise AccountError(error) from None
                 if e.code not in (429, 500, 503):
