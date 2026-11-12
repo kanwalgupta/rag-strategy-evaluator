@@ -1,108 +1,140 @@
 # RAG Strategy Evaluator
 
-A tool that measures which retrieval strategy actually works for a given set of documents.
+**Which way of cutting and searching your documents actually finds the answers?** This tool measures it instead of
+guessing.
 
-Given a folder of documents and a test set of questions with known answer locations, it runs several retrieval strategies (chunk sizes, keyword, semantic, hybrid, re-ranking; agentic retrieval is planned), scores each with deterministic metrics first (recall at a fixed text budget, recall@k, MRR, with margins of error), and produces a ranked table with a recommended setup per question group and a winning-configuration file (the config with the recommended setup). Optionally it also writes answers from each setup and grades them with an LLM judge checked against hand labels, and it can write its own test questions.
+You give it a folder of documents and a set of test questions whose answers are marked in the documents (file +
+character positions). It cuts the documents three ways, searches them five ways, and checks for every question whether
+the answer is in the text the search hands over. Out comes a ranked table per question group, a recommended setup, and
+a `winning_config.toml` you can copy into your RAG system. Optionally it also has an AI write answers from each setup
+and an AI judge grade them, and it can write test questions for your documents itself.
 
-Built in Marina Wyss's Launchpad Build Cohort (Oct–Nov 2026). AutoRAG exists and does something similar; this is a from-scratch harness and a comparison study, not a competing product.
+It compares and recommends; it does not build your RAG. [AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG) does
+something similar; this is a from-scratch harness and a comparison study, built in Marina Wyss's Launchpad Build
+Cohort (Oct–Nov 2026). Every decision, with its date and reason, is in [docs/DECISIONS.md](docs/DECISIONS.md).
 
-## Status
+## What I found
 
-Week 1 (done): the test set and the grading rules.
-Week 2 (done, PR #2): grader, chunker, three searches (random, BM25, bge-small) and the run command.
-Week 3 (done, PR #3, merged 2026-10-28): FastAPI corpus and 107 labeled questions, 200-token and structure chunking, hybrid search, the text budget, margins of error, and a recommendation per question group (REPORT.md).
-Weeks 4–5 (PR #4 and #5 combined): the question writer (one-page questions work, 79% usable in a fresh review; questions needing several pages stay below the 70% bar and are not scored); answers from all nine compared setups, 60 hand labels and an LLM judge checked against them (Gemini 4 Argon: 88–93% agreement); answer scores per setup; a config file for one's own documents, fast and full mode, and the winning-configuration file; re-ranking; pooling of answer keys; a results page; Docker + GitHub Actions. Not built: agentic retrieval and a second embedding model (after the Nov 10 freeze). The plan, every decision and the open items are in `docs/DECISIONS.md`.
+Tested on two document sets: 98 pages of the FastAPI documentation (code, lists, tip boxes) with 107 hand-checked
+questions plus a set written by the tool itself, and 32 Wikipedia articles from SQuAD as a grading check.
 
-## Results so far (directional: small groups)
+![Best setup vs keyword search per question group](site/charts/search.svg)
 
-Main score: the share of questions whose answer is inside the first 2,000 tokens of search results (the same amount of text for every chunk size).
+- **Technical docs are much harder than Wikipedia.** The best setup finds 65–79% of FastAPI answers within the
+  budget, against 100% on SQuAD.
+- **Cutting by structure wins on technical docs.** "Structure chunks" (one section at a time, an intro sentence kept
+  with the code or list it introduces) are the top or tied-top setup in all three FastAPI question groups.
+- **Keyword search alone falls behind.** The common default, keyword search (BM25) on 500-token chunks, is 14 to 20
+  points behind the best setup in every FastAPI group, and the range of the gap stays above zero each time (chart
+  above). On the LLM-written and tool-written questions every keyword setup is clearly worse; on my 20 questions two
+  keyword setups can't be told apart from the best.
+- **Re-ranking rarely pays.** A re-ranker model reordering hybrid's top 20 was clearly better than hybrid in one place
+  only (LLM-written questions, 500-token chunks: 67% to 77%), at about 8.6 s per question against 33 ms. Where it
+  ties, the speed rule recommends the faster setup.
+- **Questions that need several pieces are the open problem.** Of my 10 one-place questions, the best setup found all
+  10. Of my 10 several-piece questions it found 3. None of the 12 setups found the other 7; in a test with a 4x larger
+  budget, some setup found 4 of them. Stated as a limit below, with the techniques to try next.
+- **Good search gives good answers.** When the 675 written answers were graded, the setups that search best also
+  answer best:
 
-| Question group | Answerable (dev) | Best setup on dev | Score | BM25, 500-token chunks | Holdout (scored once) |
-|---|---|---|---|---|---|
-| FastAPI, my questions | 20 | structure chunks + bge-small | 65% | 45% | 9 questions: all setups 56% except BM25 and bge-small at 500 tokens (44%); too few to separate |
-| FastAPI, LLM-written | 39 | structure chunks + re-ranking (tied at 79% with structure + hybrid; picked on its higher MRR, 0.59 vs 0.53, at about 6.5 s per question vs 25 ms) | 79% | 62% | 16 questions: best 500-token chunks + hybrid 75%; the dev pick 69%, not clearly worse |
-| SQuAD | 28 | 500-token chunks + hybrid | 100% | 93% | 12 questions: 6 of 9 setups at 100%, the rest 92%; none clearly worse |
+![Good answers per setup](site/charts/answers.svg)
 
-Dev run: `results/2026-11-10_004942_dev`. FastAPI is much harder than SQuAD. There, smaller single-section chunks and search by meaning (alone or mixed with keywords) do best, and keyword search alone is clearly worse on the LLM-written questions. Re-ranking hybrid's top 20 is clearly better than hybrid alone only for the LLM-written questions at 500-token chunks (67% to 77%); elsewhere the difference could be luck. All 59 FastAPI questions together pick structure chunks + bge-small (75%).
+The best setups give a faithful and correct answer 61% of the time; two setups are clearly worse. These shares are
+probably somewhat generous: the judge is lenient on correctness (next section).
 
-Answer quality (75 FastAPI dev questions x 9 setups, judged by Gemini 4 Argon, `results/2026-11-09_153031_answer_scores`): the best setups give a good answer (faithful and correct) 61% of the time, two setups are clearly worse, and the ranking agrees with the search scores. The judge agrees with my 60 hand labels 93% on faithful and 88% on correct, but it is lenient on correctness: it calls 6 of the 28 answers I marked partly or wrong correct, so these shares are likely somewhat generous.
+## How far to trust the numbers
 
-Each run writes `results/<date>_<split>/REPORT.md` (a plain-language summary) plus CSV files; `results/` is not pushed, so run the command to reproduce.
+- **Small groups.** 20, 39 and 59 questions. Every gap comes with a 95% range, and a gap whose range includes zero is
+  called "could be luck", not a win. Results are directional, not proof.
+- **Held-back questions.** 30% of my questions and of the LLM-written ones were set aside before any tuning and scored
+  once (2026-10-25, the same picks as today). On them the picked setups were not clearly worse than the best; my 9
+  held-back questions were too few to separate any setups.
+- **The answer keys** for FastAPI were marked by two labelers, reconciled and checked three times in full. A strict
+  re-check of 12 keys still found flaws in 6, which were fixed (2026-11-10).
+- **The AI judge** (Gemini 4 Argon) agreed with my labels on 93% of answers for "faithful" and 88% for "correct" on
+  the 60 answers it was chosen on. That is likely optimistic, so I labeled 20 new answers it had never seen, and froze
+  the labels before looking at the judge's verdicts: **faithful 20 of 20, correct 16 of 20** (95% ranges 84–100% and
+  58–92%). The judge is lenient on correctness: it called 3 of the 7 answers I graded "partly correct" fully correct.
+
+## Try it on your own documents
+
+```
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt      # Windows; .venv/bin/python on Mac/Linux
+copy config.example.toml my.toml                                  # cp on Mac/Linux; then name your documents and questions
+python -m evaluation.run --config my.toml                         # search scores only: free, local
+python -m evaluation.run --config my.toml --mode full             # plus written answers and the judge (paid)
+```
+
+Your questions file has one line per question with the answer's file and character positions (format and rules in
+[evaluation/GRADING_RULES.md](evaluation/GRADING_RULES.md)). Results go to `results/<date>_<split>/`: `REPORT.md` (a
+plain-language summary, including the questions the winning setup missed), CSV files and `winning_config.toml`. Full
+mode needs API keys in a `.env` file, prints a cost estimate first and refuses to start unless `spending.budget_usd`
+covers it. Without Python: `docker build -t rag-eval .` then `docker run --rm rag-eval python -m evaluation.run`.
+
+## How it works
+
+```
+documents -> parse (headings, paragraphs, code, lists, tables, boxes, with positions)
+          -> cut 3 ways (500 tokens, 200 tokens, by structure)
+          -> search 5 ways (random as a ruler, keyword BM25, meaning bge-small, hybrid, hybrid + re-ranker)
+          -> grade against the marked answer positions -> recommend
+```
+
+- **The main score:** is the answer inside the first 2,000 tokens returned? Every chunk size gets the same amount of
+  text, so big and small chunks are compared fairly. Top-k and MRR are reported too.
+- **The winner rule:** the best score wins. When the gap to the next setup could be luck, the higher MRR decides, or a
+  setup at least 2x faster that saves at least 500 ms per question (both numbers are settings).
+- **Everything that counts is plain Python with unit tests** (605 tests). AI models only write answers, judge them,
+  and write test questions; they never compute a score.
+
+## Limits
+
+- **Several-piece questions** (lists, comparisons, chains across pages) are mostly missed by every setup tested.
+- **The question writer** works for one-page questions (79% usable in a fresh review). Questions needing several pages
+  stay below the 70% bar and are not in the scored sets.
+- **Your own answer keys are checked mechanically only**: each position must cut exactly the quoted text, but nothing
+  checks that the key is right.
+- **Written answers were graded against the keys as of 2026-11-09**; 5 of the 75 questions had their keys tightened the
+  next day and were not re-graded.
+- **Formats:** Markdown and plain text only (no PDF yet). One embedding model (bge-small). Speeds are measured on one
+  CPU.
+- **The spending limit applies per run**, so resuming a stopped run can spend it again.
+- **Yes/No questions** are counted by the first word of their answer key, so a mixed answer counts as Yes (this feeds
+  a count in REPORT.md, not a score).
+
+## Future features
+
+- Search for several-piece questions: a larger budget, returning whole sections (parent-child), splitting the question
+  into sub-searches, diversity in re-ranking, and agentic retrieval (search, read, search again for what is missing).
+- "Check my keys": run the question writer's content checks on your own questions file and list suspicious keys.
+- A second labeler on a sample of answer keys, with agreement reported.
+- PDF input, then Word and HTML.
+- A second embedding model (an API model that reads long chunks, or one trained on code).
+- A cheaper judge, tested on the same labels.
+- A third document set (HR policy pages) as a test on documents the tool was never tuned on.
+- Your own questions as examples for the question writer.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
-| `evaluation/GRADING_RULES.md` | How search results are graded: what counts as a hit, the metrics, edge cases, and how questions are labeled. Starts with a one-page summary. |
-| `evaluation/DATA_NOTES.md` | What's in both test sets, how they were made, labeled and checked, hard cases, label fixes, what's missing. |
-| `evaluation/squad/docs/` | The corpus: 32 Wikipedia articles from SQuAD v2, one file per article — 20 the questions come from, plus 12 close-topic distractor articles. |
-| `evaluation/squad/questions*.jsonl` | The SQuAD test set: 87 questions, each with the file and character positions of its answer. |
-| `evaluation/fastapi/questions.jsonl` | The FastAPI test set: 107 questions (40 written by me, 67 LLM-written in my style), each with its kind, answer positions and notes on how it was labeled. |
-| `evaluation/build_squad_set.py` | Builds the corpus and the SQuAD questions from `rajpurkar/squad_v2`. |
+| `config.example.toml` | Every setting of a run, commented. Copy it for your own documents. |
+| `evaluation/run.py` | The one command: chunk, search, grade, recommend; writes REPORT.md, CSVs and `winning_config.toml`. |
+| `evaluation/parse.py`, `chunker.py`, `search.py` | Parsing into typed pieces, the three chunkings, the five searches. |
+| `evaluation/grader.py`, `tokens.py`, `splits.py` | Grading against answer positions, token counting for the budget, the dev/holdout split. |
+| `evaluation/answers.py`, `judge.py`, `answer_scores.py`, `full.py` | Written answers, the AI judge, answer scores per setup, full mode. |
+| `evaluation/label.py`, `label_page.html` | A local page for hand-labeling answers, blind to the setup. |
+| `evaluation/writer/`, `pool.py` | The question writer, and pooling of answer places across setups. |
+| `evaluation/site.py`, `readme_charts.py`, `site/` | The results page and this README's charts, built from results folders. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
-| `evaluation/grader.py` | The grader: compares returned chunk positions with answer positions (half rule, any/all, found in top k, reciprocal rank). |
-| `evaluation/parse.py` | Turns a document into typed pieces (heading, paragraph, code, list, table, box) with exact positions; plain text and Markdown. |
-| `evaluation/chunker.py` | Two ways to cut documents, both with exact character positions: by size (500 or 200 bge tokens, 10% overlap, only between words) and by structure (sections and whole units: an intro paragraph stays with its code, list, table or box). |
-| `evaluation/search.py` | The searches: random order (ruler check), BM25 keyword search, bge-small search by meaning, hybrid (both merged by reciprocal rank fusion), and rerank (hybrid's top 20 reordered by a local re-ranker model, BAAI/bge-reranker-base pinned to one version; the larger bge-reranker-v2-m3, about 3x slower on a CPU, as a setting). |
-| `evaluation/run.py` | One command: for each corpus and chunking (500, 200, structure), runs random / BM25 / bge-small / hybrid / rerank, grades, and prints tables split by group, answer shape, where the answer sits, question kind and tag, with comparisons to BM25 (sign test, bootstrap range) and search speed. Recommends a setup per question group and saves REPORT.md and CSV files to `results/` (not pushed); REPORT.md also counts each group's confirmation questions by Yes and No. Files no parser reads are reported. |
-| `evaluation/labeling/` | Question-only packs for checking that two labelers agree (Marina's PR #1 comment 12). |
-| `tests/` | Unit tests for the grader, parser, chunker, searches, token counting, checker rules, tables and the recommendation, the answer step, the label page, pooling, the judge, the config file, full mode, the results page and the question writer (595 tests; the writer's model-path tests run only in the writer environment from `requirements-writer.txt` and are skipped in the main environment and in CI). |
-| `evaluation/tokens.py` | Counts tokens with gpt-4o-mini's tokenizer, for the text budget. |
-| `evaluation/splits.py` | The seeded dev/holdout split rule, checked by `check_questions.py`. |
-| `evaluation/rare_word_check.py` | Does BM25's lead on SQuAD come from rare-word questions? (reads the latest results run) |
-| `evaluation/fastapi/docs/` | The second corpus: 98 pages of the FastAPI docs (tutorial, advanced and the top-level overview pages), with the code examples inserted; FastAPI's MIT licence in `evaluation/fastapi/LICENSE`. |
-| `evaluation/build_fastapi_set.py` | Builds that corpus from one pinned FastAPI commit. |
-| `evaluation/word_overlap.py` | How much of each question's wording appears in its answer paragraph, for SQuAD and FastAPI (rough leakage check; also checks the `paraphrase` tag). |
-| `evaluation/answers.py` | The answer step: for every question and every compared setup, the passages the search hands over (same 2,000-token budget) go to one fixed writer model, gpt-4o-mini, and its answer is saved with its passages, tokens and cost. Paid (675 FastAPI answers cost $0.28); needs `OPENAI_API_KEY` in `.env`. |
-| `evaluation/judge.py`, `prompts/judge_*.txt` | The answer judge: two calls per answer (is every claim backed by a quote from the passages? is the answer correct against the key?), tested against my 60 hand labels; Gemini 4 Argon was chosen. Paid; needs `GEMINI_API_KEY` in `.env`. |
-| `evaluation/answer_scores.py` | Judges every written answer once (or 3 times with a majority, `--judge-runs 3`) and compares the nine setups by good answers (faithful and correct), with a 10% repeat check of the judge. Saves each verdict as it arrives; `--resume` judges only what a run is missing; `--estimate` prints the cost without calling anything. Paid (675 answers: $16.63). |
-| `evaluation/pool.py` | Pooled judgments: every passage the compared setups hand over that lacks a needed piece is shown to a judge (Claude Sonnet 5.5), whose quotes Python checks in the file; an accepted place is added at every place holding exactly the same text, into `<questions>_pooled.jsonl` next to the questions file. One command, in the writer environment: `python -m evaluation.pool all --corpus fastapi --questions <file> --budget 1` (paid). `python -m evaluation.run` grades with a pooled key when it matches its questions file and says so in REPORT.md (`--no-pooled` to turn off). |
-| `prompts/` | Every prompt sent to a model, as versioned files: the answer step (`answer_v1.txt`), the judge, and the question writer (`<step>_v1.txt`). A changed prompt gets a new file, never an edit; every run records which files it used. |
-| `evaluation/label.py`, `evaluation/label_page.html` | A local page for hand-labeling 60 written answers, blind to the setup; labels go to `evaluation/fastapi/answer_labels.jsonl`. They are the reference the answer judge is checked against. |
-| `evaluation/fastapi/answer_sample.jsonl`, `evaluation/fastapi/answer_labels.jsonl` | The 60 answers picked for hand labels (all 33 trap questions + 27 drawn with seed 42) and my labels, one line per click. Final labels: faithful 44 yes / 16 no; correct 32 / partly 16 / wrong 12. |
-| `evaluation/writer/` | The question writer: writes a test set with answer positions for a documents folder in `evaluation/<name>/docs` that has a reader profile in `evaluation/writer/settings.py` (FastAPI and SQuAD so far). Paid (OpenAI, Anthropic and TypeSafe AI's JEV); needs `requirements-writer.txt`. Questions answered from one page work; questions needing several pages are a known limit. Comparison questions that state a claim to confirm or deny are tagged `confirmation` and kept only with an accurate key. `python -m evaluation.writer.exam --dry-run` shows what the checker exam would ask the wording gate (the exam files are local). |
-| `config.example.toml`, `evaluation/config.py`, `evaluation/full.py` | Every setting of a run, commented. Copy it, name your documents folder and questions file, and run `python -m evaluation.run --config my.toml` (fast: search scores only, free) or add `--mode full` (also writes and judges answers; paid, refused unless `spending.budget_usd` covers the printed estimate; `--resume results/<folder>` finishes a stopped run). The results folder also holds `winning_config.toml`, picked on all questions together. Bad or unknown settings are rejected with a plain message. |
-| `evaluation/site.py`, `site/index.html`, `.github/workflows/pages.yml` | The results page: one static HTML file built from results folders (every number read from the files, each table names its source), committed because `results/` is not pushed; deployed to GitHub Pages by a manual workflow once the repo is public. Rebuild: `python -m evaluation.site --search results/<run>_dev --answers results/<run>_answer_scores`. |
-| `Dockerfile`, `ci/check.sh`, `.github/workflows/ci.yml` | The project in one image; on every push GitHub runs the unit tests, the question checks and a small SQuAD evaluation inside it (free, no API key). |
-| `evaluation/confirmation.py` | Reads the Yes or No of a confirmation question's answer key and counts them per question group for REPORT.md. |
-| `requirements.txt`, `requirements-writer.txt` | Exact library versions: the main environment, and the question writer's (which also runs pooling). |
-| `docs/DECISIONS.md` | The plan, where things stand, every decision with its date and reason, and the open items (including the questions asked of the coach). |
+| `evaluation/GRADING_RULES.md`, `DATA_NOTES.md` | How answers are graded and labeled; what is in the test sets and how they were checked. |
+| `evaluation/fastapi/`, `evaluation/squad/` | The two document sets, their questions, and the answer labels. |
+| `prompts/` | Every prompt sent to a model, as versioned files. |
+| `tests/`, `Dockerfile`, `.github/workflows/` | Unit tests; CI runs them, the question checks and a small evaluation on every push. |
+| `docs/DECISIONS.md` | The plan, where things stand, and every decision with its date and reason. |
 
-## Run
-
-Setup (Python 3.12), once:
-
-```
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt     # Windows; on Mac/Linux use .venv/bin/python
-```
-
-`check_questions.py` and `word_overlap.py` need only standard Python. The first test run downloads bge-small (pinned version, about 130 MB) and gpt-4o-mini's tokenizer file (tiktoken). Use the venv's python (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere) or activate the venv first.
-
-```
-python evaluation/build_squad_set.py     # rebuild corpus + SQuAD questions (downloads SQuAD v2 the first time)
-python evaluation/build_fastapi_set.py   # rebuild the FastAPI corpus from the pinned commit (needs git)
-python evaluation/check_questions.py     # check all questions; prints counts and "All rows pass."
-python evaluation/word_overlap.py        # question-vs-passage word overlap, SQuAD and FastAPI
-python -m pytest -q                      # all unit tests
-python -m evaluation.run                 # every corpus x chunking x search on the dev questions: tables, REPORT.md, CSVs
-                                         #   (rerank downloads a ~1 GB model and takes about 50 min on a CPU; leave it out
-                                         #    with --methods random BM25 bge-small hybrid)
-python -m evaluation.run --config my.toml               # your own documents and questions (fast mode, free)
-python -m evaluation.run --config my.toml --mode full   # plus answers and the judge (paid; set spending.budget_usd)
-python -m evaluation.run --split holdout # the held-back questions: once, at the end of a week that tuned on dev
-python -m evaluation.answers             # written answers, FastAPI dev questions x 9 setups (paid, a few cents)
-python -m evaluation.label               # the hand-labeling page at http://localhost:8765
-python -m evaluation.judge --budget 15   # test judge candidates on the 60 hand labels (paid)
-python -m evaluation.answer_scores --budget 20   # judge every written answer, compare setups (paid; --estimate is free)
-```
-
-Or with Docker, no Python setup needed:
-
-```
-docker build -t rag-eval .
-docker run --rm rag-eval                                 # tests, question checks and a small SQuAD run (what CI runs)
-docker run --rm rag-eval python -m evaluation.run        # the full search comparison
-```
-
-SQuAD v2 and the Wikipedia text are licensed CC BY-SA 4.0.
+Reproduce the numbers above: `python -m evaluation.run` (about 50 minutes on a CPU with re-ranking), then
+`python -m evaluation.readme_charts --search results/<run>_dev --answers results/<run>_answer_scores`. `results/` is not
+pushed. SQuAD v2 and the Wikipedia text are licensed CC BY-SA 4.0; the FastAPI docs are MIT
+([evaluation/fastapi/LICENSE](evaluation/fastapi/LICENSE)).
