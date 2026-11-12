@@ -103,6 +103,22 @@ documents -> parse (headings, paragraphs, code, lists, tables, boxes, with posit
 - **Yes/No questions** are counted by the first word of their answer key, so a mixed answer counts as Yes (this feeds
   a count in REPORT.md, not a score).
 
+## Strategies not tested, and why
+
+- **GraphRAG** (a knowledge graph over the documents): it wins on questions about the whole collection and long
+  chains, which these test sets don't have, at a far higher indexing cost
+  ([GraphRAG-Bench](https://arxiv.org/abs/2506.05690)).
+- **Agentic retrieval** and **a second embedding model**: planned, moved to after the cohort to leave the last week
+  for presentation.
+- **Parent-child** (search small pieces, return the whole section): skipped, since structure chunks already keep a
+  section's pieces together.
+- **Contextual retrieval** (an AI-written note on each chunk): moved out on the coach's advice; the question writer
+  took its place, because without test questions most users can't run the tool at all.
+- **Overlap variants, query decomposition, splitting code names for keyword search, code kept in separate files, and
+  an AutoRAG comparison**: left out when the strategy list was locked (2026-10-24), to measure fewer strategies well.
+- **A question router** (a different strategy per kind of question): parked; question kinds are used to split the
+  results, not to route.
+
 ## Future features
 
 - Search for several-piece questions: a larger budget, returning whole sections (parent-child), splitting the question
