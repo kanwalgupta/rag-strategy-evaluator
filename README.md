@@ -3,6 +3,8 @@
 **Which way of cutting and searching your documents actually finds the answers?** This tool measures it instead of
 guessing.
 
+**Live results page:** https://rag-strategy-evaluator.netlify.app
+
 You give it a folder of documents and a set of test questions whose answers are marked in the documents (file +
 character positions). It cuts the documents three ways, searches them five ways, and checks for every question whether
 the answer is in the text the search hands over. Out comes a ranked table per question group, a recommended setup, and
