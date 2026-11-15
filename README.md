@@ -99,6 +99,9 @@ python -m evaluation.run --config my.toml                         # search score
 python -m evaluation.run --config my.toml --mode full             # plus written answers and the judge (paid)
 ```
 
+On Windows, clone into a short folder (for example `C:\projects`) or enable long paths: PyTorch, which the local
+models need, has file paths longer than Windows' default limit of 260 characters.
+
 Your questions file has one line per question with the answer's file and character positions (format and rules in
 [evaluation/GRADING_RULES.md](evaluation/GRADING_RULES.md)). Results go to `results/<date>_<split>/`: `REPORT.md` (a
 plain-language summary, including the questions the winning setup missed), CSV files and `winning_config.toml`. Full
@@ -161,6 +164,7 @@ covers it. Without Python: `docker build -t rag-eval .` then `docker run --rm ra
 | `evaluation/writer/`, `pool.py` | The question writer, and pooling of answer places across setups. |
 | `evaluation/site.py`, `readme_charts.py`, `site/` | The results page, this README's charts and the two architecture diagrams. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
+| `evaluation/writer/key_test.py`, `jev_scan.py`, `jev_sufficient.py`, `wording_measure.py`, `exam.py`; `evaluation/word_overlap.py`, `rare_word_check.py` | The measurement scripts behind the numbers in the decision log (copy finding, JEV's filter, the wording gate, word overlap, rare words). |
 | `evaluation/MODELS.md` | How each model is used: prompts, techniques, criteria, tests, costs, what didn't work. |
 | `evaluation/GRADING_RULES.md`, `DATA_NOTES.md` | How answers are graded and labeled; what is in the test sets and how they were checked. |
 | `evaluation/fastapi/`, `evaluation/squad/` | The two document sets, their questions, and the answer labels. |
