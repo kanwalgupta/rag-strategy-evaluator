@@ -5,7 +5,16 @@ guessing.
 
 **Live results page:** https://rag-strategy-evaluator.netlify.app
 
-You give it a folder of documents and a set of test questions whose answers are marked in the documents (file +
+**Who it's for:** engineers building a RAG system (an AI that answers questions from a company's own documents) who
+have to choose how to cut the documents and how to search them.
+
+**The problem.** Those choices are usually made by gut feel or a tutorial's defaults: 500-token chunks, embeddings,
+maybe hybrid. But the right setup depends on the documents and on the kind of question. On the FastAPI docs, keyword
+search on 500-token chunks, a common default, found 14 to 20 points fewer answers than the best setup, while on Wikipedia
+text 11 of 12 setups find 93% or more. A wrong choice is silent: the AI still answers, just from the wrong text. So the choice
+has to be measured on your own documents, with numbers you can trust.
+
+**What it does.** You give it a folder of documents and a set of test questions whose answers are marked in the documents (file +
 character positions). It cuts the documents three ways, searches them five ways, and checks for every question whether
 the answer is in the text the search hands over. Out comes a ranked table per question group, a recommended setup, and
 a `winning_config.toml` you can copy into your RAG system. Optionally it also has an AI write answers from each setup
@@ -14,6 +23,25 @@ and an AI judge grade them, and it can write test questions for your documents i
 It compares and recommends; it does not build your RAG. [AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG) does
 something similar; this is a from-scratch harness and a comparison study, built in Marina Wyss's Launchpad Build
 Cohort (Oct–Nov 2026). Every decision, with its date and reason, is in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+## How it works
+
+![Architecture: five layers, steps 0-5, the models with their job, technique, reason and result, and the guardrails](site/architecture-layers.svg)
+
+How each model is prompted, the criteria it judges by, how it was tested and what didn't work:
+[evaluation/MODELS.md](evaluation/MODELS.md). Under the hood, what talks to what and where it runs (C4 container view):
+[site/architecture.svg](site/architecture.svg).
+
+The live results page, built from the result files:
+
+[![The live results page](site/screenshot.png)](https://rag-strategy-evaluator.netlify.app)
+
+- **The main score:** is the answer inside the first 2,000 tokens returned? Every chunk size gets the same amount of
+  text, so big and small chunks are compared fairly. Top-k and MRR are reported too.
+- **The winner rule:** the best score wins. When the gap to the next setup could be luck, the higher MRR decides, or a
+  setup at least 2x faster that saves at least 500 ms per question (both numbers are settings).
+- **Everything that counts is plain Python with unit tests** (605 tests). AI models only write answers, judge them,
+  and write test questions; they never compute a score.
 
 ## What I found
 
@@ -74,22 +102,6 @@ plain-language summary, including the questions the winning setup missed), CSV f
 mode needs API keys in a `.env` file, prints a cost estimate first and refuses to start unless `spending.budget_usd`
 covers it. Without Python: `docker build -t rag-eval .` then `docker run --rm rag-eval python -m evaluation.run`.
 
-## How it works
-
-```
-documents -> parse (headings, paragraphs, code, lists, tables, boxes, with positions)
-          -> cut 3 ways (500 tokens, 200 tokens, by structure)
-          -> search 5 ways (random as a ruler, keyword BM25, meaning bge-small, hybrid, hybrid + re-ranker)
-          -> grade against the marked answer positions -> recommend
-```
-
-- **The main score:** is the answer inside the first 2,000 tokens returned? Every chunk size gets the same amount of
-  text, so big and small chunks are compared fairly. Top-k and MRR are reported too.
-- **The winner rule:** the best score wins. When the gap to the next setup could be luck, the higher MRR decides, or a
-  setup at least 2x faster that saves at least 500 ms per question (both numbers are settings).
-- **Everything that counts is plain Python with unit tests** (605 tests). AI models only write answers, judge them,
-  and write test questions; they never compute a score.
-
 ## Limits
 
 - **Several-piece questions** (lists, comparisons, chains across pages) are mostly missed by every setup tested.
@@ -144,8 +156,9 @@ documents -> parse (headings, paragraphs, code, lists, tables, boxes, with posit
 | `evaluation/answers.py`, `judge.py`, `answer_scores.py`, `full.py` | Written answers, the AI judge, answer scores per setup, full mode. |
 | `evaluation/label.py`, `label_page.html` | A local page for hand-labeling answers, blind to the setup. |
 | `evaluation/writer/`, `pool.py` | The question writer, and pooling of answer places across setups. |
-| `evaluation/site.py`, `readme_charts.py`, `site/` | The results page and this README's charts, built from results folders. |
+| `evaluation/site.py`, `readme_charts.py`, `site/` | The results page, this README's charts and the two architecture diagrams. |
 | `evaluation/check_questions.py` | Checks every question against the grading rules. |
+| `evaluation/MODELS.md` | How each model is used: prompts, techniques, criteria, tests, costs, what didn't work. |
 | `evaluation/GRADING_RULES.md`, `DATA_NOTES.md` | How answers are graded and labeled; what is in the test sets and how they were checked. |
 | `evaluation/fastapi/`, `evaluation/squad/` | The two document sets, their questions, and the answer labels. |
 | `prompts/` | Every prompt sent to a model, as versioned files. |
