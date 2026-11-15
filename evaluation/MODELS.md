@@ -2,8 +2,9 @@
 
 The architecture diagram shows *what* each model does. This page shows *how*: the prompt or setting, the technique, the
 criteria it judges by, how it was tested, what it cost, and what didn't work. Every prompt is a versioned file in
-[`prompts/`](../prompts) (a changed prompt gets a new file, never an edit), every model is a setting in the config file,
-and every paid call is traced. **No model computes a score**: models write or judge text, and Python does the arithmetic.
+[`prompts/`](../prompts) (a changed prompt gets a new file, never an edit), the search, answer and judge models are
+settings in the config file (the question writer's are constants at the top of its modules), and every paid call is
+traced. **No model computes a score**: models write or judge text, and Python does the arithmetic.
 
 | Step | Model | Job | Runs |
 |---|---|---|---|
@@ -30,8 +31,8 @@ and every paid call is traced. **No model computes a score**: models write or ju
 
 **bge-reranker-base (BAAI), re-ranking.**
 - **Technique.** Hybrid's top 20 chunks are re-read together with the question, one pair at a time, and reordered.
-- **Result.** Clearly better than hybrid only once (LLM-written questions, 500-token chunks: 67% to 77%), at about 8.8 s
-  per question against 39 ms. So the speed rule never recommends it.
+- **Result.** Clearly better than hybrid only once (LLM-written questions, 500-token chunks: 67% to 77%), at about 8.6 s
+  per question against 33 ms for hybrid at the same chunk size. So the speed rule never recommends it.
 - **Considered.** bge-reranker-v2-m3 (a setting) is 3-4x slower on a CPU.
 
 ## Step 3: grade
@@ -61,16 +62,20 @@ what the answer writer actually reads. Free and offline.
     the answer gives it, whether the passages state it, and whether a reader needs it; then grade correct / partly /
     wrong by written rules (extra detail is fine; a key detail the writer never saw isn't held against it; a wrong
     assumption left uncorrected is wrong).
-- **The careful-reader standard.** Both prompts judge as "a smart, careful reader with the background the documents
-  expect of their audience", who never fills a gap from experience. The audience is a setting (`judge.audience`).
-- **How it was chosen.** Three candidates ran the same prompts on my 60 hand-labeled answers, 3 judgments each with the
-  majority counting: Gemini 4 Argon, Claude Sonnet 5.5, Gemini 3.8 Flash (Google was overloaded; Flash stayed untested).
-  Argon was the most accurate. It comes from a different company than the writer, so it doesn't share the writer's blind
-  spots.
+- **The careful-reader standard.** Both prompts judge as "a smart, careful reader with the general background the
+  documents expect of their audience"; the faithful prompt adds that this reader never fills a gap from experience. The
+  audience is a setting (`judge.audience`).
+- **How it was chosen.** Two candidates ran the same prompts on my 60 hand-labeled answers, 3 judgments each with the
+  majority counting: Gemini 4 Argon and Claude Sonnet 5.5. Both passed every bar, and both come from a different company
+  than the answer writer (a rule set on Oct 21). Argon was chosen because it also comes from a different company than the
+  model that marked the keys (Claude), since studies find models favour their own family; it agreed best with the 25
+  labels I never changed (faithful 96% against 88%); and it repeated its own verdict more often (93% against 85%). Sonnet
+  was slightly better on correct (92% against 88%). A third candidate, the cheaper Gemini 3.8 Flash, could not be tested
+  because Google's service was overloaded.
 - **Result.** On the 60: faithful 93%, correct 88%. On 20 new labels frozen before its verdicts were seen: faithful 20 of
   20, correct 16 of 20. 10% of answers judged twice: the same 99% of the time. Judging all 675 answers cost $16.63.
 - **What didn't work.** The first correct prompt agreed only 77%; two lines from the labeling rubric took v2 to 88%. The
-  judge is still lenient on correctness: it called 3 of the 7 answers I graded "partly correct" fully correct.
+  judge is still lenient on correctness: it called 3 of the 6 answers I graded "partly correct" fully correct.
 
 ## Step 0: the question writer (optional)
 
@@ -91,10 +96,11 @@ that held a code block.
   section for every question is 59 x 870 = about 51,000 checks: too many for a careful, costly judge.
 - **Technique.** JEV scores each section for a question ([`jev_helps_v1.txt`](../prompts/jev_helps_v1.txt)). My three
   bands decide what happens next: below 0.7 dropped; 0.7 to 0.9 Sonnet decides; 0.9 and above kept, with Sonnet still
-  finding the exact words. At most 40 sections per question reach Sonnet, and Sonnet always reads at least the best 3,
-  so "not in the documents" is never JEV's word alone. JEV writes nothing and makes no final decision.
-- **Result.** On the dev keys, the 0.7 line keeps 93% of the known answer places. The first scan (0.3 line) took 4
-  minutes and about $1.25 for all 51,000 checks.
+  finding the exact words. At most 40 sections per question reach Sonnet. JEV writes nothing; it only decides what Sonnet
+  reads. To prove an answer is *not* in the documents, a looser 0.3 line is used and Sonnet always reads at least the
+  best 3 sections, so "not in the documents" is never JEV's word alone.
+- **Result.** On the dev keys, the 0.7 line keeps 93% of the known answer places. The first full scan took 4
+  minutes for all 51,000 checks, about $1.25 at a price not yet confirmed.
 - **Also used for** the wording gate: catching "two questions in one" (8 of 8 caught, 3 of 37 good questions wrongly
   rejected).
 - **What didn't work.** Asked whether a section answers fully, partly or not at all, JEV caught only 6 of 19 cases with

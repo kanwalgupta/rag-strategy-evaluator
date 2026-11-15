@@ -10,8 +10,8 @@ have to choose how to cut the documents and how to search them.
 
 **The problem.** Those choices are usually made by gut feel or a tutorial's defaults: 500-token chunks, embeddings,
 maybe hybrid. But the right setup depends on the documents and on the kind of question. On the FastAPI docs, keyword
-search on 500-token chunks, a common default, found 14 to 20 points fewer answers than the best setup, while on Wikipedia
-text 11 of 12 setups find 93% or more. A wrong choice is silent: the AI still answers, just from the wrong text. So the choice
+search on 500-token chunks, a common default, found 14 to 20 points fewer answers than the best setup, while on SQuAD's
+own Wikipedia questions 11 of 12 setups find 93% or more. A wrong choice is silent: the AI still answers, just from the wrong text. So the choice
 has to be measured on your own documents, with numbers you can trust.
 
 **What it does.** You give it a folder of documents and a set of test questions whose answers are marked in the documents (file +
@@ -22,7 +22,8 @@ and an AI judge grade them, and it can write test questions for your documents i
 
 It compares and recommends; it does not build your RAG. [AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG) does
 something similar; this is a from-scratch harness and a comparison study, built in Marina Wyss's Launchpad Build
-Cohort (Oct–Nov 2026). Every decision, with its date and reason, is in [docs/DECISIONS.md](docs/DECISIONS.md).
+Cohort (Oct–Nov 2026). The key decisions, with what else was considered, the cost and what didn't work, are in
+[docs/DECISIONS.md](docs/DECISIONS.md); every dated decision is in [docs/DECISION_LOG_FULL.md](docs/DECISION_LOG_FULL.md).
 
 ## How it works
 
@@ -38,8 +39,9 @@ The live results page, built from the result files:
 
 - **The main score:** is the answer inside the first 2,000 tokens returned? Every chunk size gets the same amount of
   text, so big and small chunks are compared fairly. Top-k and MRR are reported too.
-- **The winner rule:** the best score wins. When the gap to the next setup could be luck, the higher MRR decides, or a
-  setup at least 2x faster that saves at least 500 ms per question (both numbers are settings).
+- **The winner rule:** the best score wins, and an exact tie goes to the higher MRR. A setup whose gap to the best
+  could be luck wins instead only when the speed difference is real and large: at least 2x faster in every timed round,
+  its slowest round faster than the best's fastest, and at least 500 ms saved per question (the numbers are settings).
 - **Everything that counts is plain Python with unit tests** (605 tests). AI models only write answers, judge them,
   and write test questions; they never compute a score.
 
@@ -79,12 +81,13 @@ probably somewhat generous: the judge is lenient on correctness (next section).
 - **Held-back questions.** 30% of my questions and of the LLM-written ones were set aside before any tuning and scored
   once (2026-10-25, the same picks as today). On them the picked setups were not clearly worse than the best; my 9
   held-back questions were too few to separate any setups.
-- **The answer keys** for FastAPI were marked by two labelers, reconciled and checked three times in full. A strict
+- **The answer keys** for FastAPI were marked by two AI labelers, reconciled, checked three times in full and reviewed
+  by me. A strict
   re-check of 12 keys still found flaws in 6, which were fixed (2026-11-10).
 - **The AI judge** (Gemini 4 Argon) agreed with my labels on 93% of answers for "faithful" and 88% for "correct" on
   the 60 answers it was chosen on. That is likely optimistic, so I labeled 20 new answers it had never seen, and froze
   the labels before looking at the judge's verdicts: **faithful 20 of 20, correct 16 of 20** (95% ranges 84–100% and
-  58–92%). The judge is lenient on correctness: it called 3 of the 7 answers I graded "partly correct" fully correct.
+  58–92%). The judge is lenient on correctness: it called 3 of the 6 answers I graded "partly correct" fully correct.
 
 ## Try it on your own documents
 
@@ -163,7 +166,8 @@ covers it. Without Python: `docker build -t rag-eval .` then `docker run --rm ra
 | `evaluation/fastapi/`, `evaluation/squad/` | The two document sets, their questions, and the answer labels. |
 | `prompts/` | Every prompt sent to a model, as versioned files. |
 | `tests/`, `Dockerfile`, `.github/workflows/` | Unit tests; CI runs them, the question checks and a small evaluation on every push. |
-| `docs/DECISIONS.md` | The plan, where things stand, and every decision with its date and reason. |
+| `docs/DECISIONS.md` | The key decisions (considered, why, cost, what didn't work), the plan and where things stand. |
+| `docs/DECISION_LOG_FULL.md` | Every dated decision: who decided, why, and what it replaced. |
 
 Reproduce the numbers above: `python -m evaluation.run` (about 50 minutes on a CPU with re-ranking), then
 `python -m evaluation.readme_charts --search results/<run>_dev --answers results/<run>_answer_scores`. `results/` is not

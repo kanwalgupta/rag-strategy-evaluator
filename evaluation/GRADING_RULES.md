@@ -171,7 +171,7 @@ Also reported, but not used to rank methods:
    - For the text budget, text is counted as it is actually sent to the LLM, repeats included, because the LLM really reads it twice and it really costs tokens.
    - A repeated chunk doesn't change MRR: the question is found at the first rank where it's found.
 
-10. **Damaged text.** Some files lost text when the dataset was made, for example maths formulas that didn't survive as plain text. Don't write questions whose answer sits in damaged text. If one turns up, label it unanswerable — an exception to group C in section 8, since the answer was there once but isn't readable now — and record why in the row's `note` field and in DECISIONS.md.
+10. **Damaged text.** Some files lost text when the dataset was made, for example maths formulas that didn't survive as plain text. Don't write questions whose answer sits in damaged text. If one turns up, label it unanswerable — an exception to group C in section 8, since the answer was there once but isn't readable now — and record why in the row's `note` field and in the decision log.
     Example: Prime_number.txt reads "testing whether n is a multiple of any integer between 2 and ." — the formula after "and" was dropped.
 
 The next five are kinds of questions, not kinds of search results. They matter most for the answer step (PR #4 and PR #5), but the labeling decides whether the search step is graded fairly, so the rules are written now. Each has real examples in `questions_edgecases.jsonl` (ids `ec-...`).
