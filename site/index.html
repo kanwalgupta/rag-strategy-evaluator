@@ -33,7 +33,7 @@ details{margin:.6rem 0}summary{cursor:pointer;font-weight:600}
 </style></head><body><main>
 <h1>RAG Strategy Evaluator: results</h1>
 <p class="by">By Kanwal Gupta · <a href="https://github.com/kanwalgupta">GitHub</a></p>
-<p class="impact">On the FastAPI docs, the common default, keyword search (BM25) on 500-token chunks, found 14 to 20 points fewer answers than the best setup in all 3 question groups, with the 95% range of every one of those gaps above zero.</p>
+<p class="impact">On the FastAPI docs (dev questions), the common default, keyword search (BM25) on 500-token chunks, found 14 to 20 points fewer answers than the best setup in all 3 question groups, with the 95% range of every one of those gaps above zero.</p>
 <p>A developer tool that measures which retrieval setup works for a given set of documents. Given a folder of documents and test questions whose answer locations are known (file and character positions), it runs several setups (chunk sizes and structure-based chunks; keyword, meaning-based and hybrid search; hybrid re-ranked by a second model), scores each with plain-Python metrics, tells which differences could be luck, and recommends a setup per group of questions. It compares and recommends; it does not build the whole RAG system.</p>
 <p class="src">Embedding model BAAI/bge-small-en-v1.5; text budget 2,000 tokens (gpt-4o-mini (o200k_base)); margins of error: paired, 10000 rounds, seed 42, middle 95% bootstrap. Results folders: <code>results/2026-11-16_210400_dev</code>, <code>results/2026-11-09_153031_answer_scores</code>.</p>
 <h2>Headline: the best setup per question group</h2>

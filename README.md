@@ -65,7 +65,7 @@ each part of it was tested:
 - **Answer keys are character positions** (file + start and end), not chunk numbers, so one key grades every way of
   cutting the documents. Code checks that each position cuts exactly the quoted text.
 - **A fair budget.** Every setup hands over the same 2,000 tokens of text, so big and small chunks compete fairly.
-- **Every score is plain Python with unit tests** (617 tests; a few more test files need the question writer's extra
+- **Every score is plain Python with unit tests** (618 tests; a few more test files need the question writer's extra
   packages). AI models only write questions, answers and verdicts; they never compute a number.
 - **Honest statistics.** Every gap comes with a 95% paired-bootstrap range; a gap whose range includes zero is called
   "could be luck", not a win.
@@ -98,10 +98,12 @@ Where the numbers are weaker:
   changes, the build fails, so a grading bug can't quietly change every number.
 - **Pinned versions.** Exact library versions, one Docker image, and the search and re-ranker models pinned to one
   version each, so a rerun gives the same scores (the final run matched the one before on every score, gap and pick).
-- **Spending gates.** The paid steps print a cost estimate first and refuse to start unless `spending.budget_usd`
-  covers it; a stopped run resumes and pays only for what is missing.
-- **Every model call traced, every prompt a versioned file**, so any answer or verdict can be followed back to the
-  exact prompt and reply.
+- **Spending gates.** Full mode (written answers + the judge) prints a cost estimate first and refuses to start
+  unless `spending.budget_usd` covers it; a run stopped by that limit or by an account refusal resumes and pays only
+  for what is missing. The judge and pooling commands stop at a `--budget` limit. The question writer has no spending
+  gate yet (a full build cost $11-20).
+- **Every model call in the tool traced** (answers, judge, pooling, question writer), and every prompt a versioned
+  file, so any answer or verdict can be followed back to the exact prompt and reply.
 - **Settings checked before anything runs.** A wrong value in the config file stops the run at once with a message,
   not halfway through.
 - **Results are never overwritten.** Each run writes a new dated folder; a half-written line left by a stopped run is

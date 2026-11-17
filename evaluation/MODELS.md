@@ -1,6 +1,6 @@
 # How each model is used
 
-The architecture diagram shows *what* each model does. This page shows *how*: the prompt or setting, the technique, the
+The architecture diagrams show *what* each model does. This page shows *how*: the prompt or setting, the technique, the
 criteria it judges by, how it was tested, what it cost, and what didn't work. Every prompt is a versioned file in
 [`prompts/`](../prompts) (a changed prompt gets a new file, never an edit), the search, answer and judge models are
 settings in the config file (the question writer's are constants at the top of its modules), and every paid call is
@@ -31,8 +31,8 @@ traced. **No model computes a score**: models write or judge text, and Python do
 
 **bge-reranker-base (BAAI), re-ranking.**
 - **Technique.** Hybrid's top 20 chunks are re-read together with the question, one pair at a time, and reordered.
-- **Result.** Clearly better than hybrid only once (LLM-written questions, 500-token chunks: 67% to 77%), at about 8.6 s
-  per question against 33 ms for hybrid at the same chunk size. So the speed rule never recommends it.
+- **Result.** Clearly better than hybrid only once (LLM-written questions, 500-token chunks: 67% to 77%), at about 7 s
+  per question against 22 ms for hybrid at the same chunk size (final run, results/2026-11-16_210400_dev). So the speed rule never recommends it.
 - **Considered.** bge-reranker-v2-m3 (a setting) is 3-4x slower on a CPU.
 
 ## Step 3: grade

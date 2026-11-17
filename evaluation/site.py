@@ -263,27 +263,36 @@ DEFAULT_SETUP = ("size-500", "BM25")                  # the common default the i
 
 def impact_line(run):
     """One sentence on what the common default (keyword search on 500-token chunks) loses against the best score in
-    each question group of one run, read from its gaps. Nothing when the run has no such setup. The wording follows
-    the numbers: it says "clearly behind" only for gaps whose whole 95% range is above zero."""
+    each question group of one run, read from its gaps and naming the run's question split. Nothing when the run has
+    no such setup. A group counts as behind only when the whole 95% range of its gap is above zero; groups that did
+    not run the default are named as such."""
     found = [(g, s) for g in run["groups"] for s in g["setups"] if (s["chunking"], s["method"]) == DEFAULT_SETUP]
     if not found:
         return []
     gaps = [s for _, s in found]
     behind = [s for s in gaps if not s["tied"]]
     names = list(dict.fromkeys(CORPUS_NAMES.get(g["corpus"], g["corpus"]) for g, _ in found if g.get("corpus")))
+    split = run.get("settings", {}).get("split")
+    where = " and the ".join(names) + (f" ({split} questions)" if split and names else "")
+    start = f"On the {where}, the" if names else "The"
     default = "keyword search (BM25) on 500-token chunks"
-    start = f"On the {' and the '.join(names)}, the" if names else "The"
     n = len(gaps)
     if not behind:
-        text = (f"{start} common default, {default}, could not be told apart from the best setup in any of the {n} "
-                f"question group{'s' if n > 1 else ''} scored here.")
+        text = (f"{start} common default, {default}, could not be told apart from the best setup "
+                + ("in the one question group scored here." if n == 1 else f"in any of the {n} question groups scored here."))
     else:
-        low, high = (round(min(s["gap"] for s in behind) * 100), round(max(s["gap"] for s in behind) * 100))
-        span = f"{low}" if low == high else f"{low} to {high}"
+        def whole(gap):
+            p = round(gap * 100)
+            return "under 1" if p == 0 else str(p)
+        low, high = whole(min(s["gap"] for s in behind)), whole(max(s["gap"] for s in behind))
+        span = low if low == high else f"{low} to {high}"
         groups = (f"in all {n} question groups" if len(behind) == n and n > 1 else
                   "in the one question group" if n == 1 else f"in {len(behind)} of {n} question groups")
         text = (f"{start} common default, {default}, found {span} points fewer answers than the best setup {groups}, "
                 "with the 95% range of every one of those gaps above zero.")
+    others = len(run["groups"]) - len({id(g) for g, _ in found})
+    if others:
+        text += f" {others} other question group{'s' if others > 1 else ''} did not run it."
     return [f'<p class="impact">{esc(text)}</p>']
 
 
@@ -510,10 +519,10 @@ def render(runs, answers, author=None, links=()):
 
 def link_arg(text):
     """--link "GitHub=https://github.com/you": a label and an http(s) address."""
-    label, sep, url = text.partition("=")
-    if not sep or not label.strip() or not url.startswith(("https://", "http://")):
+    label, sep, url = (part.strip() for part in text.partition("="))
+    if not sep or not label or not url.startswith(("https://", "http://")):
         raise argparse.ArgumentTypeError(f'expected LABEL=https://..., got "{text}"')
-    return label.strip(), url.strip()
+    return label, url
 
 
 def build(search_folders, answer_folders, out, author=None, links=()):
