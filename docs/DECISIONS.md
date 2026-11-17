@@ -260,7 +260,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Final week, branch `week-06-final`:** the speed rule in the winner choice, the judge checked on 20 frozen labels (faithful 20 of 20, correct 16 of 20), the list of missed questions in REPORT.md, the six flagged answer keys fixed, the README (findings, charts, architecture diagrams, limits, future features), `evaluation/MODELS.md`, and the results page live at https://rag-strategy-evaluator.netlify.app.
 - **Final results:** search, results/2026-11-10_145351_dev; answer scores, results/2026-11-09_153031_answer_scores; judge hold-out, results/2026-11-10_150001_judge_holdout (summarised in the README).
 - **Done for Marina's Week 7 checklist:** this decision log (2026-11-15), repo cleanup and a fresh-clone test (2026-11-15), a slide deck draft, and the final review (2026-11-16: one winner-rule flaw and stale lines fixed; log).
-- **Left before Nov 17:** the final PR with the target role at the top (AI Engineer: LLM evaluation and production reliability); rehearsing the talk. The repo is not public yet; when to make it public is not decided.
+- **Final PR:** PR #5 opened 2026-11-16, target role at the top (AI Engineer: LLM evaluation and production reliability). **Left:** rehearsing the talk. The repo is not public yet; when to make it public is not decided.
 - **Not done, stated as limits or future work:** agentic retrieval, a second embedding model, several-page questions in the scored sets, a second human labeler, PDF input.
 
 ## 3. Marina's answers
