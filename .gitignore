@@ -13,5 +13,6 @@ docs/*
 # API keys, never pushed
 .env
 
-# question writer working files
-evaluation/*/generated/
+# question writer working files; only the scored tool-written set is pushed, so its results can be reproduced
+evaluation/*/generated/*
+!evaluation/fastapi/generated/questions_full.jsonl

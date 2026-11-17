@@ -170,6 +170,48 @@ def test_page_names_its_sources_and_needs_no_script(search_run, scores_run, tmp_
     assert "\r" not in page
 
 
+def test_impact_line_reads_the_default_setups_gap_from_the_files(search_run, tmp_path):
+    page = site.build([search_run], [], tmp_path / "site").read_text(encoding="utf-8")
+    impact = re.search(r'<p class="impact">(.*?)</p>', page).group(1)
+    assert impact.startswith("On the FastAPI docs, the common default, keyword search (BM25) on 500-token chunks, ")
+    assert "found 50 points fewer answers than the best setup in the one question group" in impact  # gap_to_best 0.5
+    assert page.index('class="impact"') < page.index("<h2>")             # up front, before the first section
+
+
+def test_impact_line_says_so_when_the_default_cannot_be_told_apart(search_run):
+    run = site.read_search(search_run)
+    for g in run["groups"]:
+        for s in g["setups"]:
+            s["tied"] = True
+    line, = site.impact_line(run)
+    assert "could not be told apart from the best setup in any of the 1 question group scored" in line
+
+
+def test_impact_line_counts_only_the_groups_clearly_behind():
+    def group(gap, tied):
+        return {"setups": [{"chunking": "size-500", "method": "BM25", "gap": gap, "tied": tied}]}
+    run = {"groups": [group(0.2, False), group(0.1, True), group(0.136, False)]}
+    line, = site.impact_line(run)
+    assert "found 14 to 20 points fewer answers than the best setup in 2 of 3 question groups" in line
+    assert site.impact_line({"groups": [{"setups": [{"chunking": "structure", "method": "BM25"}]}]}) == []
+
+
+def test_name_and_links_appear_only_when_given(search_run, tmp_path):
+    plain = site.build([search_run], [], tmp_path / "a").read_text(encoding="utf-8")
+    assert 'class="by"' not in plain and "https://" not in plain
+    page = site.build([search_run], [], tmp_path / "b", author="A. Person",
+                      links=[("GitHub", "https://github.com/someone")]).read_text(encoding="utf-8")
+    assert '<p class="by">By A. Person · <a href="https://github.com/someone">GitHub</a></p>' in page
+    assert page.index("AutoRAG") > page.index("<h2>")                    # related work at the bottom, not up front
+
+
+def test_link_argument_needs_a_label_and_a_web_address():
+    assert site.link_arg("GitHub=https://github.com/x") == ("GitHub", "https://github.com/x")
+    for bad in ["https://github.com/x", "=https://x.org", "GitHub=github.com/x"]:
+        with pytest.raises(Exception):
+            site.link_arg(bad)
+
+
 # ---------- answer scores ----------
 
 def test_read_answers_uses_answer_scores_and_skips_the_unfinished_line(scores_run):

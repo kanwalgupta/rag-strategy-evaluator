@@ -82,7 +82,8 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Why:** the scores need questions with marked answers, and most users have documents but no such questions. Without
   the writer most users can't run the tool at all.
 - **Cost:** the largest share of the time and the spend (each full build $11-20 on Sonnet and JEV).
-- **Result:** one-page questions 79% usable in a fresh review; several-page questions below the 70% bar (decision 11).
+- **Result:** 79% of the 97 questions of the last full build usable in an independent review by an AI agent (90% of
+  those answerable from one file); the separate path for several-page questions stayed below the 70% bar (decision 11).
 - **Now I'd:** test one-page and several-page questions separately from day one.
 
 ### 8. Questions written passage-first, checked by other companies' models (Oct 25)
@@ -254,13 +255,13 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 | Nov 17 | README with findings and charts (and a paragraph on strategies not tested, and why), demo video, repo public, talk rehearsed | README with findings, charts and the strategies not tested written (2026-11-11); slide deck drafted; the demo video, the repo public and the rehearsal not yet |
 | Nov 19 | final presentation | |
 
-## 2. Where things stand (2026-11-16)
+## 2. Where things stand (2026-11-17)
 
 - **Merged:** PR #1 (test set and grading rules), PR #2 (grader and first searches), PR #3 (FastAPI set, chunking, hybrid, margins of error, recommendations), PR #4 (question writer, answers, judge, product basics, re-ranking). What is built is listed exactly in `evaluation/GRADING_RULES.md` section 9.
 - **Final week, branch `week-06-final`:** the speed rule in the winner choice, the judge checked on 20 frozen labels (faithful 20 of 20, correct 16 of 20), the list of missed questions in REPORT.md, the six flagged answer keys fixed, the README (findings, charts, architecture diagrams, limits, future features), `evaluation/MODELS.md`, and the results page live at https://rag-strategy-evaluator.netlify.app.
-- **Final results:** search, results/2026-11-10_145351_dev; answer scores, results/2026-11-09_153031_answer_scores; judge hold-out, results/2026-11-10_150001_judge_holdout (summarised in the README).
+- **Final results:** search, results/2026-11-16_210400_dev (the same scores, gaps and picks as results/2026-11-10_145351_dev); answer scores, results/2026-11-09_153031_answer_scores; judge hold-out, results/2026-11-10_150001_judge_holdout (summarised in the README).
 - **Done for Marina's Week 7 checklist:** this decision log (2026-11-15), repo cleanup and a fresh-clone test (2026-11-15), a slide deck draft, and the final review (2026-11-16: one winner-rule flaw and stale lines fixed; log).
-- **Final PR:** PR #5 opened 2026-11-16, target role at the top (AI Engineer: LLM evaluation and production reliability). **Left:** rehearsing the talk. The repo is not public yet; when to make it public is not decided.
+- **Final PR:** PR #5 opened 2026-11-16, target role at the top (AI Engineer: LLM evaluation and production reliability); approved by Marina 2026-11-17 (section 3). Her suggestions on the README, the results page and the repo are being worked in before Demo Day (log 2026-11-17). **Left:** Kanwal's review of those changes, redeploying the results page, rehearsing the talk. The repo is not public yet; Marina leaves the timing to Kanwal (after the demo is fine).
 - **Not done, stated as limits or future work:** agentic retrieval, a second embedding model, several-page questions in the scored sets, a second human labeler, PDF input.
 
 ## 3. Marina's answers
@@ -273,9 +274,11 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 
 **PR #4 + #5 (2026-11-10), approved:** (1) several-page questions: state the limit in the README, possibly as a follow-up; she knows no method that proves a gathered list complete, and pooling is the standard practice; the last week goes to presentation even if some functionality isn't perfect. (2) Speed counts in the winner rule when the quality gap could be luck, but only decides when the speed difference is large enough to be real. (3) Answer-key quality: worth a look if quick and the presentation still gets done; a large re-labeling goes to a future TODO. (4) Skip the OPM corpus: add only what the core functionality needs. Line notes: build only what is absolutely necessary, then presentation; she will give feedback "next Wednesday" on the final README, the repo and the presentation ("selling it is REALLY important"); a "Future features" section can hold the rest. The judge was picked on the same 60 labels its agreement is reported on, which makes that number optimistic: hold 15-20 labels back as a test set. Before finishing, answer the open items that need Kanwal's sign-off. Suggestion, if fast: per-question results that say which questions failed. Kanwal's decisions on these: log, 2026-11-10.
 
+**PR #5 (2026-11-17), approved:** (1) lead the README with the results: the finding and the first chart above "How it works"; (3) split the architecture diagram (layers apart from the AI models) and give "Why trust it" more prominence; (4) show production reliability: the CI that fails when the grading numbers change, the spending gates; (5) brand the results page (name, links, an impact headline up front) and move AutoRAG from the opening to the bottom, since it undersells the work; (6) a license file at the root, an example REPORT.md, a quick start without the re-ranker; (7) the 59 tool-written questions were git-ignored, so one headline row could not be reproduced: publish them or say so. Her answers: agentic retrieval first after the cohort (the evaluator found that failure, it fits the target role; a ladder from cheap to expensive with cost and speed per step, after writing several-piece questions to measure it); making the repo public is up to Kanwal, after the demo is fine. Positioning: present the project as an evaluation suite, not a chatbot with off-the-shelf evals, with the random ruler, character-position keys, the checked judge, plain-Python metrics and the held-back set up front; suggested resume bullets. Kanwal's decisions on these: log, 2026-11-17.
+
 ## 4. Open items
 
-**For Kanwal to decide:** all signed off on 2026-11-10 (the 6 answer keys fixed; the five agent-chosen items agreed as recommended; log). Left: update the Google scoping doc from section 1 after the README (Claude drafts, Kanwal pastes or approves).
+**For Kanwal to decide (from PR #5, 2026-11-17):** the MIT license, AutoRAG at the bottom and these changes going into PR #5 itself are decided (Kanwal, 2026-11-17; log). Open: which links go on the results page besides GitHub (the repo link waits until it is public); after the cohort, agentic retrieval first as Marina advises. Earlier items: all signed off on 2026-11-10 (the 6 answer keys fixed; the five agent-chosen items agreed as recommended; log). Left: update the Google scoping doc from section 1 after the README (Claude drafts, Kanwal pastes or approves).
 
 **From Marina's PR #4 review, to do this week** (section 3; details of the first two agreed with Kanwal before building):
 - Speed in the winner rule (agreed 2026-11-10, built the same day): within a tie that could be luck, the faster setup wins when it is at least 2x faster, its measured times do not overlap the other's, and it saves at least 500 ms per question (settings `report.speed_wins_times`, `report.speed_wins_ms`; the 500 ms is Claude's addition, agreed by Kanwal the same day).

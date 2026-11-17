@@ -114,8 +114,9 @@ that held a code block.
   careful reader get the answer from the marked text alone. **Python then checks every quote character for character
   against the file**; a key that fails is rejected, never fixed by hand.
 - **Why.** A different company than the question writer, so their blind spots differ.
-- **Result.** One-page questions: 79% usable in a fresh independent review. Cost with JEV: $11-20 per ~100 questions
-  (OpenAI's part not tracked per run).
+- **Result.** 79% of the 97 questions of the last full build usable in a fresh independent review by an AI agent,
+  with no hand fixes; 90% of those answerable from one file, 37% of the 19 whose pieces sit in several files. Cost
+  with JEV: $11-20 per ~100 questions (OpenAI's part not tracked per run).
 - **What didn't work.** The cheaper Claude Haiku, given JEV's top band, accepted weak sentences, so Sonnet does that
   too. Finding every copy of an answer: 27%, then 45% of known copies, against an 85% target. Questions that need several
   pages stay below the 70% bar and are not in the scored sets.
