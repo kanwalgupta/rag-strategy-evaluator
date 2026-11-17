@@ -68,6 +68,27 @@ def test_the_report_splits_fresh_questions_from_trap_answers(tmp_path):
     labels = {1: ("yes", "correct"), 2: ("yes", "correct"), 3: ("no", "wrong"), 4: ("yes", "correct")}
     judged = {i: {"faithful": f, "correct": c} for i, (f, c) in labels.items()}
     text = ho.report_text(rows(), judged, labels, ho.ROOT / "results" / "x")
-    assert "## All 20" in text and "Faithful agreement: 4 of 4 (100%" in text
+    assert "## All 4\n" in text and "Faithful agreement: 4 of 4 (100%" in text         # the count comes from the rows
     assert "## Fresh questions (never among the 60)\n\n- Faithful agreement: 2 of 4" not in text
     assert text.count("Faithful agreement: 2 of 2 (100%") == 2                        # the two halves, 2 answers each
+
+
+def test_the_comparison_reads_a_folder_outside_the_repo_and_skips_a_half_written_last_line(tmp_path, monkeypatch, capsys):
+    sample, labels, folder = tmp_path / "s.jsonl", tmp_path / "l.jsonl", tmp_path / "verdicts"
+    sample.write_text("\n".join(json.dumps(r) for r in rows()) + "\n")
+    labels.write_text("\n".join(json.dumps({"item": i, "faithful": "yes", "correct": "correct"}) for i in (1, 2, 3, 4)) + "\n")
+    folder.mkdir()
+    whole = [json.dumps(verdict(i, "yes", "correct")) for i in (1, 2, 3)]
+    (folder / "verdicts.jsonl").write_text("\n".join(whole) + '\n{"item": 4, "id": "fa-0')       # an interrupted run
+    monkeypatch.setitem(ho.HOLDOUT, "sample", sample)
+    monkeypatch.setitem(ho.HOLDOUT, "labels", labels)
+    monkeypatch.setitem(ho.HOLDOUT, "n", 4)
+    monkeypatch.setattr(ho, "frozen", lambda path: None)
+    monkeypatch.setattr(ho, "ROOT", tmp_path)
+    monkeypatch.setattr(ho, "new_folder", lambda parent, name: tmp_path)
+    ho.main(["--verdicts", str(folder)])
+    out = capsys.readouterr().out
+    assert "half-written" in out and "Not judged in that run (left out above): items 4." in out
+    (folder / "verdicts.jsonl").write_text('{"broken\n' + "\n".join(whole) + "\n")             # a broken line mid-file stops
+    with pytest.raises(SystemExit, match="line 1 is not valid JSON"):
+        ho.main(["--verdicts", str(folder)])

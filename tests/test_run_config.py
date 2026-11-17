@@ -298,7 +298,7 @@ def test_winning_config_narrows_the_search_and_says_why_in_its_comments(tmp_path
     assert "# Recommended: structure chunks + hybrid (keyword + meaning)" in text
     assert "# Score: found within the 2,000-token budget for 86% of these questions; MRR 0.50; 12 ms" in text
     assert "1 other setup not clearly worse" in text and "1 clearly worse" in text
-    assert "200-token chunks + keyword (BM25), 71%, behind it by +0.14 [-0.14, +0.43], cheaper alternative" in text
+    assert "200-token chunks + keyword (BM25), 71%, behind the best score by +0.14 [-0.14, +0.43], cheaper alternative" in text
     assert 'Question group "tiny llm-written" on its own (5 answerable) picked 500-token chunks + meaning (bge-small), 80%' \
         in text
     path = tmp_path / "win.toml"

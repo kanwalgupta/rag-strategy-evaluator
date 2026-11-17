@@ -237,7 +237,22 @@ def test_speed_decides_a_tie_when_the_faster_setup_saves_a_lot():
                                                                   ("structure", "hybrid"): [50.0, 52, 55, 58, 60]})}
     assert out["hybrid"]["recommended"] and not out["rerank"]["recommended"]          # same score, 160x faster
     assert out["rerank"]["score_pick"] and out["rerank"]["tied_with_best"]           # the report names it
-    assert out["hybrid"]["gap_to_best"] == 0 and out["rerank"]["gap_to_best"] == 0   # gaps now measured against hybrid
+    assert out["hybrid"]["gap_to_best"] == 0 and out["rerank"]["gap_to_best"] == 0   # same score: no gap
+
+
+def test_after_speed_decides_gaps_and_ties_are_still_measured_against_the_best_score():
+    from evaluation.run import recommend
+    rows = _rows({("structure", "rerank"): [1] * 20,                     # best score: 20 of 20
+                  ("structure", "hybrid"): [0, 0] + [1] * 18,            # 2 behind: could be luck, and 178x faster
+                  ("size-500", "BM25"): [0] * 4 + [1] * 16})             # 4 behind the best: clearly worse
+    speed = {("structure", "rerank"): [8900.0] * 5, ("structure", "hybrid"): [50.0] * 5, ("size-500", "BM25"): [5.0] * 5}
+    out = {o["method"]: o for o in recommend(rows, speed)}
+    assert out["hybrid"]["recommended"] and out["rerank"]["score_pick"]
+    assert out["hybrid"]["gap_to_best"] == pytest.approx(0.10)           # measured against rerank, not against itself
+    assert out["BM25"]["gap_to_best"] == pytest.approx(0.20)
+    assert not out["BM25"]["tied_with_best"]                             # only 2 behind hybrid, but clearly worse than the best
+    assert not out["BM25"]["cheaper_alternative"]
+    assert out["rerank"]["times_faster"] == pytest.approx(50 / 8900)      # speed is compared with the recommended setup
 
 
 def test_speed_does_not_decide_when_it_saves_only_a_few_ms():

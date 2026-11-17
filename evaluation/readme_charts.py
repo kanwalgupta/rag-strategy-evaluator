@@ -79,8 +79,10 @@ def search_chart(run):
             body.append(bar(left, yy, w, 18, cls))
             label = f'{site.pct(s["budget"])}  {site.short_name(s["chunking"], s["method"])}'
             body.append(f'<text class="lbl" x="{left + w + 6:.1f}" y="{yy + 13}">{site.esc(label)}</text>')
-        gap = (f'keyword search {base["gap"] * 100:.0f} points behind (95% range {base["gap_low"] * 100:+.0f} to '
-               f'{base["gap_high"] * 100:+.0f}): {"clearly worse" if not base["tied"] else "could be luck"}')
+        gap = ("keyword search has the best score" if base["gap"] <= 0 else
+               f'keyword search {base["gap"] * 100:.0f} points behind the best score (95% range '
+               f'{base["gap_low"] * 100:+.0f} to {base["gap_high"] * 100:+.0f}): '
+               f'{"clearly worse" if not base["tied"] else "could be luck"}')
         body.append(f'<text class="val" x="{left}" y="{y + 62}">{site.esc(gap)}</text>')
     body.append(f'<text class="sub" x="16" y="{height - 30}">Blue: the recommended setup. Gray: keyword search (BM25), '
                 '500-token chunks.</text>')

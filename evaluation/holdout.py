@@ -11,7 +11,7 @@ import subprocess
 from datetime import datetime
 
 from evaluation.label import HOLDOUT
-from evaluation.run import ROOT, new_folder
+from evaluation.run import ROOT, new_folder, shown
 
 VERDICTS = ROOT / "results" / "2026-11-09_153031_answer_scores"   # the answer-scores run behind the published answer scores
 
@@ -78,12 +78,12 @@ def share(k, n):
 
 
 def report_text(rows, judged, labels, verdicts_folder):
-    groups = [("All 20", [r["item"] for r in rows]),
+    groups = [(f"All {len(rows)}", [r["item"] for r in rows]),
               ("Fresh questions (never among the 60)", [r["item"] for r in rows if r["fresh_question"]]),
               ("Trap questions, another setup's answer", [r["item"] for r in rows if not r["fresh_question"]])]
     lines = ["# The judge on 20 answers it was not chosen or tuned on", "",
-             f"Kanwal's final labels (`{HOLDOUT['labels'].relative_to(ROOT).as_posix()}`, committed before this comparison) "
-             f"against the verdicts the judge gave in `{verdicts_folder.relative_to(ROOT).as_posix()}` (one judgment per "
+             f"Kanwal's final labels (`{shown(HOLDOUT['labels']).as_posix()}`, committed before this comparison) "
+             f"against the verdicts the judge gave in `{shown(verdicts_folder).as_posix()}` (one judgment per "
              "answer). Ranges are 95% (Wilson); with 20 answers one disagreement moves agreement by 5 points.", ""]
     for title, items in groups:
         items = [i for i in items if i in judged and i in labels]
@@ -117,13 +117,21 @@ def main(argv=None):
     if why:
         raise SystemExit(f"The labels are not frozen: {why}. Commit them first, then compare.")
     folder = (ROOT / a.verdicts).resolve()
-    verdicts = [json.loads(x) for x in open(folder / "verdicts.jsonl", encoding="utf-8") if x.strip()]
+    lines = [x for x in open(folder / "verdicts.jsonl", encoding="utf-8") if x.strip()]
+    verdicts = []
+    for number, line in enumerate(lines, 1):
+        try:
+            verdicts.append(json.loads(line))
+        except json.JSONDecodeError:
+            if number < len(lines):
+                raise SystemExit(f"verdicts.jsonl line {number} is not valid JSON.") from None
+            print("The last line of verdicts.jsonl is half-written (an interrupted run); it is left out.")
     judged = judged_items(rows, verdicts)
     text = report_text(rows, judged, labels, folder)
     out = new_folder(ROOT / "results", f"{datetime.now():%Y-%m-%d_%H%M%S}_judge_holdout")
     (out / "REPORT.md").write_text(text, encoding="utf-8")
     print(text)
-    print(f"Saved: {out.relative_to(ROOT)}  ({len(verdicts)} verdicts read, {len(judged)} of {len(rows)} answers matched)")
+    print(f"Saved: {shown(out)}  ({len(verdicts)} verdicts read, {len(judged)} of {len(rows)} answers matched)")
 
 
 if __name__ == "__main__":

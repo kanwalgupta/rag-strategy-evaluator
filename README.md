@@ -42,7 +42,8 @@ The live results page, built from the result files:
 - **The winner rule:** the best score wins, and an exact tie goes to the higher MRR. A setup whose gap to the best
   could be luck wins instead only when the speed difference is real and large: at least 2x faster in every timed round,
   its slowest round faster than the best's fastest, and at least 500 ms saved per question (the numbers are settings).
-- **Everything that counts is plain Python with unit tests** (605 tests). AI models only write answers, judge them,
+  Every gap is measured against the best score, so speed changes only the pick, never what counts as "clearly worse".
+- **Everything that counts is plain Python with unit tests** (612 tests; a few more test files need the question writer's extra packages). AI models only write answers, judge them,
   and write test questions; they never compute a score.
 
 ## What I found
@@ -79,7 +80,7 @@ probably somewhat generous: the judge is lenient on correctness (next section).
 - **Small groups.** 20, 39 and 59 questions. Every gap comes with a 95% range, and a gap whose range includes zero is
   called "could be luck", not a win. Results are directional, not proof.
 - **Held-back questions.** 30% of my questions and of the LLM-written ones were set aside before any tuning and scored
-  once (2026-10-25, the same picks as today). On them the picked setups were not clearly worse than the best; my 9
+  once on the checked keys (2026-10-25, the same picks as today). On them the picked setups were not clearly worse than the best; my 9
   held-back questions were too few to separate any setups.
 - **The answer keys** for FastAPI were marked by two AI labelers, reconciled, checked three times in full and reviewed
   by me. A strict
@@ -103,7 +104,7 @@ On Windows, clone into a short folder (for example `C:\projects`) or enable long
 models need, has file paths longer than Windows' default limit of 260 characters.
 
 Your questions file has one line per question with the answer's file and character positions (format and rules in
-[evaluation/GRADING_RULES.md](evaluation/GRADING_RULES.md)). Results go to `results/<date>_<split>/`: `REPORT.md` (a
+[evaluation/GRADING_RULES.md](evaluation/GRADING_RULES.md)). Results go to `results/<date>_<time>_<name>_<split>/`: `REPORT.md` (a
 plain-language summary, including the questions the winning setup missed), CSV files and `winning_config.toml`. Full
 mode needs API keys in a `.env` file, prints a cost estimate first and refuses to start unless `spending.budget_usd`
 covers it. Without Python: `docker build -t rag-eval .` then `docker run --rm rag-eval python -m evaluation.run`.
@@ -117,6 +118,8 @@ covers it. Without Python: `docker build -t rag-eval .` then `docker run --rm ra
   checks that the key is right.
 - **Written answers were graded against the keys as of 2026-11-09**; 5 of the 75 questions had their keys tightened the
   next day and were not re-graded.
+- **One held-back answer key (fa-022) was tightened on 2026-11-10**, after the held-back questions were scored; they
+  were not scored again, so the held-back set stays untouched.
 - **Formats:** Markdown and plain text only (no PDF yet). One embedding model (bge-small). Speeds are measured on one
   CPU.
 - **The spending limit applies per run**, so resuming a stopped run can spend it again.

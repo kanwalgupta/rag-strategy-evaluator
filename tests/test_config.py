@@ -114,6 +114,10 @@ def test_a_named_questions_file_must_exist(tmp_path):
     ('[spending]\nbudget_usd = nan', "spending.budget_usd"),             # not a number: no budget gate could hold
     ('[spending]\nbudget_usd = "5"', "spending.budget_usd"),
     ('[question_writer]\nwriter = " "', "question_writer.writer must not be empty"),
+    ('[report]\nspeed_wins_times = 0.5', "report.speed_wins_times"),      # "half as fast" would let a slower setup win
+    ('[report]\nspeed_wins_times = "2"', "report.speed_wins_times"),
+    ('[report]\nspeed_wins_ms = -1', "report.speed_wins_ms"),
+    ('[report]\nspeed_wins_ms = true', "report.speed_wins_ms"),
 ])
 def test_a_bad_value_stops_with_a_message_naming_the_setting(tmp_path, line, words):
     text = line.replace("[corpus]\n", '[corpus]\ndocuments = "docs"\n') if line.startswith("[corpus]") else \

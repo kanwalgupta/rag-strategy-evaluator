@@ -51,13 +51,15 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Now I'd:** test structure chunks of 256 / 512 / 1,024 tokens, as planned; it waited on an embedding model that
   reads longer text and slipped past the cohort.
 
-### 5. Ties are ties; how the winner is picked (Oct 24, Nov 10) **Didn't work, then fixed**
+### 5. Ties are ties; how the winner is picked (Oct 24, Nov 10, Nov 16) **Didn't work, then fixed**
 - **Decided:** every gap gets a 95% range from a paired bootstrap. The best score wins, and an exact tie goes to the higher
   MRR. A setup whose gap to the best could be luck wins instead only when it is at least 2x faster in every timed round,
-  its slowest round beats the best's fastest, and it saves at least 500 ms per question.
+  its slowest round beats the best's fastest, and it saves at least 500 ms per question. Every gap is measured against
+  the best score, so speed changes only the pick, never what counts as "clearly worse".
 - **Didn't work:** the first rule let the fastest tied setup win. It recommended 65% over 79% to save 3 ms, because with
   34 questions almost every gap "could be luck". The same mistake nearly came back with the speed rule (55% over 65%
-  to save 32 ms), so the 500 ms minimum was added.
+  to save 32 ms), so the 500 ms minimum was added. The final review found one more flaw: after speed changed the pick,
+  every gap was re-measured against the faster setup, so "clearly worse" could quietly change; fixed Nov 16.
 - **Considered:** picking the top score with no error bars; significance tests only (the sign test stays as information).
 - **Why:** with 20 to 59 questions per group, an honest tool must say when it can't tell setups apart.
 - **Cost:** a rule that takes a worked example to explain.
@@ -81,6 +83,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
   the writer most users can't run the tool at all.
 - **Cost:** the largest share of the time and the spend (each full build $11-20 on Sonnet and JEV).
 - **Result:** one-page questions 79% usable in a fresh review; several-page questions below the 70% bar (decision 11).
+- **Now I'd:** test one-page and several-page questions separately from day one.
 
 ### 8. Questions written passage-first, checked by other companies' models (Oct 25)
 - **Decided:** the writer picks a passage and writes a question it answers, so the first answer place is known by
@@ -89,6 +92,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Considered:** letting a model write questions from whole documents and then searching for the answers.
 - **Why:** my concern was "RAG grading RAG": a model that writes and grades its own keys shares its own blind spots.
 - **Cost:** more models, more steps and more checks to maintain.
+- **Now I'd:** measure how well the copy finder works before building around it.
 
 ### 9. No hand fixes in generated questions (Oct 31)
 - **Decided:** a bad generated question or key is never edited by hand. The prompt, strategy or check is fixed and the
@@ -96,6 +100,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Considered:** hand-correcting rows, which is faster and gives a cleaner set.
 - **Why:** the product has to work alone on any user's documents; a hand-fixed set would hide its real accuracy.
 - **Cost:** slower progress and more rejected rows, but the 79% is a real number.
+- **Now I'd:** keep the same rule; it is what makes the 79% real.
 
 ### 10. JEV as a cheap first filter, Sonnet as the judge, with score bands (Nov 1)
 - **Decided:** JEV scores every section for every question; my three bands decide what happens (below 0.7 dropped,
@@ -124,6 +129,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
   machine: planned only if time allowed, not built.
 - **Why:** the documents are public; 675 answers cost $0.28; its public tokenizer sets the text budget.
 - **Cost:** 167 of 675 answers still add facts that aren't in their passages; the faithfulness check catches them.
+- **Now I'd:** test one local model on a small sample.
 
 ### 13. The judge is chosen and checked on my hand labels (Nov 9-10)
 - **Decided:** two candidate judges ran the same prompts on my 60 hand-labeled answers; both passed every bar. Argon was
@@ -157,6 +163,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Why:** a paid run that fails on a bug a free check would catch is wasted money.
 - **Cost:** slower start on every paid step. It still missed one thing: the first real pooling run crashed on a missing
   library that fake replies couldn't reveal, so a small real run stays part of the rule.
+- **Now I'd:** add one tiny real call to the free checks.
 
 ### 16. Who writes the code (Oct 18)
 - **Decided:** from week 2 the coding agent writes the code and tests; I make the decisions, design the test cases,
@@ -165,6 +172,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 - **Why:** time: seven weeks for a full evaluation tool.
 - **Cost:** I have to be able to explain every piece, which is why this log, the architecture diagram and
   `evaluation/MODELS.md` exist.
+- **Now I'd:** hold a short explain-it-back session after each PR.
 
 ## 1. The plan
 
@@ -183,7 +191,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 | 2. Chunk | strategies work on elements, not on format marks | fixed size (500, 200), cut between words; structure chunking | structure maximum 256 / 512 / 1,024 (needs the API embedding model, after the cohort); parent-child skipped (2026-11-09); contextual notes a later addition (2026-10-28) |
 | 3. Search | interchangeable searchers, each returning one ranked list | random, BM25, bge-small, hybrid, rerank (hybrid's top 20 reordered by a local re-ranker, 2026-11-09) | API embedding model; agentic loop (after the Nov 10 freeze); JEV as a paid re-ranker |
 | 4. Grade | character-span answer keys; strategy-blind | top k, MRR, fully covered, touched, text budget, share of pieces | right file; touched / fully / pieces at the budget |
-| 5. Report | results split by any label (group, question kind, where the answer sits, trap tag); groups under about 5 questions marked "too few to compare" | split by group, answer shape, where, kind, tag; margins of error; recommendation and REPORT.md; winning-configuration file picked on all questions together; results page (site/index.html) | the pick rule with a slow method (open: speed before MRR?); a tie rule for the answer score |
+| 5. Report | results split by any label (group, question kind, where the answer sits, trap tag); groups under about 5 questions marked "too few to compare" | split by group, answer shape, where, kind, tag; margins of error; recommendation and REPORT.md, with speed in the pick rule (2026-11-10); winning-configuration file picked on all questions together; results page (site/index.html) | a tie rule for the answer score |
 | 6. Answer and judge | generator and judge are config settings; the judge comes from a different company | generator: gpt-4o-mini-2024-07-18, temperature 0, prompt `prompts/answer_v1.txt`, answers from all nine setups (2026-11-08); 60 hand labels; judge Gemini 4 Argon (prompts `judge_faithful_v1`, `judge_correct_v2`), chosen on the 60 labels; answer scores per setup; fast / full mode in one command (2026-11-09) | Gemini 3.8 Flash test; rerank in the answer step |
 
 **Formats.** Supported now: plain text and Markdown; other files are reported as not read. PDF is the format most company documents arrive in, so it is the next parser after the cohort's core work; a PDF needs a layout parser (fonts, frames, positions) to recover code blocks and tables, and its answer keys are positions in the parser's extracted text. Planned as a stretch: the same FastAPI pages as Markdown and as PDF with the same questions, to measure what the PDF step costs (Kanwal confirmed 2026-10-25). Word and HTML: future parsers.
@@ -201,7 +209,7 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 | Contextual retrieval: an AI-written note placing each chunk in its document, used for search only | later addition | moved out of the cohort plan (Marina, PR #3; Kanwal agreed 2026-10-28): the test-question writer takes its place |
 | Agentic retrieval: normal search, then an AI reads the returned text and may ask for up to 2 more searches or the neighbouring chunk, following written rules; it uses only the returned text, never outside knowledge | after the Nov 10 freeze (Kanwal, 2026-11-09; it was on the Nov 3 milestone) | planned, not built |
 | Parent-child: search small pieces, return the whole section | — | skipped (2026-11-09: "if time", on no milestone; structure chunking already keeps a section's elements together) |
-| Re-ranking: a model reads the question with each of the top candidates and reorders them (hybrid's top 20) | 2026-11-09 | built: default BAAI/bge-reranker-base (default assumed, not confirmed by Kanwal), bge-reranker-v2-m3 a setting (about 3–4x slower on a CPU); JEV as a re-ranker not built |
+| Re-ranking: a model reads the question with each of the top candidates and reorders them (hybrid's top 20) | 2026-11-09 | built: default BAAI/bge-reranker-base (default agreed by Kanwal, 2026-11-10), bge-reranker-v2-m3 a setting (about 3–4x slower on a CPU); JEV as a re-ranker not built |
 | Code kept in separate files, linked to its page | — | out (strategy list locked 2026-10-24) |
 | Overlap 0 / 20%; query decomposition; splitting code names at underscores for BM25 (`status_code` vs "status code") | — | out (strategy list locked 2026-10-24) |
 | AutoRAG comparison | — | out (strategy list locked 2026-10-24) |
@@ -214,29 +222,17 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 |---|---|---|
 | Embeddings | bge-small-en-v1.5, local, pinned version | built |
 | Second embeddings | an API model | not chosen; after PR #5 (lowered priority 2026-10-31) |
-| Generator (writes the answers) | gpt-4o-mini-2024-07-18, temperature 0, prompt `prompts/answer_v1.txt`; a local model (Llama 3 8B or Qwen 2.5 7B) only if time allows | built (2026-11-08) |
+| Generator (writes the answers) | gpt-4o-mini-2024-07-18, temperature 0, prompt `prompts/answer_v1.txt`; a local model (Llama 3 8B or Qwen 2.5 7B) planned, not built | built (2026-11-08) |
 | Judge (grades the answers) | Gemini 4 Argon, chosen 2026-11-09 by accuracy on the 60 hand labels (Claude Sonnet 5.5 also passed every bar; Gemini 3.8 Flash untested, Google overloaded) | built |
 | Re-ranker | BAAI/bge-reranker-base, local, pinned; bge-reranker-v2-m3 as a setting | built (2026-11-09) |
 | Question writer (writes test questions and marks answer places) | reading every section gpt-6-luna; writing questions gpt-6.1-sol; judging answer places Claude Sonnet 5.5; first filter JEV (TypeSafe AI); final check of several-page questions gpt-6.1-sol (2026-10-31, 2026-11-01, 2026-11-07) | built |
 | Text-budget tokenizer | the generator's (gpt-4o-mini's is public and works offline) | built (tiktoken o200k_base) |
 
-**Privacy.** Users bring their own API keys, so documents go only to the provider they choose. Embeddings default to a local model; a local generator is an option when documents can't leave the machine. Local mode makes no network calls (to be unit-tested); logs never contain document text. This project's corpora are public, so an API generator is fine here.
+**Privacy.** Users bring their own API keys, so documents go only to the provider they choose. Embeddings default to a local model; a local generator is planned (not built) for documents that can't leave the machine. Local mode makes no network calls (to be unit-tested); logs never contain document text. This project's corpora are public, so an API generator is fine here.
 
 **Test sets.** SQuAD: 87 rows, 60 dev / 27 holdout. FastAPI: Kanwal's own questions, every question kind covered rather than a fixed count (Marina, PR #2), some deliberately answered by code, lists or tables; each tagged with its kind; 30% held out before any tuning. Corpus prepared with the referenced code inserted where the include line was, as a reader sees it ("code in separate files" was a candidate variant, out since the 2026-10-24 strategy lock). Corpus: the tutorial and advanced pages plus 12 top-level pages where FastAPI explains itself (98 pages, ~107,000 words; release notes, contributor and translation pages left out). FastAPI's tip/warning boxes (`///` blocks) are an element type too.
 
 **Answer step.** Nov 3: generate answers from all nine compared setups (2026-11-08; first planned for the top two strategies); Kanwal hand-labels ~60 (faithful yes/no; correct / partly / wrong), trap rows over-represented. Nov 10: an LLM judge, trusted only with ≥80% agreement, recall on unfaithful answers and Cohen's kappa; a low recall on unfaithful fails the judge even at ≥80% agreement. Users without an answer key can still get the faithfulness check (the judge compares the answer with the chunks it was given); correctness needs sample questions with known answers.
-
-**This PR (PR #4 and #5 combined, opened 2026-11-09/10).**
-| Item | Status |
-|---|---|
-| Question-writer design document, then the RAGAS test on ~10 FastAPI files | done (the design document is local); Kanwal's review of ~20 generated questions not done (he read 3, Gate 1) |
-| Question-writer core, tested against the 107 checked FastAPI keys | test built and run: 27%, then 45%, against the 85% target (2026-11-01); one-page questions then reviewed 79% usable; several-page questions below the 70% bar (a known limit) |
-| Answers from all nine compared setups; ~60 hand labels | done (675 answers, $0.28; 60 labels) |
-| Docker + GitHub Actions; speed in a warm-up + 5 rounds; SQuAD as a grading check; prompts as versioned files | done |
-| LLM judge with agreement on the 60 labels; answer scores per setup; fast and full mode (PR #5) | done; full mode run for real end to end on 2 questions (search, answers, judge, repeat check; 2026-11-10) |
-| Product basics: config file, one's own documents and questions, winning-configuration export (added 2026-11-09) | done |
-| Re-ranking (added 2026-11-09) | done |
-| Agentic retrieval; second embedding model | moved after the freeze |
 
 **Later weeks.**
 | Date | Work |
@@ -254,16 +250,17 @@ Calls that didn't work out are marked **Didn't work**. Dates point into the full
 | Oct 20 | one command runs grader + chunker + BM25 + one local embedding model + random on SQuAD, prints a table | done (PR #2) |
 | Oct 27 | FastAPI corpus + own questions (some held back before tuning); chunk sizes; keyword + embedding mix; second embedding model; cost and speed; margins of error; lock the strategy list | done (PR #3, merged 2026-10-28) except the second embedding model (moved, Marina allowed) |
 | Nov 3 | agentic retrieval; answers (from all nine compared setups, 2026-11-08); ~60 hand labels; Docker + GitHub Actions running tests and a small eval on every push | done except agentic retrieval (moved after the freeze, 2026-11-09) |
-| Nov 10 | LLM judge + agreement; final runs on both corpora; results page on GitHub Pages; no new features after | judge and agreement done; final runs on FastAPI and SQuAD done; results page built, deployed once the repo is public; the HR corpus dropped (Marina, PR #4) |
-| Nov 17 | README with findings and charts (and a paragraph on strategies not tested, and why), demo video, repo public, talk rehearsed || README with findings, charts and the strategies not tested written (2026-11-11); the demo video, the repo public and the rehearsal not yet |
+| Nov 10 | LLM judge + agreement; final runs on both corpora; results page on GitHub Pages; no new features after | judge and agreement done; final runs on FastAPI and SQuAD done; results page live on Netlify since 2026-11-14 (https://rag-strategy-evaluator.netlify.app; GitHub Pages not needed); the HR corpus dropped (Marina, PR #4) |
+| Nov 17 | README with findings and charts (and a paragraph on strategies not tested, and why), demo video, repo public, talk rehearsed | README with findings, charts and the strategies not tested written (2026-11-11); slide deck drafted; the demo video, the repo public and the rehearsal not yet |
 | Nov 19 | final presentation | |
 
-## 2. Where things stand (2026-11-15)
+## 2. Where things stand (2026-11-16)
 
 - **Merged:** PR #1 (test set and grading rules), PR #2 (grader and first searches), PR #3 (FastAPI set, chunking, hybrid, margins of error, recommendations), PR #4 (question writer, answers, judge, product basics, re-ranking). What is built is listed exactly in `evaluation/GRADING_RULES.md` section 9.
 - **Final week, branch `week-06-final`:** the speed rule in the winner choice, the judge checked on 20 frozen labels (faithful 20 of 20, correct 16 of 20), the list of missed questions in REPORT.md, the six flagged answer keys fixed, the README (findings, charts, architecture diagrams, limits, future features), `evaluation/MODELS.md`, and the results page live at https://rag-strategy-evaluator.netlify.app.
 - **Final results:** search, results/2026-11-10_145351_dev; answer scores, results/2026-11-09_153031_answer_scores; judge hold-out, results/2026-11-10_150001_judge_holdout (summarised in the README).
-- **Left before Nov 17** (Marina's Week 7 checklist): this decision log; repo cleanup and a fresh-clone test; the repo made public with GitHub Pages; the presentation; the final PR with the target role at the top (AI Engineer: LLM evaluation and production reliability).
+- **Done for Marina's Week 7 checklist:** this decision log (2026-11-15), repo cleanup and a fresh-clone test (2026-11-15), a slide deck draft, and the final review (2026-11-16: one winner-rule flaw and stale lines fixed; log).
+- **Left before Nov 17:** the final PR with the target role at the top (AI Engineer: LLM evaluation and production reliability); rehearsing the talk. The repo is not public yet; when to make it public is not decided.
 - **Not done, stated as limits or future work:** agentic retrieval, a second embedding model, several-page questions in the scored sets, a second human labeler, PDF input.
 
 ## 3. Marina's answers
