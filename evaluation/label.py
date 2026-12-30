@@ -1,6 +1,8 @@
 # Kanwal's hand labels on written answers (DECISIONS 2026-11-08): the reference the judge is measured against in PR #5.
 #   python -m evaluation.label --sample results/answers/<run>/answers.jsonl    pick the 60 answers to label (once)
 #   python -m evaluation.label                                                  open the labeling page: http://localhost:8765
+#   python -m evaluation.label --set holdout [--sample ...]   the same for 20 new answers the judge was never chosen or
+#                                                             tuned on (Marina, PR #4; DECISIONS 2026-11-10)
 # The sample follows a fixed rule (every trap question, the rest drawn with a fixed seed, setups spread evenly) and the page
 # is blind: it never shows which setup wrote an answer, and the order is shuffled. Each click is saved at once, so labeling
 # can stop and resume. Standard library only; nothing leaves the computer.
@@ -19,6 +21,8 @@ N = 60
 TRAP_TAGS = {"false-premise", "partly-answerable", "exclusion"}   # with every question the documents do not answer
                                                       # (GRADING_RULES section 10: the rows most likely to give unfaithful answers)
 SEED = 42
+HOLDOUT = {"sample": FASTAPI / "answer_holdout_sample.jsonl", "labels": FASTAPI / "answer_holdout_labels.jsonl", "n": 20,
+           "seed": 2026}
 PORT = 8765
 FAITHFUL = ("yes", "no")
 CORRECT = ("correct", "partly", "wrong")
@@ -50,10 +54,37 @@ def sample(answers, questions, n=N, seed=SEED):
     return [{"item": i, **r} for i, r in enumerate(out, 1)]
 
 
+def holdout_sample(answers, questions, labeled, n=HOLDOUT["n"], seed=HOLDOUT["seed"]):
+    """n answers none of the labeled 60 are: half from questions the 60 never used (all of them normal questions, since
+    the 60 hold every trap question), half trap questions answered by a different setup than the one labeled, with an
+    answer text unlike every labeled answer. Each row says which half it is in ("fresh_question"), never shown on the
+    page. The same inputs always give the same sample."""
+    rng = random.Random(seed)
+    used = {r["id"]: (r["chunking"], r["method"]) for r in labeled}
+    seen = {" ".join(r["answer"].split()) for r in labeled}
+    by_q = {}
+    for a in answers:
+        if (a["chunking"], a["method"]) != used.get(a["id"]) and " ".join(a["answer"].split()) not in seen:
+            by_q.setdefault(a["id"], []).append(a)
+    fresh = [q for q in questions if q["id"] not in used and by_q.get(q["id"])]
+    traps = [q for q in questions if q["id"] in used and is_trap(q) and by_q.get(q["id"])]
+    half = n // 2
+    if len(fresh) < half or len(traps) < n - half:
+        raise SystemExit(f"Not enough new answers: {len(fresh)} fresh questions and {len(traps)} trap questions.")
+    out = []
+    for q in rng.sample(fresh, half) + rng.sample(traps, n - half):
+        a = rng.choice(sorted(by_q[q["id"]], key=lambda a: (a["chunking"], a["method"])))
+        out.append({**a, "trap": is_trap(q), "fresh_question": q["id"] not in used,
+                    "expected_answer": q.get("expected_answer", ""),
+                    "key_passages": [{"doc": g["doc"], "text": g["text"]} for g in q["gold"]], "key_note": q.get("note", "")})
+    rng.shuffle(out)
+    return [{"item": i, **r} for i, r in enumerate(out, 1)]
+
+
 def blind(row):
     """What the page shows: everything but the setup, the search's own found / not-found score and the trap flag."""
     return {k: v for k, v in row.items()
-            if k not in ("chunking", "method", "found", "trap", "tokens_in", "tokens_out", "cost", "ms")}
+            if k not in ("chunking", "method", "found", "trap", "fresh_question", "tokens_in", "tokens_out", "cost", "ms")}
 
 
 def latest_labels():
@@ -114,12 +145,19 @@ class Page(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sample", metavar="ANSWERS", help="pick the answers to label from this answers.jsonl")
+    ap.add_argument("--set", choices=["main", "holdout"], default="main",
+                    help="holdout: 20 new answers for measuring the judge on answers it was not chosen on")
     args = ap.parse_args()
+    global SAMPLE, LABELS, N
+    if args.set == "holdout":
+        labeled = [json.loads(line) for line in open(SAMPLE, encoding="utf-8")]
+        SAMPLE, LABELS, N = HOLDOUT["sample"], HOLDOUT["labels"], HOLDOUT["n"]
     if args.sample:
         if SAMPLE.exists():
             raise SystemExit(f"{SAMPLE.relative_to(ROOT)} exists: the sample is picked once, never redrawn.")
         answers = [json.loads(line) for line in open(args.sample, encoding="utf-8")]
-        rows = sample(answers, load_questions("dev", "fastapi"))
+        questions = load_questions("dev", "fastapi")
+        rows = holdout_sample(answers, questions, labeled) if args.set == "holdout" else sample(answers, questions)
         with open(SAMPLE, "w", encoding="utf-8") as f:
             f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
         print(f"{len(rows)} answers to label ({sum(r['trap'] for r in rows)} trap questions) -> {SAMPLE.relative_to(ROOT)}")

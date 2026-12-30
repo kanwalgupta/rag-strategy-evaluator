@@ -196,6 +196,23 @@ def test_report_names_the_recommendation_and_lists_every_setup(tmp_path):
     assert "Not read: FastAPI docs has files no parser reads yet (3 x .pdf)" in text
 
 
+def test_report_lists_the_questions_the_recommended_setup_missed(tmp_path):
+    from evaluation.run import recommend, write_report
+    rows = [{"corpus": "fastapi", "group": "FastAPI hand-written", "kind": "chained", "tags": "", "where": "mixed",
+             "shape": "several pieces", "question": f"Question\n{x['id']}?", "answer_files": "a.md;b.md", "top5": x["budget"], **x}
+            for x in _rows({("structure", "hybrid"): [1] * 8 + [0, 0], ("size-500", "BM25"): [0] * 9 + [1]})]
+    recs = [{"corpus": "fastapi", "group": "FastAPI hand-written", "n": 10, **o}
+            for o in recommend(rows, {("structure", "hybrid"): [25.0], ("size-500", "BM25"): [3.0]})]
+    write_report(tmp_path / "REPORT.md", "dev", rows, recs, {}, {})
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+    missed = [r["id"] for r in rows if r["method"] == "hybrid" and not r["budget"]]
+    assert len(missed) == 2 and "Questions the recommended setup missed (2 of 10" in text
+    for i in missed:                                                     # the best setup's misses, not BM25's
+        assert f"- {i}: Question {i}? (kind: chained; answer in: mixed; files: a.md, b.md)" in text
+    found_by_hybrid_only = next(r["id"] for r in rows if r["method"] == "BM25" and not r["budget"] and r["id"] not in missed)
+    assert f"- {found_by_hybrid_only}:" not in text
+
+
 def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
     from evaluation.run import recommend
     rows = ([{"id": f"q{i}", "chunking": "structure", "method": "hybrid", "budget": True, "rr": 0.5} for i in range(5)]
@@ -206,6 +223,62 @@ def test_recommend_breaks_an_equal_score_by_mrr_then_speed():
     rows = [r for r in rows if r["method"] != "BM25"]
     out = recommend(rows, {("structure", "hybrid"): [30.0], ("structure", "bge-small"): [20.0]})
     assert out[0]["method"] == "bge-small" and out[0]["recommended"]                   # same score and MRR: faster
+
+
+def _same_score_rows(best_rr=0.6, fast_rr=0.5):
+    """Two setups that find the same 10 questions; the slow one ranks the right chunk higher (MRR)."""
+    return ([{"id": f"q{i}", "chunking": "structure", "method": "rerank", "budget": i < 8, "rr": best_rr} for i in range(10)]
+            + [{"id": f"q{i}", "chunking": "structure", "method": "hybrid", "budget": i < 8, "rr": fast_rr} for i in range(10)])
+
+
+def test_speed_decides_a_tie_when_the_faster_setup_saves_a_lot():
+    from evaluation.run import recommend
+    out = {o["method"]: o for o in recommend(_same_score_rows(), {("structure", "rerank"): [8900.0] * 5,
+                                                                  ("structure", "hybrid"): [50.0, 52, 55, 58, 60]})}
+    assert out["hybrid"]["recommended"] and not out["rerank"]["recommended"]          # same score, 160x faster
+    assert out["rerank"]["score_pick"] and out["rerank"]["tied_with_best"]           # the report names it
+    assert out["hybrid"]["gap_to_best"] == 0 and out["rerank"]["gap_to_best"] == 0   # same score: no gap
+
+
+def test_after_speed_decides_gaps_and_ties_are_still_measured_against_the_best_score():
+    from evaluation.run import recommend
+    rows = _rows({("structure", "rerank"): [1] * 20,                     # best score: 20 of 20
+                  ("structure", "hybrid"): [0, 0] + [1] * 18,            # 2 behind: could be luck, and 178x faster
+                  ("size-500", "BM25"): [0] * 4 + [1] * 16})             # 4 behind the best: clearly worse
+    speed = {("structure", "rerank"): [8900.0] * 5, ("structure", "hybrid"): [50.0] * 5, ("size-500", "BM25"): [5.0] * 5}
+    out = {o["method"]: o for o in recommend(rows, speed)}
+    assert out["hybrid"]["recommended"] and out["rerank"]["score_pick"]
+    assert out["hybrid"]["gap_to_best"] == pytest.approx(0.10)           # measured against rerank, not against itself
+    assert out["BM25"]["gap_to_best"] == pytest.approx(0.20)
+    assert not out["BM25"]["tied_with_best"]                             # only 2 behind hybrid, but clearly worse than the best
+    assert not out["BM25"]["cheaper_alternative"]
+    assert out["rerank"]["times_faster"] == pytest.approx(50 / 8900)      # speed is compared with the recommended setup
+
+
+def test_speed_does_not_decide_when_it_saves_only_a_few_ms():
+    from evaluation.run import recommend
+    out = {o["method"]: o for o in recommend(_same_score_rows(), {("structure", "rerank"): [44.0] * 5,
+                                                                  ("structure", "hybrid"): [12.0] * 5})}
+    assert out["rerank"]["recommended"] and out["hybrid"]["cheaper_alternative"]    # 3.7x faster, but 32 ms saved
+
+
+def test_speed_does_not_decide_when_the_times_overlap_or_the_score_gap_is_real():
+    from evaluation.run import recommend
+    out = {o["method"]: o for o in recommend(_same_score_rows(), {("structure", "rerank"): [3000.0, 3000, 3000, 3000, 900],
+                                                                  ("structure", "hybrid"): [1000.0, 1000, 1000, 1000, 1000]})}
+    assert out["rerank"]["recommended"]                                              # hybrid's slowest round is not below
+    rows = _rows({("structure", "rerank"): [1] * 10, ("structure", "hybrid"): [0] * 10})
+    out = {o["method"]: o for o in recommend(rows, {("structure", "rerank"): [8900.0], ("structure", "hybrid"): [50.0]})}
+    assert out["rerank"]["recommended"] and not out["hybrid"]["tied_with_best"]      # 10 points better: not a tie
+
+
+def test_the_speed_rule_follows_its_settings():
+    from evaluation.run import recommend
+    timing = {("structure", "rerank"): [8900.0] * 5, ("structure", "hybrid"): [50.0] * 5}
+    out = {o["method"]: o for o in recommend(_same_score_rows(), timing, faster=500, min_saved_ms=500)}
+    assert out["rerank"]["recommended"]                                              # 178x is not 500x
+    out = {o["method"]: o for o in recommend(_same_score_rows(), timing, faster=2, min_saved_ms=10000)}
+    assert out["rerank"]["recommended"]                                              # saves 8.85 s, not 10 s
 
 
 def test_a_tied_setup_slower_than_the_best_is_not_a_cheaper_alternative():

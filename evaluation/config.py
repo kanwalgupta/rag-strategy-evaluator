@@ -40,6 +40,8 @@ DEFAULTS = {
         "pick_group": "",                             # "" = all answerable questions together (DECISIONS 2026-11-09)
         "results_folder": str(ROOT / "results"),
         "use_pooled": True,                           # grade with <questions>_pooled.jsonl when it matches (evaluation/pool.py)
+        "speed_wins_times": 2,                        # speed decides a tie when the faster setup is this many times faster
+        "speed_wins_ms": 500,                         #   and saves at least this many ms per question (DECISIONS 2026-11-10)
     },
     "generator": {
         "model": "gpt-4o-mini-2024-07-18",
@@ -192,6 +194,10 @@ def problems(s):
             out.append(f"{section}.{key}: no such file: {s[section][key]}")
     if not isinstance(r["use_pooled"], bool):
         out.append("report.use_pooled must be true or false (without quotes)")
+    if not (_is_number(r["speed_wins_times"]) and r["speed_wins_times"] >= 1):
+        out.append("report.speed_wins_times must be a number of 1 or more (2 = twice as fast)")
+    if not (_is_number(r["speed_wins_ms"]) and r["speed_wins_ms"] >= 0):
+        out.append("report.speed_wins_ms must be a number of milliseconds, 0 or more")
     if not valid_runs(j["runs"]):
         out.append(f"judge.runs must be 1 (one judgment per answer, with the repeat check) or an odd whole number of 3 or "
                    f"more (the majority counts), not {j['runs']!r}")

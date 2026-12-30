@@ -9,8 +9,10 @@
 # covers it. A run stopped by the provider (no credit, a spend cap) keeps everything paid for; finish it with
 #   python -m evaluation.run --config my_config.toml --mode full --resume results/<that folder>
 #
-# Every setting is optional except corpus.documents; a setting left out keeps the value shown here. A setting the tool
-# does not know (a typo) stops the run with a message, so nothing is silently ignored.
+# Every setting is optional except corpus.documents. A setting left out keeps the value shown here, except three whose
+# defaults differ from this example: corpus.name (default: the documents folder's name), corpus.questions (default:
+# none) and judge.audience (default: "a general reader"). A setting the tool does not know (a typo) stops the run with
+# a message, so nothing is silently ignored.
 # Paths are read from this file's folder ("evaluation/fastapi/docs" below means <this folder>/evaluation/fastapi/docs).
 # Write paths with forward slashes, or inside single quotes on Windows: 'C:\docs\handbook'.
 
@@ -53,8 +55,8 @@ embedding_revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
 # Whose tokens the budget counts: the answer-writer's (an OpenAI model name; its tokenizer is public and works offline).
 budget_tokenizer = "gpt-4o-mini"
 # The re-ranker of "rerank", pinned to one version. Two are built: "BAAI/bge-reranker-base" at
-# "2cfc18c9415c912f9d8155881c133215df768a70" (the default; about 4-8 seconds per question on a laptop CPU), and the
-# larger "BAAI/bge-reranker-v2-m3" at "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e" (about 3x slower).
+# "2cfc18c9415c912f9d8155881c133215df768a70" (the default; about 3-9 seconds per question on a laptop CPU, by chunk size), and the
+# larger "BAAI/bge-reranker-v2-m3" at "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e" (about 3-4x slower).
 rerank_model = "BAAI/bge-reranker-base"
 rerank_revision = "2cfc18c9415c912f9d8155881c133215df768a70"
 # How many of hybrid's first chunks the re-ranker reorders (1 to 50); the rest of hybrid's list follows unchanged.
@@ -72,6 +74,11 @@ results_folder = "results"
 # judge found that restate a needed fact) and it matches the questions file question for question, grade with it; REPORT.md
 # says which key was used. false = always the questions file's own key (the same as --no-pooled).
 use_pooled = true
+# When the best-scoring setup and another one can't be told apart (the gap could be luck), the faster one is recommended
+# if it is at least speed_wins_times faster in every timed round, its slowest round beats the other's fastest, and it
+# saves at least speed_wins_ms milliseconds per question (a few ms don't matter next to an AI answer).
+speed_wins_times = 2
+speed_wins_ms = 500
 
 # The settings below are for the paid steps: writing answers and judging them (full mode), and writing questions. Fast
 # mode makes no paid call and does not use them; they are read and checked on every run, so every model is named in one place.
@@ -108,7 +115,8 @@ budget_usd = 0.0
 
 [question_writer]
 # The models of the question writer (evaluation/writer/), which writes test questions with marked answers for a
-# documents folder. Paid; it needs requirements-writer.txt and API keys.
+# documents folder. Paid; it needs requirements-writer.txt and API keys. Not used yet: these settings are read and
+# checked, but the writer still takes its models from the constants at the top of its modules.
 # Reads every section once and notes what it is about.
 reader = "gpt-6-luna"
 # Writes the questions and their answers.

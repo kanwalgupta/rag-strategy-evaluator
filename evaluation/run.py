@@ -53,7 +53,8 @@ OVERLAP = 0.10
 BUDGET = 2000                                         # tokens the generator reads (GRADING_RULES section 6)
 TOO_FEW = 5                                           # groups smaller than this are shown as "too few to compare"
 SPEED_ROUNDS = 5                                      # timed rounds after one discarded warm-up (Marina, PR #3)
-SLOW = {"rerank"}                                     # seconds per question on a CPU: one timed round (time_once)
+SPEED_WINS = (2, 500)                                 # a tie goes to a setup 2x faster saving 500 ms per question (recommend)
+SLOW = {"rerank"}                                   # seconds per question on a CPU: one timed round (time_once)
 GRADING_CHECK = {"squad"}                             # proves the grading, never picks a strategy (Marina, PR #3)
 ALL = "all"                                           # a config run's group of every answerable question (DECISIONS 2026-11-09)
 
@@ -212,11 +213,13 @@ question counts as **found** when the returned text holds at least half of the m
   small chunks are compared fairly.
 - **Top {top}**: the share of questions whose answer is in the first {top} chunks.
 - **MRR**: how high the answer sits on average: 1.00 = always first, 0.50 = second on average, 0 = never in the top 10.
-- **Gap to best [range]**: how far behind the best setup, in the main score. The range is where the gap would
+- **Gap to best [range]**: how far behind the best-scoring setup, in the main score. The range is where the gap would
   likely fall with a different set of similar questions (95% paired bootstrap). A range that includes 0 means the
   gap could be luck: **not clearly worse**. That is not the same as "as good".
-- **Won / lost**: questions this setup found within the budget and the best didn't, and the other way round.
-- **Recommended**: the setup with the best main score (then higher MRR, then faster).
+- **Won / lost**: questions this setup found within the budget and the best-scoring setup didn't, and the other way round.
+- **Recommended**: the setup with the best main score (then higher MRR, then faster). One exception: a setup not
+  clearly worse that is at least {faster:g}x faster in every timed round (its slowest round below the best's fastest)
+  and saves at least {saved:g} ms per question is recommended instead; the gaps are still measured against the best score.
 - **Speed**: the median search time across {rounds} timed rounds after a discarded warm-up round, with the fastest and
   slowest round in brackets. Re-ranking takes seconds per question, so it is timed in one round (after a warm-up call).
 - **Cheaper alternative**: a setup not clearly worse than the recommended one and at least twice as fast in every
@@ -268,7 +271,8 @@ def confirmation_lines(by_group, group):
 
 
 def write_report(path, split, per_question, recommendations, skipped_by_corpus, unread_by_corpus=None,
-                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5, confirmations=None, pooled=None):
+                 grading_check=GRADING_CHECK, budget=BUDGET, top_k=5, confirmations=None, pooled=None,
+                 speed_wins=SPEED_WINS):
     """A short, plain-language results page (REPORT.md): one section per question group with the recommendation, all
     setups ranked, and where the recommended setup struggles. The numbers come from the same rows as the CSV files.
     top_k = the k of the "Top k" column. confirmations = {corpus: confirmation.counts per group}. pooled = the lines about
@@ -276,7 +280,7 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
     confirmations = confirmations or {}
     corpus_names = {"squad": "SQuAD", "fastapi": "FastAPI docs"}
     lines = [f"# Retrieval results ({split} questions, {datetime.now():%Y-%m-%d %H:%M})", "",
-             HOW_TO_READ.format(budget=budget, rounds=SPEED_ROUNDS, top=top_k)]
+             HOW_TO_READ.format(budget=budget, rounds=SPEED_ROUNDS, top=top_k, faster=speed_wins[0], saved=speed_wins[1])]
     lines += [x for line in pooled or [] for x in ("", f"**{line}**")]
     for corpus, unread in (unread_by_corpus or {}).items():
         if unread:
@@ -297,6 +301,7 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
             recs = [r for r in recommendations if r["corpus"] == corpus and r["group"] == group]
             rows = [r for r in per_question if r["corpus"] == corpus and group in (ALL, r["group"])]
             best, = [r for r in recs if r["recommended"]]
+            top_row = next((r for r in recs if r.get("score_pick")), best)      # the best score: the yardstick
             tied = [r for r in recs if r["tied_with_best"] and not r["recommended"]]
             cheaper = [r for r in recs if r["cheaper_alternative"]]
             worse = [r for r in recs if not r["tied_with_best"]]
@@ -309,12 +314,15 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                           f"one question = {100 / best['n']:.1f} points)", "",
                       f"**Recommended: {name(best)}.** Found within budget for {best['budget']:.0%} of questions, "
                       f"MRR {best['mrr']:.2f}, {best['median_ms']:.0f} ms per question. "
-                      f"{len(tied)} other setup{'s' if len(tied) != 1 else ''} not clearly worse "
+                      f"{len(tied)} other setup{'s' if len(tied) != 1 else ''} not clearly worse than the best score "
                       f"(can't be told apart from it on these questions); {len(worse)} clearly worse."
                       + ("".join(f" Cheaper alternative: {name(r)}, {r['budget']:.0%} "
                                  f"({100 * r['gap_to_best']:.0f} points behind), "
                                  f"{r['times_faster']:.0f}x faster or more in every round; not clearly worse here, "
-                                 f"not proven as good." for r in cheaper[:2]) if cheaper else ""), ""]
+                                 f"not proven as good." for r in cheaper[:2]) if cheaper else "")
+                      + "".join(f" Speed decided: {name(r)} scored {r['budget']:.0%} (MRR {r['mrr']:.2f}), a gap that "
+                                f"could be luck, at {r['median_ms']:.0f} ms per question, so the much faster setup is "
+                                f"recommended." for r in recs if r.get("score_pick") and not r["recommended"]), ""]
             for line in confirmation_lines(confirmations.get(corpus, {}), group):
                 lines += [line, ""]
             lines += [f"| Chunking | Search | Found within budget | Top {top_k} | MRR | Speed | Won / lost vs best | "
@@ -325,14 +333,14 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
             for r in recs:
                 mine = [x for x in rows if (x["chunking"], x["method"]) == (r["chunking"], r["method"])]
                 share_top = statistics.mean(float(x[f"top{top_k}"]) for x in mine)
-                me, top = (r["chunking"], r["method"]), (best["chunking"], best["method"])
+                me, top = (r["chunking"], r["method"]), (top_row["chunking"], top_row["method"])
                 won = sum(found[(i, *me)] > found[(i, *top)] for i in ids)
                 lost = sum(found[(i, *me)] < found[(i, *top)] for i in ids)
                 verdict = ("**recommended**" if r["recommended"] else "not clearly worse, cheaper" if r["cheaper_alternative"]
                            else "not clearly worse" if r["tied_with_best"] else "worse")
                 lines.append(f"| {CHUNKING_NAMES[r['chunking']]} | {METHOD_NAMES[r['method']]} | {r['budget']:.0%} | "
                              f"{share_top:.0%} | {r['mrr']:.2f} | {r['median_ms']:.0f} ms ({r['ms_low']:.0f}-{r['ms_high']:.0f}) | "
-                             f"{'-' if r['recommended'] else f'{won} / {lost}'} | "
+                             f"{'-' if r is top_row else f'{won} / {lost}'} | "
                              f"{r['gap_to_best']:+.2f} [{r['gap_low']:+.2f}, {r['gap_high']:+.2f}] | {verdict} |")
             mine = [x for x in rows if (x["chunking"], x["method"]) == (best["chunking"], best["method"])]
             parts = []
@@ -351,6 +359,12 @@ def write_report(path, split, per_question, recommendations, skipped_by_corpus, 
                 lines += [f"- {label} = {v} ({n} questions): {s:.0%}" if n >= TOO_FEW
                           else f"- {label} = {v}: {k:.0f} of {n} (too few to compare)"
                           for s, label, v, n, k in sorted(parts, key=lambda p: (p[3] < TOO_FEW, p[0]))]
+            missed = sorted((x for x in mine if not x["budget"]), key=lambda x: x["id"])   # Marina, PR #4: which ones failed
+            lines += ["", f"Questions the recommended setup missed ({len(missed)} of {len(mine)}: not found within the "
+                          "budget; per_question.csv has every setup's result for each question):", ""]
+            lines += [f"- {x['id']}: {' '.join(x.get('question', '').split())} (kind: {x['kind'] or '-'}; "
+                      f"answer in: {x['where'] or '-'}; files: {x.get('answer_files', '').replace(';', ', ') or '-'})"
+                      for x in missed] or ["- none"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -424,15 +438,19 @@ def time_once(search, inputs):
     return ranked, ms
 
 
-def recommend(rows, speed_rounds):
+def recommend(rows, speed_rounds, faster=SPEED_WINS[0], min_saved_ms=SPEED_WINS[1]):
     """Pick the configuration (chunking + method) for one group of questions (DECISIONS 2026-10-24):
     1. main score = found within the text budget (the same amount of text from every chunking: fair);
     2. recommend the best one: highest budget score, then higher MRR, then faster (DECISIONS 2026-10-24, revised:
        the first rule, "fastest of those tied with the best", recommended a setup 14 points worse to save 3 ms);
     3. every setup whose gap to the best could be luck (paired bootstrap range holds 0) is "tied with the best", and
-       a tied setup at least twice as fast as the best in every timed round is listed as a cheaper alternative:
-       information, not the winner ("not significantly worse" is not "as good"; speed gaps of a few ms are noise next
-       to an AI answer).
+       a tied setup at least twice as fast as the best in every timed round is listed as a cheaper alternative;
+    4. speed decides a tie only when the speed gap is real and large (Marina, PR #4; DECISIONS 2026-11-10): among the
+       setups tied with the best that are at least `faster` times faster in every timed round, whose slowest round beats
+       the best's fastest, and that save at least `min_saved_ms` per question (a few ms are noise next to an AI answer),
+       the one with the highest score (then MRR, then speed) is recommended instead. Gaps, ties and won/lost are always
+       measured against the best score (DECISIONS 2026-11-16): speed changes only which setup is recommended, and
+       "times faster" is then measured against the recommended one. "score_pick" marks the best-scoring setup.
     rows = per-question results of one group (all chunkings and methods); speed_rounds[(chunking, method)] = median ms
     per timed round, in round order, so two setups are compared within the same round.
     Random order is a ruler check, never a candidate. Returns a list of dicts, best score first."""
@@ -441,18 +459,28 @@ def recommend(rows, speed_rounds):
     score = {c: {r["id"]: float(r["budget"]) for r in rows if (r["chunking"], r["method"]) == c} for c in configs}
     mrr = {c: statistics.mean(r["rr"] for r in rows if (r["chunking"], r["method"]) == c) for c in configs}
     mean = {c: statistics.mean(score[c].values()) for c in configs}
-    best = max(configs, key=lambda c: (mean[c], mrr[c], -speed_ms[c]))
-    ids = sorted(score[best])
+    by_score = max(configs, key=lambda c: (mean[c], mrr[c], -speed_ms[c]))
+    ids = sorted(score[by_score])
+
+    def times_faster(than, c):
+        return min(b / max(m, 0.1) for b, m in zip(speed_rounds[than], speed_rounds[c], strict=True))
+
     out = []
     for c in sorted(configs, key=lambda c: (-mean[c], -mrr[c], speed_ms[c])):
-        gap, low, high = paired_bootstrap([score[best][i] for i in ids], [score[c][i] for i in ids])
-        ratio = min(b / max(m, 0.1) for b, m in zip(speed_rounds[best], speed_rounds[c], strict=True))
+        gap, low, high = paired_bootstrap([score[by_score][i] for i in ids], [score[c][i] for i in ids])
         out.append({"chunking": c[0], "method": c[1], "budget": mean[c], "mrr": mrr[c], "median_ms": speed_ms[c],
-                    "ms_low": min(speed_rounds[c]), "ms_high": max(speed_rounds[c]), "times_faster": ratio,
-                    "gap_to_best": gap, "gap_low": low, "gap_high": high, "tied_with_best": c == best or low <= 0})
+                    "ms_low": min(speed_rounds[c]), "ms_high": max(speed_rounds[c]),
+                    "times_faster": times_faster(by_score, c), "gap_to_best": gap, "gap_low": low, "gap_high": high,
+                    "tied_with_best": c == by_score or low <= 0, "score_pick": c == by_score})
+    slow = min(speed_rounds[by_score])
+    fast = [(o["chunking"], o["method"]) for o in out if o["tied_with_best"] and not o["score_pick"]
+            and o["times_faster"] >= faster and o["ms_high"] < slow and speed_ms[by_score] - o["median_ms"] >= min_saved_ms]
+    pick = fast[0] if fast else by_score               # out is in score order, so fast[0] is the best-scoring of them
     for o in out:
-        o["recommended"] = (o["chunking"], o["method"]) == best
-        o["cheaper_alternative"] = (o["tied_with_best"] and not o["recommended"] and o["times_faster"] >= 2)
+        c = (o["chunking"], o["method"])
+        o["recommended"] = c == pick
+        o["times_faster"] = times_faster(pick, c)
+        o["cheaper_alternative"] = o["tied_with_best"] and not o["recommended"] and o["times_faster"] >= 2
     return out
 
 
@@ -550,7 +578,7 @@ def default_plan(args):
     return {"split": args.split, "chunkings": list(CHUNKINGS) if args.chunking == "all" else [args.chunking], "pooled": said,
             "methods": [m for m in METHODS if m in (args.methods or METHODS)], "ks": KS, "budget": BUDGET,
             "tokenizer": GENERATOR, "results": ROOT / "results",
-            "folder": args.split, "grading_check": GRADING_CHECK, "settings": None, "rerank": RERANK,
+            "folder": args.split, "grading_check": GRADING_CHECK, "settings": None, "rerank": RERANK, "speed_wins": SPEED_WINS,
             "corpora": {c: {"docs": CORPORA[c][0] / "docs", "files": [CORPORA[c][0] / f for f in CORPORA[c][1]],
                             "questions": work[c], "group": group_of} for c in corpora}}
 
@@ -581,6 +609,7 @@ def config_plan(path, no_pooled=False):
             "results": Path(settings["report"]["results_folder"]), "folder": f"{c['name']}_{c['split']}",
             "grading_check": set(), "settings": settings, "config": Path(path).resolve(), "all_group": True, "pooled": said,
             "rerank": {"model": s["rerank_model"], "revision": s["rerank_revision"], "candidates": s["rerank_candidates"]},
+            "speed_wins": (settings["report"]["speed_wins_times"], settings["report"]["speed_wins_ms"]),
             "corpora": {c["name"]: {"docs": Path(c["documents"]), "files": [Path(c["questions"])], "questions": questions,
                                     "group": group_by_source(c["name"], questions)}}}
 
@@ -625,12 +654,13 @@ def winner_header(best, recs, others, split, budget, out_dir):
              "",
              f"Recommended: {setup_name(best)} (search.chunkings and search.methods below).",
              f"Picked on: {questions_named(best, split)}.",
-             "Rule (REPORT.md, \"How to read this\"): the best found-within-budget score, then the higher MRR, then the faster.",
+             "Rule (REPORT.md, \"How to read this\"): the best found-within-budget score, then the higher MRR, then the faster;",
+             "a setup not clearly worse that is much faster in every round (speed_wins_times, speed_wins_ms) wins instead.",
              f"Score: found within the {budget:,}-token budget for {best['budget']:.0%} of these questions; MRR "
              f"{best['mrr']:.2f}; {best['median_ms']:.0f} ms per question (median).",
-             f"Margin of error: {len(tied)} other setup{'s' if len(tied) != 1 else ''} not clearly worse (the 95% bootstrap "
-             f"range of the gap holds 0, so the gap could be luck), {len(worse)} clearly worse."]
-    lines += [f"  not clearly worse: {setup_name(r)}, {r['budget']:.0%}, behind it by {r['gap_to_best']:+.2f} "
+             f"Margin of error: {len(tied)} other setup{'s' if len(tied) != 1 else ''} not clearly worse than the best score "
+             f"(the 95% bootstrap range of the gap holds 0, so the gap could be luck), {len(worse)} clearly worse."]
+    lines += [f"  not clearly worse: {setup_name(r)}, {r['budget']:.0%}, behind the best score by {r['gap_to_best']:+.2f} "
               f"[{r['gap_low']:+.2f}, {r['gap_high']:+.2f}]" + (", cheaper alternative (2x faster or more in every round)"
                                                                if r["cheaper_alternative"] else "") for r in tied]
     lines += ["Results are directional, not proof: with few questions, setups close to this one may do as well."]
@@ -772,7 +802,8 @@ def run(plan):
             for i, q in enumerate(answerable):
                 for m in methods:
                     ranked = once[m][i] if m in once else searches[m](inputs[m][i])
-                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "group": group_of_q(q),
+                    rows.append({"corpus": corpus, "chunking": chunking, "id": q["id"], "question": q["question"],
+                                 "answer_files": ";".join(dict.fromkeys(g["doc"] for g in q["gold"])), "group": group_of_q(q),
                                  "kind": q.get("kind", ""), "tags": ";".join(q.get("tags") or []),
                                  "shape": answer_shape(q), "where": where[q["id"]], "method": m,
                                  "ms": round(statistics.median(r[i] for r in times[m]), 2), **grade(q, ranked, gen, ks, budget)})
@@ -814,10 +845,11 @@ def run(plan):
             if n < TOO_FEW:
                 print(f"  {group}: n = {n}, too few to compare")
                 continue
-            ranked = recommend(part, speed_rounds)
+            ranked = recommend(part, speed_rounds, *plan.get("speed_wins", SPEED_WINS))
             print(f"\n  {group} (n = {n})")
             for o in ranked:
-                mark = ("  <- recommended" if o["recommended"] else "  tied, cheaper alternative" if o["cheaper_alternative"]
+                mark = ("  <- recommended" if o["recommended"] else "  best score, but slow: speed decided" if o["score_pick"]
+                        else "  tied, cheaper alternative" if o["cheaper_alternative"]
                         else "  tied with best" if o["tied_with_best"] else "")
                 print(f"    {o['chunking']:9} {o['method']:10} budget {o['budget']:4.0%}  MRR {o['mrr']:.2f}  "
                       f"{o['median_ms']:5.1f} ms  gap to best {o['gap_to_best']:+.2f} [{o['gap_low']:+.2f}, {o['gap_high']:+.2f}]{mark}")
@@ -842,7 +874,10 @@ def run(plan):
                 "bootstrap": f"paired, {ROUNDS} rounds, seed 42, middle 95%",
                 "speed": f"1 warm-up round discarded, {SPEED_ROUNDS} timed rounds, median per round (rerank: one timed round)",
                 "grading_check_corpora": sorted(plan["grading_check"]),
-                "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; cheaper alternative = tied and at least 2x faster in every timed round",
+                "recommendation": "best budget score (then MRR, then speed); tied = bootstrap range of the gap to the best holds 0; "
+                                  f"speed decides a tie when a tied setup is at least {plan.get('speed_wins', SPEED_WINS)[0]}x faster "
+                                  "in every timed round, its slowest round beats the best's fastest, and it saves at least "
+                                  f"{plan.get('speed_wins', SPEED_WINS)[1]} ms per question; cheaper alternative = tied and at least 2x faster in every timed round",
                 "list_length": LIST_LENGTH, "run_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
     if plan["settings"]:                                               # a config run: say which file and what it set
         c = plan["settings"]["corpus"]
@@ -852,7 +887,8 @@ def run(plan):
         settings["pooled_keys"] = plan["pooled"]
     (out_dir / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     write_report(out_dir / "REPORT.md", split, per_question, recommendations, skipped_by_corpus, unread_by_corpus,
-                 plan["grading_check"], budget, report_k(ks), confirmations, plan.get("pooled"))
+                 plan["grading_check"], budget, report_k(ks), confirmations, plan.get("pooled"),
+                 plan.get("speed_wins", SPEED_WINS))
     winner = export_winner(plan, recommendations, out_dir) if plan["settings"] else None
     print(f"\nSaved: {shown(out_dir)}  (REPORT.md: the readable summary; summary.csv, per_question.csv, speed.csv, recommendation.csv, settings.json"
           + (", winning_config.toml: the recommended setup as a config file" if winner else "") + ")")

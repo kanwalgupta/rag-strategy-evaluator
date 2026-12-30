@@ -110,7 +110,7 @@ class HybridSearch:
 RERANK_MODEL = "BAAI/bge-reranker-base"                                   # the default
 RERANK_REVISION = "2cfc18c9415c912f9d8155881c133215df768a70"               # exact version on Hugging Face
 RERANK_MODELS = {RERANK_MODEL: RERANK_REVISION,                                                   # every pinned one
-                 "BAAI/bge-reranker-v2-m3": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"}    # larger, about 3x slower
+                 "BAAI/bge-reranker-v2-m3": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"}    # larger, about 3-4x slower
 RERANK_CANDIDATES = 20                                # hybrid's top 20 are reordered
 RERANK_MAX_LENGTH = 512                               # question + chunk in the model's tokens: base reads at most 512, so
                                                       # the end of a 500-token chunk can be cut (about half of them, by <= 50)

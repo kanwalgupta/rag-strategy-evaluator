@@ -71,8 +71,10 @@ FIXES = {
         "extra_gold": ["the tension force on a load can be multiplied"],
         "expected": "The tension force on the load is multiplied, but more string has to be pulled; the end result is conservation of mechanical energy."},
     "Under what instances can individuals rely on primary law in the Court of Justice of European Union?": {
-        "extra_gold": ["directly effective, if they are (1) clear and unambiguous (2) unconditional, and (3) did not require EU or national authorities to take further action to implement them"],
-        "expected": "When the Treaty provisions have direct effect: they are sufficiently clear, precise and unconditional, and need no further implementing action."},
+        "extra_gold": ["the provisions of the Treaties (and EU Regulations) are directly effective, if they are (1) clear and unambiguous (2) unconditional, and (3) did not require EU or national authorities to take further action to implement them",
+                       "While the Treaties and Regulations will have direct effect (if clear, unconditional and immediate)"],
+        "expected": "When the Treaty provisions have direct effect, which requires them to be clear and unconditional.",
+        "note": "Key fix of 2026-11-10 (Kanwal agreed): the Van Gend en Loos copy now starts at its subject ('the provisions of the Treaties'); the 'direct effect (if clear, unconditional and immediate)' copy added; the expected answer claims only what all three copies state (SQuAD's span doesn't say 'no further implementing action')."},
     # Unanswerable rows whose nearest passage is a trap: the expected answer says what the documents do say.
     "Compared to Smeaton's improvements on Newcomen's engine, how much steam did Watt's engine use?": {
         "tags": ["false-premise"],

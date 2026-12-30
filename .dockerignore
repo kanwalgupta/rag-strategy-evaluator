@@ -8,6 +8,7 @@
 **/__pycache__
 results
 evaluation/*/generated
+!evaluation/fastapi/generated/questions_full.jsonl
 CLAUDE.md
 docs/*
 !docs/DECISIONS.md
